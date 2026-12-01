@@ -1,0 +1,42 @@
+Section,Salesforce / source,Salesforce value,NetSuite field,Value sent,Value in NetSuite after create,Match?,Notes
+Header,c2g__codaInvoice__c.Name,SIN000008,tranId,SIN000008,SIN000008,Yes,NetSuite allows the number to be overridden; SPP numbering (MONYY####) is separate.
+Header,c2g__codaInvoice__c.Id,aEiiW00000000XtSAI,externalId,aEiiW00000000XtSAI,aEiiW00000000XtSAI,Yes,Used for upsert and for later lookups.
+Header,c2g__Account__c,0013200001De2IkAAJ (RecordPoint),entity (found via customer field custentity_oa_sfa_id),id 4989,4989 (RecordPoint Software APAC Pty Ltd),Yes,NetSuite customer name differs from the Salesforce account name.
+Header,c2g__OwnerCompany__c,"aEBiW000000009hWAA (Coalfire Systems, Inc.)",subsidiary (company map),id 2,"2 (Coalfire Systems, Inc.)",Yes,Mapping file mappings/company-subsidiary.json.
+Header,CurrencyIsoCode,USD,currency,id 1 (USD),1 (USA),Yes,
+Header,c2g__InvoiceRate__c,(blank),exchangeRate,not sent,1.0,n/a,NetSuite applied its own rate (1.0 for USD).
+Header,c2g__InvoiceDate__c,2026-11-09,tranDate,2026-11-09,2026-11-09,Yes,Posting period set by NetSuite: 315 (Nov 2026)
+Header,c2g__DueDate__c,2026-12-09,dueDate,2026-12-09,2026-12-09,Yes,Customer terms are 2 (Net 30); the explicit due date wins.
+Header,Purchase_Order_Number__c,(blank),otherRefNum,not sent,,n/a,
+Header,Service_Order_Number__c,(blank),custbody_cfs_sosrvordernum,not sent,,n/a,Field existence still unconfirmed (nothing to write).
+Header,(config) netsuite.defaults.customForm.invoice,n/a,customForm,150,150 (CFS US T&M Invoice Multi Ship),Yes,Multi-ship form accepted without ship-to data.
+Header,(not sent),n/a,terms,not sent,2 (Net 30),n/a,Taken from the NetSuite customer.
+Header,(constant),n/a,custbody_ava_disable_tax_calculation,false,False,Yes,
+Header,c2g__NetTotal__c,2800.0,subtotal (parity check only),totalAmount 2800,2800.0,Yes,Net totals compared with a 0.005 tolerance.
+Header,c2g__TaxTotal__c,0.0,taxTotal,not sent (Avalara computes),0.0,Yes,
+Header,c2g__InvoiceTotal__c,2800.0,total,not sent,2800.0,Yes,
+Header,(status),In Progress (Certinia),status,not sent,Open (Open),n/a,
+Line 1,c2g__codaInvoiceLineItem__c.Id,aEhiW00000000MbSAI,custcol_certinia_line_id,aEhiW00000000MbSAI,aEhiW00000000MbSAI,Yes,Custom column on the invoice line.
+Line 1,c2g__LineDescription__c,ADD-ON: Additional Business Unit for BIA[nbsp]-[nbsp]Upfront Billing Milestone,description,ADD-ON: Additional Business Unit for BIA[nbsp]-[nbsp]Upfront Billing Milestone,ADD-ON: Additional Business Unit for BIA[nbsp]-[nbsp]Upfront Billing Milestone,Yes,[nbsp] marks a non-breaking space.
+Line 1,c2g__Product__c,01tiW000000jxKAQAY (ADD-ON: Additional Business Unit for BIA),item (item lookup),id 428 (test override),428 (AI Security Engineering),Yes (by test override),TEST ONLY override in product-item.json; remove before real use.
+Line 1,c2g__Product__r.Offering_Component__c,Business Impact Planning Services,"(used for item lookup, not sent)",n/a,n/a,n/a,"Matches no NetSuite item name, so the override decided."
+Line 1,c2g__ProductReference__c,ADD-ON: Additional Business Unit for BIA,custcol_ava_item,ADD-ON: Additional Business Unit for BIA,AI Security Engineering,Differs,NetSuite replaced it with the item name.
+Line 1,c2g__Quantity__c,1.0,quantity,1,1.0,Yes,
+Line 1,c2g__UnitPrice__c,2800.0,rate,2800,2800.0,Yes,
+Line 1,c2g__NetValue__c,2800.0,amount,2800,2800.0,Yes,
+Line 1,(constant),n/a,price (price level),id -1 (Custom),-1,Yes,Keeps our rate instead of the item price list.
+Line 1,(config) netsuite.defaults.class,n/a,class,not sent (blank),(blank),n/a,OPEN ITEM: no class source decided. SPP lines carry a class.
+Line 1,(config) netsuite.defaults.location,n/a,location,21,21 (Ops Admin : Ops Admin),Yes,
+Line 1,(config) netsuite.defaults.taxCode,n/a,taxCode,418,418 (AVATAX),Yes,
+Line 1,(constant),n/a,custcol_ava_udf1,false,false,Yes,Avalara exclude-from-tax flag per line.
+Line 1,c2g__TaxValueTotal__c,0.0,tax1Amt / custcol_ava_taxamount,n/a (read back only),(not returned),n/a,Per-line tax is not returned for this line.
+Line 1,ffpsai__BillingEventItem__c,aG0iW00000000jBSAQ,(not mapped),not sent,,n/a,Read from Certinia but has no NetSuite field yet.
+Write-back,NetSuite -> syncStatus__c,ACKNOWLEDGED,(from run),n/a,n/a,Yes,"Set to SENT, then ACKNOWLEDGED after totals matched."
+Write-back,NetSuite -> lastSyncTime__c,2026-11-13T21:46:34Z,(from run),n/a,n/a,Yes,
+Write-back,NetSuite -> lastError__c,(blank),(from run),n/a,n/a,Yes,Blank on success.
+Write-back,NetSuite -> NetSuite_Sales_Invoice_ID__c,4802362,id,4802362,,Yes,
+Write-back,NetSuite -> NetSuite_Sales_Invoice_Number__c,SIN000008,tranId,SIN000008,,Yes,
+Write-back,NetSuite -> NetSuite_Invoice_Total__c,2800.0,subtotal,2800.0,,Yes,
+Write-back,NetSuite -> avalaraTaxTotal__c,0.0,taxTotal,0.0,,Yes,
+Write-back,NetSuite -> lineTaxAmount__c (line),(blank),custcol_ava_taxamount,(not returned),,n/a,Blank because NetSuite did not return a per-line tax amount.
+Write-back,(formula) Certinia_vs_NetSuite_Sales_Invoice_Total__c,true,n/a,n/a,n/a,Yes,Certinia-side check: totals match.

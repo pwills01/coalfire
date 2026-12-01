@@ -1,0 +1,874 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:os="http://www.mulesoft.org/schema/mule/os" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+
+	<!-- =====================================================================
+	     prc-expense-import  (process layer: Emburse -> Certinia expenses)
+	     Same shape as prc-invoice-to-ledger: a start sub-flow answers 202 + Location and runs the work in an
+	     async scope; the run report is read with the EXISTING prc-get-export-run-subflow (it only reads
+	     Run_State_Store by runId, so it needs no copy).
+	       POST /prc-expense-import/api/v1/expense-imports          -> prc-expense-import-start-subflow
+	       GET  /prc-expense-import/api/v1/expense-imports/{runId}  -> prc-get-export-run-subflow (reused)
+	     Orchestrates in-process, no HTTP between layers:
+	       sys-emburse-get-expense-reports-subflow          reads Emburse (GET only)
+	       sys-certinia-query-records-subflow               lookups (resources, projects, existing line keys)
+	       sys-certinia-upsert-records-subflow              upserts (reports, expenses), dryRun and sandbox guard inside
+	     Business logic lives in modules/ExpenseImport.dwl and the Expense* modules (unit tested).
+	     Nothing is written to Certinia unless the request has dryRun=false AND the sandbox guard allows it.
+	     ===================================================================== -->
+
+	<!-- POST /expense-imports  body (optional): { "dryRun": true|false, "lookbackDays": 0..120 }  ->  202 + Location -->
+	<sub-flow name="prc-expense-import-start-subflow" doc:name="prc-expense-import-start-subflow">
+		<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+		<set-variable variableName="startMs" value="#[now() as Number {unit: 'milliseconds'}]" doc:name="startMs" />
+		<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+		<ee:transform doc:name="Validate request">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="runReq" resource="dwl/prc-expense-import-request.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid request?">
+			<when expression="#[vars.runReq.invalid != null]">
+				<raise-error type="APP:BAD_REQUEST" description="#[vars.runReq.invalid]" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+
+		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
+		<set-variable variableName="startedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="startedAt" />
+
+		<!-- one import at a time: a lock younger than import.lockTtlMinutes blocks a second run (409) -->
+		<try doc:name="Read run lock">
+			<os:retrieve key="run-lock" objectStore="Expense_Import_State_Store" target="runLock" doc:name="Run lock" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="No lock">
+					<set-variable variableName="runLock" value="#[null]" doc:name="No lock" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<ee:transform doc:name="Is the lock still valid?">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="lockBusy">
+					<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+not ExpenseImport::lockIsStale(
+	if (vars.runLock == null) null else read(vars.runLock as String, "application/json"),
+	vars.startedAt,
+	p('import.lockTtlMinutes') as Number)]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Another run in progress?">
+			<when expression="#[vars.lockBusy]">
+				<raise-error type="APP:CONFLICT" description="An expense import run is already in progress" doc:name="Raise CONFLICT" />
+			</when>
+		</choice>
+		<os:store key="run-lock" objectStore="Expense_Import_State_Store" doc:name="Take run lock">
+			<os:value>#[write({ runId: vars.runId, at: vars.startedAt }, 'application/json') as String]</os:value>
+		</os:store>
+
+		<set-variable variableName="runStatus" value="QUEUED" doc:name="QUEUED" />
+		<ee:transform doc:name="Build run report">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="runState" resource="dwl/prc-expense-import-run-state.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save run report">
+			<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+		</os:store>
+
+		<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+		<logger level="INFO" message="#[vars.correlationId ++ ' prc-expense-import-start accepted runId=' ++ vars.runId ++ ' dryRun=' ++ vars.runReq.dryRun ++ ' lookbackDays=' ++ vars.runReq.lookbackDays]" category="com.coalfire.prc" doc:name="Log run accepted" />
+		<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+		<async doc:name="Run in background">
+			<flow-ref name="prc-expense-import-run-subflow" doc:name="run import" />
+		</async>
+
+		<set-variable variableName="locationHeader" value="#['/prc-expense-import/api/v1/expense-imports/' ++ vars.runId]" doc:name="Location" />
+		<set-variable variableName="httpStatus" value="#[202]" doc:name="202" />
+		<set-payload value="#[{ runId: vars.runId, status: 'QUEUED', dryRun: vars.runReq.dryRun, acceptedAt: vars.startedAt }]" doc:name="RunAccepted" />
+		<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+		<logger level="INFO" message="#[vars.correlationId ++ ' prc-expense-import-start done runId=' ++ vars.runId ++ ' status=202 elapsedMs=' ++ ((now() as Number {unit: 'milliseconds'}) - vars.startMs)]" category="com.coalfire.prc" doc:name="Log start done" />
+		<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+	</sub-flow>
+
+	<!-- Background worker. Never throws: any failure becomes run status FAILED. Always releases the run lock.
+	     For every day of the look-back window, reads Emburse page by page (offset never above emburse.maxOffset)
+	     and hands each page to prc-expense-import-process-page-subflow. -->
+	<sub-flow name="prc-expense-import-run-subflow" doc:name="prc-expense-import-run-subflow">
+		<try doc:name="Run">
+			<set-variable variableName="runStatus" value="RUNNING" doc:name="RUNNING" />
+			<set-variable variableName="dryRun" value="#[vars.runReq.dryRun]" doc:name="dryRun for the system layers" />
+			<ee:transform doc:name="Load import configuration">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="importCfg" resource="dwl/prc-expense-import-config.dwl" />
+					<ee:set-variable variableName="crosswalk">
+						<![CDATA[%dw 2.0
+output application/java
+---
+readUrl("classpath://mappings/expense-type-crosswalk.json", "application/json")]]>
+					</ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<ee:transform doc:name="Scan window and counters">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="scanDays">
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::days((now() >> "UTC") as Date, vars.runReq.lookbackDays)]]>
+					</ee:set-variable>
+					<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27) -->
+					<ee:set-variable variableName="scanPasses">
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::scanPasses((now() >> "UTC") as Date, vars.runReq.lookbackDays, vars.importCfg.dateFilters, vars.importCfg.filterLookbacks, vars.importCfg.employeeIds, vars.importCfg.ownerScan)]]>
+					</ee:set-variable>
+					<ee:set-variable variableName="seenReportIds">
+						<![CDATA[%dw 2.0
+output application/java
+---
+[]]]>
+					</ee:set-variable>
+					<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27) -->
+					<ee:set-variable variableName="pageOffsets">
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::offsets(vars.importCfg.pageSize, vars.importCfg.maxOffset)]]>
+					</ee:set-variable>
+					<ee:set-variable variableName="outcomes">
+						<![CDATA[%dw 2.0
+output application/java
+---
+[]]]>
+					</ee:set-variable>
+					<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a day Emburse does not answer for no longer aborts the run, 2026-11-27) -->
+					<ee:set-variable variableName="failedDays">
+						<![CDATA[%dw 2.0
+output application/java
+---
+[]]]>
+					</ee:set-variable>
+					<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (failed days, 2026-11-27) -->
+					<ee:set-variable variableName="truncatedDays">
+						<![CDATA[%dw 2.0
+output application/java
+---
+[]]]>
+					</ee:set-variable>
+					<ee:set-variable variableName="daysScanned">
+						<![CDATA[%dw 2.0
+output application/java
+---
+0]]>
+					</ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<ee:transform doc:name="Build run report (RUNNING)">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="runState" resource="dwl/prc-expense-import-run-state.dwl" />
+				</ee:variables>
+			</ee:transform>
+			<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save RUNNING">
+				<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+			</os:store>
+
+			<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+			<set-variable variableName="runStartMs" value="#[now() as Number {unit: 'milliseconds'}]" doc:name="runStartMs" />
+			<logger level="INFO" message="#[vars.correlationId ++ ' prc-expense-import-run started runId=' ++ vars.runId ++ ' dryRun=' ++ vars.dryRun ++ ' days=' ++ sizeOf(vars.scanDays) ++ ' reportStatuses=[' ++ (vars.importCfg.reportStatuses joinBy ',') ++ '] lineStatuses=[' ++ (vars.importCfg.importLineStatuses joinBy ',') ++ ']']" category="com.coalfire.prc" doc:name="Log run started" />
+			<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+			<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (run by report id, 2026-11-24) -->
+			<choice doc:name="By report id or by window?">
+				<when expression="#[not isEmpty(vars.runReq.reportIds default [])]">
+					<!-- Manual run by report id: no date window and no report status filter; the line status filter still applies. A report Emburse does not know becomes REJECTED REPORT_NOT_FOUND. -->
+					<foreach collection="#[vars.runReq.reportIds]" doc:name="Each report id">
+						<set-variable variableName="currentReportId" value="#[payload]" doc:name="currentReportId" />
+						<set-variable variableName="emburseWindow" value="#[{ reportHeaderId: vars.currentReportId }]" doc:name="emburseWindow = report header" />
+						<try doc:name="Get the report">
+							<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="sys-emburse report header" />
+							<set-variable variableName="pageReports" value="#[payload]" doc:name="pageReports" />
+							<error-handler>
+								<on-error-continue type="APP:EMBURSE_REJECTED" logException="false" doc:name="Report not found">
+									<set-variable variableName="pageReports" value="#[[]]" doc:name="no report" />
+									<set-variable variableName="outcomes" value="#[vars.outcomes ++ [{ lineKey: vars.currentReportId, outcome: 'REJECTED', reason: 'REPORT_NOT_FOUND' }]]" doc:name="outcomes + REPORT_NOT_FOUND" />
+									<logger level="WARN" message="#[vars.correlationId ++ ' prc-expense-import-run report not found in Emburse reportId=' ++ vars.currentReportId]" category="com.coalfire.prc" doc:name="Log report not found" />
+								</on-error-continue>
+							</error-handler>
+						</try>
+						<choice doc:name="Report returned?">
+							<when expression="#[not isEmpty(vars.pageReports)]">
+								<flow-ref name="prc-expense-import-process-page-subflow" doc:name="process the report" />
+								<logger level="INFO" message="#[vars.correlationId ++ ' prc-expense-import-process-page done reportId=' ++ vars.currentReportId ++ ' outcomesSoFar=' ++ sizeOf(vars.outcomes) ++ ' elapsedMs=' ++ ((now() as Number {unit: 'milliseconds'}) - vars.pageStartMs)]" category="com.coalfire.prc" doc:name="Log report done" />
+							</when>
+						</choice>
+					</foreach>
+				</when>
+				<otherwise>
+			<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (run by report id, 2026-11-24) -->
+			<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27) -->
+			<foreach collection="#[vars.scanPasses]" doc:name="Each date filter (submitDate, exportDate)">
+			<set-variable variableName="currentPass" value="#[payload]" doc:name="currentPass" />
+			<foreach collection="#[vars.currentPass.days]" doc:name="Each day">
+			<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27) -->
+				<set-variable variableName="currentDay" value="#[payload]" doc:name="currentDay" />
+				<set-variable variableName="morePages" value="#[true]" doc:name="morePages" />
+				<foreach collection="#[vars.pageOffsets]" doc:name="Each page">
+					<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a day Emburse does not answer for no longer aborts the run, 2026-11-27) -->
+					<try doc:name="Read this page">
+					<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (failed days, 2026-11-27) -->
+					<choice doc:name="Another page?">
+						<when expression="#[vars.morePages]">
+							<set-variable variableName="pageOffset" value="#[payload]" doc:name="pageOffset" />
+							<set-variable variableName="emburseWindow" value="#[{ submitDate: vars.currentDay, dateFilter: vars.currentPass.filter, ownerId: vars.currentPass.ownerId, offset: vars.pageOffset }]" doc:name="emburseWindow" />
+							<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="sys-emburse reports" />
+							<set-variable variableName="pageReports" value="#[payload]" doc:name="pageReports" />
+							<set-variable variableName="morePages" value="#[sizeOf(vars.pageReports) >= vars.importCfg.pageSize]" doc:name="full page means more" />
+							<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a report found by both date filters is read once, G3, 2026-11-27) -->
+							<ee:transform doc:name="Drop reports already read">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="seenReportIds"><![CDATA[%dw 2.0
+output application/java
+---
+vars.seenReportIds ++ (vars.pageReports map ((r) -> r.reportId))]]></ee:set-variable>
+									<ee:set-variable variableName="pageReports"><![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::unseenReports(
+	if (vars.currentPass.filter == "ownerUniqueId") ExpenseImport::submittedWithin(vars.pageReports, (now() >> "UTC") as Date, vars.currentPass.lookbackDays)
+	else vars.pageReports,
+	vars.seenReportIds)]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a report found by both date filters is read once, G3, 2026-11-27) -->
+							<choice doc:name="Any reports on this page?">
+								<when expression="#[not isEmpty(vars.pageReports)]">
+									<flow-ref name="prc-expense-import-process-page-subflow" doc:name="process page" />
+									<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+									<logger level="INFO" message="#[vars.correlationId ++ ' prc-expense-import-process-page done day=' ++ vars.currentDay ++ ' offset=' ++ vars.pageOffset ++ ' outcomesSoFar=' ++ sizeOf(vars.outcomes) ++ ' elapsedMs=' ++ ((now() as Number {unit: 'milliseconds'}) - vars.pageStartMs)]" category="com.coalfire.prc" doc:name="Log page done" />
+									<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+								</when>
+							</choice>
+							<choice doc:name="Day larger than the paging cap?">
+								<when expression="#[vars.morePages and vars.pageOffset >= vars.importCfg.maxOffset]">
+									<choice doc:name="Day or owner?">
+										<when expression="#[vars.currentPass.filter == 'ownerUniqueId']">
+											<!-- CRTN-234 2026-11-27 (Q-114): an owner with more reports than the paging cap serves is shown in failedDays, never hidden -->
+											<set-variable variableName="failedDays" value="#[vars.failedDays ++ ['ownerUniqueId:' ++ vars.currentPass.ownerId ++ ':MORE_REPORTS_THAN_PAGING_CAP']]" doc:name="remember truncated owner" />
+										</when>
+										<otherwise>
+											<set-variable variableName="truncatedDays" value="#[vars.truncatedDays ++ [vars.currentDay]]" doc:name="remember truncated day" />
+										<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a truncated day is also a failed day, 2026-11-30) -->
+										<ee:transform doc:name="remember truncated day as failed day">
+											<ee:message />
+											<ee:variables>
+												<ee:set-variable variableName="failedDays"><![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+vars.failedDays ++ [ExpenseImport::truncatedDayEntry(vars.currentPass, vars.currentDay)]]]></ee:set-variable>
+											</ee:variables>
+										</ee:transform>
+										<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a truncated day is also a failed day, 2026-11-30) -->
+										</otherwise>
+									</choice>
+								</when>
+							</choice>
+						</when>
+					</choice>
+					<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a day Emburse does not answer for no longer aborts the run, 2026-11-27) -->
+					<error-handler>
+						<on-error-continue type="APP:EMBURSE_UNAVAILABLE" logException="false" doc:name="Emburse did not answer: remember the day, go on">
+							<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (the reason goes into the entry, 2026-11-30) -->
+							<ee:transform doc:name="remember failed day (with the reason)">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="failedDays"><![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+vars.failedDays ++ [ExpenseImport::failedDayEntry(vars.currentPass, vars.currentDay, error.description)]]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (the reason goes into the entry, 2026-11-30) -->
+							<set-variable variableName="morePages" value="#[false]" doc:name="no more pages for this day" />
+							<logger level="WARN" message="#[vars.correlationId ++ ' prc-expense-import-run Emburse did not answer after the retries, day skipped filter=' ++ (vars.currentPass.filter default 'submitDate') ++ ' day=' ++ vars.currentDay ++ ' offset=' ++ vars.pageOffset ++ ' reason=' ++ (error.description default '')]" category="com.coalfire.prc" doc:name="Log day skipped" />
+						</on-error-continue>
+					</error-handler>
+					</try>
+					<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (failed days, 2026-11-27) -->
+				</foreach>
+				<set-variable variableName="daysScanned" value="#[vars.daysScanned + 1]" doc:name="daysScanned" />
+				<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+				<logger level="DEBUG" message="#[vars.correlationId ++ ' prc-expense-import-run day done ' ++ vars.currentDay ++ ' outcomesSoFar=' ++ sizeOf(vars.outcomes)]" category="com.coalfire.prc" doc:name="Log day done" />
+				<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (logging standard, 2026-11-24) -->
+			</foreach>
+			</foreach>
+
+			<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (run by report id, 2026-11-24) -->
+				</otherwise>
+			</choice>
+			<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (run by report id, 2026-11-24) -->
+			<set-variable variableName="runStatus" value="#[if ((not isEmpty((vars.outcomes default []) filter ($.outcome == 'FAILED'))) or (not isEmpty(vars.failedDays default []))) 'COMPLETED_WITH_ERRORS' else 'COMPLETED']" doc:name="final status" /> <!-- CRTN-234 2026-11-27: a skipped day also makes the run COMPLETED_WITH_ERRORS -->
+			<set-variable variableName="finishedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="finishedAt" />
+			<ee:transform doc:name="Build run report (final)">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="runState" resource="dwl/prc-expense-import-run-state.dwl" />
+				</ee:variables>
+			</ee:transform>
+			<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save final report">
+				<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+			</os:store>
+			<choice doc:name="Clean real run?">
+				<when expression="#[vars.runStatus == 'COMPLETED' and not vars.runReq.dryRun]">
+					<os:store key="last-success" objectStore="Expense_Import_State_Store" doc:name="Remember last clean run">
+						<os:value>#[write({ runId: vars.runId, at: vars.finishedAt }, 'application/json') as String]</os:value>
+					</os:store>
+				</when>
+			</choice>
+			<try doc:name="Release run lock">
+				<os:remove key="run-lock" objectStore="Expense_Import_State_Store" doc:name="Remove run lock" />
+				<error-handler>
+					<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Lock already gone" />
+				</error-handler>
+			</try>
+			<logger level="INFO" message="#[vars.correlationId ++ ' expense import ' ++ vars.runId ++ ' ' ++ vars.runStatus ++ ' dryRun=' ++ vars.runReq.dryRun ++ ' lines=' ++ sizeOf(vars.outcomes) ++ ' daysScanned=' ++ vars.daysScanned ++ ' truncatedDays=' ++ sizeOf(vars.truncatedDays) ++ ' failedDays=' ++ sizeOf(vars.failedDays default []) ++ ' elapsedMs=' ++ ((now() as Number {unit: 'milliseconds'}) - vars.runStartMs)]" category="com.coalfire.prc" doc:name="Log run done" /> <!-- CRTN-234 logging standard 2026-11-24: daysScanned, truncatedDays and elapsedMs added to this line -->
+
+			<error-handler>
+				<on-error-continue type="ANY" logException="true" doc:name="Run failed">
+					<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (the failing component goes into the message, 2026-11-30) -->
+					<ee:transform doc:name="runError (code, description, failing component)">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="runError"><![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+{ code: ((error.errorType.namespace default 'MULE') ++ ':' ++ (error.errorType.identifier default 'ERROR')), message: ExpenseImport::runErrorMessage(error.description, error.failingComponent) }]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (the failing component, 2026-11-30) -->
+					<set-variable variableName="runStatus" value="FAILED" doc:name="FAILED" />
+					<set-variable variableName="finishedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="finishedAt" />
+					<try doc:name="Save FAILED and release lock">
+						<ee:transform doc:name="Build run report (FAILED)">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="runState" resource="dwl/prc-expense-import-run-state.dwl" />
+							</ee:variables>
+						</ee:transform>
+						<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save FAILED">
+							<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+						</os:store>
+						<error-handler>
+							<on-error-continue type="ANY" logException="true" doc:name="Could not save FAILED" />
+						</error-handler>
+					</try>
+					<try doc:name="Release run lock after failure">
+						<os:remove key="run-lock" objectStore="Expense_Import_State_Store" doc:name="Remove run lock" />
+						<error-handler>
+							<on-error-continue type="ANY" logException="false" doc:name="Lock already gone" />
+						</error-handler>
+					</try>
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- One page of Emburse reports, end to end. Input: vars.pageReports (their lines are read first), vars.importCfg, vars.crosswalk, vars.dryRun,
+	     vars.outcomes. Output: vars.outcomes extended with one outcome per line (holds, duplicates, rejects, results).
+	     Steps: filter and map -> skip lines already in Certinia -> find Resource and Project -> upsert reports ->
+	     upsert expenses (up to import.batchSize per call) -> outcomes. -->
+	<sub-flow name="prc-expense-import-process-page-subflow" doc:name="prc-expense-import-process-page-subflow">
+		<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (the report list holds only lineItemIds: read the Approved lines of each report) -->
+		<set-variable variableName="reportsWithLines" value="#[[]]" doc:name="reportsWithLines" />
+		<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report status filter in DataWeave, logging standard, 2026-11-24) -->
+		<set-variable variableName="pageStartMs" value="#[now() as Number {unit: 'milliseconds'}]" doc:name="pageStartMs" />
+		<ee:transform doc:name="Report status filter (emburse.reportStatuses)">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="reportsToRead">
+					<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::reportsToRead(vars.pageReports, vars.importCfg)]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="reportsSkippedByStatus">
+					<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::reportsSkippedByStatus(vars.pageReports, vars.importCfg)]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<logger level="INFO" message="#[vars.correlationId ++ ' prc-expense-import-process-page started reports=' ++ sizeOf(vars.pageReports) ++ ' toRead=' ++ sizeOf(vars.reportsToRead) ++ ' skippedByReportStatus=' ++ vars.reportsSkippedByStatus]" category="com.coalfire.prc" doc:name="Log page started" />
+		<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report status filter in DataWeave, logging standard, 2026-11-24) -->
+		<foreach collection="#[vars.reportsToRead]" doc:name="Each report: read its lines">
+			<set-variable variableName="currentReport" value="#[payload]" doc:name="currentReport" />
+			<choice doc:name="Report lists lines?">
+				<!-- CRTN-234 2026-11-24: a run by report id reads the lines even when the get-report answer lists no lineItemIds -->
+					<when expression="#[(not isEmpty(payload.lineItemIds default [])) or (not isEmpty(vars.importCfg.reportIds default []))]">
+					<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (line completeness: page through the lines until every lineItemId is received, G1 of the Emburse API review, 2026-11-27) -->
+					<set-variable variableName="currentReportLines" value="#[[]]" doc:name="currentReportLines" />
+					<set-variable variableName="lineOffset" value="#[0]" doc:name="lineOffset" />
+					<set-variable variableName="linesComplete" value="#[false]" doc:name="linesComplete" />
+						<set-variable variableName="lastPageEmpty" value="#[false]" doc:name="lastPageEmpty" />
+					<foreach collection="#[1 to (p('emburse.lineItemsMaxPages') as Number)]" doc:name="Each line page (bounded)">
+						<choice doc:name="Still missing lines?">
+							<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (stop at the paging cap: a deeper offset would fail the whole run in sys-emburse, 2026-11-27) -->
+							<when expression="#[(not vars.linesComplete) and (not vars.lastPageEmpty) and (vars.lineOffset &lt;= (p('emburse.maxOffset') as Number))]">
+								<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (stop at the paging cap, 2026-11-27) -->
+								<set-variable variableName="emburseWindow" value="#[{ reportId: vars.currentReport.reportId, offset: vars.lineOffset }]" doc:name="emburseWindow = this report, this page" />
+								<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="sys-emburse line items page" />
+								<set-variable variableName="linePage" value="#[payload]" doc:name="linePage" />
+								<set-variable variableName="currentReportLines" value="#[vars.currentReportLines ++ vars.linePage]" doc:name="add the page" />
+								<set-variable variableName="lineOffset" value="#[vars.lineOffset + sizeOf(vars.linePage)]" doc:name="next offset" />
+								<set-variable variableName="lastPageEmpty" value="#[isEmpty(vars.linePage)]" doc:name="an empty page ends the paging" />
+								<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (complete = every id received; an empty page only stops the loop, 2026-11-27) -->
+								<ee:transform doc:name="Are all lines of the report in?">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="linesComplete"><![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::linesComplete(vars.currentReport, vars.currentReportLines)]]></ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+							</when>
+						</choice>
+					</foreach>
+					<choice doc:name="All lines of the report received?">
+						<when expression="#[vars.linesComplete]">
+							<ee:transform doc:name="Put the lines on the report">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="reportsWithLines">
+										<![CDATA[%dw 2.0
+		import modules::ExpenseImport
+		output application/java
+		---
+		vars.reportsWithLines ++ [ExpenseImport::withLines(vars.currentReport, vars.currentReportLines)]]]>
+									</ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+						</when>
+						<otherwise>
+							<ee:transform doc:name="outcomes + REPORT_LINES_INCOMPLETE">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="outcomes"><![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+vars.outcomes ++ ExpenseImport::incompleteOutcomes(vars.currentReport)]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<logger level="WARN" message="#[vars.correlationId ++ ' prc-expense-import-process-page REPORT_LINES_INCOMPLETE reportId=' ++ vars.currentReport.reportId ++ ' lineItemIds=' ++ sizeOf(vars.currentReport.lineItemIds default []) ++ ' received=' ++ sizeOf(vars.currentReportLines) ++ ' pagesRead=' ++ (vars.lineOffset as String) ++ ' (report not imported; retried next run)']" category="com.coalfire.prc" doc:name="Log incomplete report" />
+						</otherwise>
+					</choice>
+					<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (line completeness, G1 of the Emburse API review, 2026-11-27) -->
+				</when>
+			</choice>
+		</foreach>
+		<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+		<ee:transform doc:name="Filter and map the page">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="prepared">
+					<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::prepare(vars.reportsWithLines, vars.importCfg, vars.crosswalk)]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.prepared.holds]" doc:name="outcomes + holds" />
+
+		<choice doc:name="Any candidate lines?">
+			<when expression="#[not isEmpty(vars.prepared.candidates)]">
+				<!-- 1. which line keys already exist in Certinia? they are skipped -->
+				<ee:transform doc:name="Query: existing expenses">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="certiniaQuery">
+							<![CDATA[%dw 2.0
+output application/java
+---
+{
+	object: vars.importCfg.objects.expense,
+	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25): with adjustments on, the amount and currency of every
+	// line of the key family (key LIKE 'key%') are read so a changed amount can be offset
+	fields: ["Id", vars.importCfg.lineExternalIdField] ++ (if (vars.importCfg.adjustments.enabled) ["pse__Amount__c", "CurrencyIsoCode", "pse__Reimbursement_Amount__c", "pse__Reimbursement_Currency__c"] else []),
+	keyField: vars.importCfg.lineExternalIdField,
+	likePrefix: vars.importCfg.adjustments.enabled,
+	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+	keys: vars.prepared.candidates map ((c) -> c.lineKey)
+}]]>
+						</ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia existing expenses" />
+				<ee:transform doc:name="Skip existing line keys">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="split">
+							<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::splitDuplicates(vars.prepared.candidates, payload, vars.importCfg)]]>
+						</ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.split.duplicates]" doc:name="outcomes + duplicates" />
+
+				<choice doc:name="Anything left to import?">
+					<when expression="#[not isEmpty(vars.split.remaining)]">
+						<!-- 2. Resource and Project in Certinia -->
+						<ee:transform doc:name="Query: resources">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="certiniaQuery">
+									<![CDATA[%dw 2.0
+output application/java
+---
+{
+	object: vars.importCfg.objects.resource,
+	fields: ["Id", vars.importCfg.resourceKeyField, "pse__Is_Resource_Active__c"],
+	keyField: vars.importCfg.resourceKeyField,
+	keys: vars.split.remaining map ((c) -> c.resourceKey),
+	extraWhere: "pse__Is_Resource__c = true"
+}]]>
+								</ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia resources" />
+						<set-variable variableName="resources" value="#[payload]" doc:name="resources" />
+						<ee:transform doc:name="Query: projects">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="certiniaQuery">
+									<![CDATA[%dw 2.0
+output application/java
+---
+{
+	object: vars.importCfg.objects.project,
+	fields: ["Id", vars.importCfg.projectKeyField, "pse__Is_Active__c", "pse__Closed_for_Expense_Entry__c"],
+	keyField: vars.importCfg.projectKeyField,
+	keys: vars.split.remaining map ((c) -> c.projectKey)
+}]]>
+								</ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia projects" />
+						<ee:transform doc:name="Resolve Resource and Project">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="resolved">
+									<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::resolveAll(vars.split.remaining, vars.resources, payload, vars.importCfg)]]>
+								</ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.resolved.rejected]" doc:name="outcomes + rejects" />
+						<set-variable variableName="readyLines" value="#[vars.resolved.ready]" doc:name="readyLines" />
+
+						<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25) -->
+						<!-- 2a. allocationId is the Milestone id. Only when certinia_expense.milestoneKeyField is set (Q-97); blank = no lookup, Project only -->
+						<choice doc:name="Milestone coding on?">
+							<when expression="#[(not isEmpty(vars.importCfg.milestoneLookupField default '')) and (not isEmpty(vars.readyLines))]">
+								<ee:transform doc:name="Query: milestones">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="certiniaQuery">
+											<![CDATA[%dw 2.0
+output application/java
+---
+{
+	object: vars.importCfg.objects.milestone,
+	fields: ["Id", vars.importCfg.milestoneLookupField, "pse__Project__c", "pse__Closed_for_Expense_Entry__c"],
+	keyField: vars.importCfg.milestoneLookupField,
+	keys: (vars.readyLines map ((r) -> r.milestoneKey)) filter ((k) -> k != null)
+}]]>
+										</ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia milestones" />
+								<ee:transform doc:name="Resolve Milestones">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="milestoned">
+											<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::resolveMilestones(vars.readyLines, payload, vars.importCfg)]]>
+										</ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.milestoned.rejected]" doc:name="outcomes + no milestone" />
+								<set-variable variableName="readyLines" value="#[vars.milestoned.ready]" doc:name="readyLines with milestone" />
+							</when>
+						</choice>
+						<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25) -->
+
+						<!-- 2b. every current project requires an active Assignment for the Resource (import.requireAssignment) -->
+						<choice doc:name="Assignment needed?">
+							<when expression="#[vars.importCfg.requireAssignment and (not isEmpty(vars.readyLines))]">
+								<ee:transform doc:name="Query: assignments">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="certiniaQuery">
+											<![CDATA[%dw 2.0
+output application/java
+---
+{
+	object: vars.importCfg.objects.assignment,
+	fields: ["Id", "pse__Resource__c", "pse__Project__c", "pse__Status__c", "pse__Closed_for_Expense_Entry__c"],
+	keyField: "pse__Resource__c",
+	keys: vars.readyLines map ((r) -> r.resourceId)
+}]]>
+										</ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia assignments" />
+								<ee:transform doc:name="Attach assignments">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="assigned">
+											<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::attachAssignments(vars.readyLines, payload, vars.importCfg)]]>
+										</ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.assigned.rejected]" doc:name="outcomes + no assignment" />
+								<set-variable variableName="readyLines" value="#[vars.assigned.ready]" doc:name="readyLines with assignment" />
+							</when>
+						</choice>
+
+						<choice doc:name="Any line ready to write?">
+							<when expression="#[not isEmpty(vars.readyLines)]">
+								<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b, 2026-11-24: reopen, add lines, re-approve) -->
+								<choice doc:name="Reopen sequence?">
+									<when expression="#[vars.importCfg.recipe == 'REOPEN_ADD_REAPPROVE']">
+										<!-- 2c. reports of this page that already exist in Certinia -->
+										<ee:transform doc:name="Query: existing reports">
+											<ee:message />
+											<ee:variables>
+												<ee:set-variable variableName="certiniaQuery"><![CDATA[%dw 2.0
+								output application/java
+								---
+								{
+									object: vars.importCfg.objects.report,
+									fields: ["Id", vars.importCfg.reportExternalIdField, "pse__Status__c", "pse__Submitted__c", "pse__Approved__c", "pse__Include_In_Financials__c", "pse__Invoiced__c", "pse__Project__c", "pse__Assignment__c", "pse__Milestone__c"],
+									keyField: vars.importCfg.reportExternalIdField,
+									keys: vars.readyLines map ((r) -> r.reportKey)
+								}]]></ee:set-variable>
+											</ee:variables>
+										</ee:transform>
+										<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia existing reports" />
+										<set-variable variableName="existingReports" value="#[payload]" doc:name="existingReports" />
+										<set-variable variableName="invoicedLines" value="#[[]]" doc:name="invoicedLines" />
+										<!-- 2d. verify not invoiced: lines of those reports that are invoiced or on a billing event item block the reopen -->
+										<choice doc:name="Any existing report?">
+											<when expression="#[not isEmpty(vars.existingReports)]">
+												<ee:transform doc:name="Query: invoiced lines">
+													<ee:message />
+													<ee:variables>
+														<ee:set-variable variableName="certiniaQuery"><![CDATA[%dw 2.0
+								output application/java
+								---
+								{
+									object: vars.importCfg.objects.expense,
+									fields: ["Id", "pse__Expense_Report__c"],
+									keyField: "pse__Expense_Report__c",
+									keys: vars.existingReports map ((r) -> r.Id),
+									extraWhere: "pse__Invoiced__c = true OR pse__Billing_Event_Item__c != null"
+								}]]></ee:set-variable>
+													</ee:variables>
+												</ee:transform>
+												<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia invoiced lines" />
+												<set-variable variableName="invoicedLines" value="#[payload]" doc:name="invoicedLines" />
+											</when>
+										</choice>
+										<ee:transform doc:name="Reopen plan">
+											<ee:message />
+											<ee:variables>
+												<ee:set-variable variableName="reopenPlan"><![CDATA[%dw 2.0
+								import modules::ExpenseImport
+								output application/java
+								---
+								ExpenseImport::reopenPlan(vars.readyLines, vars.existingReports, vars.invoicedLines, vars.importCfg)]]></ee:set-variable>
+											</ee:variables>
+										</ee:transform>
+										<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.reopenPlan.rejected]" doc:name="outcomes + invoiced (REPORT_LOCKED)" />
+										<set-variable variableName="readyLines" value="#[vars.reopenPlan.ready]" doc:name="readyLines not invoiced" />
+										<!-- 2e. unlock the locked reports: Draft, not submitted, not approved, not in financials, in one update -->
+										<choice doc:name="Any report to unlock?">
+											<when expression="#[not isEmpty(vars.reopenPlan.reopen)]">
+												<logger level="INFO" message="#[(vars.correlationId default '') ++ ' reopen ' ++ (sizeOf(vars.reopenPlan.reopen) as String) ++ ' approved report(s) to Draft before adding lines']" category="com.coalfire.expense" doc:name="Log reopen" />
+												<set-variable variableName="sfObject" value="#[vars.importCfg.objects.report]" doc:name="sfObject = report" />
+												<set-variable variableName="sfExternalId" value="#[vars.importCfg.reportExternalIdField]" doc:name="sfExternalId = report key" />
+												<set-variable variableName="sfRecords" value="#[vars.reopenPlan.reopen]" doc:name="sfRecords = unlock" />
+												<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="sys-certinia unlock reports" />
+												<ee:transform doc:name="After unlock">
+													<ee:message />
+													<ee:variables>
+														<ee:set-variable variableName="afterUnlock"><![CDATA[%dw 2.0
+								import modules::ExpenseImport
+								output application/java
+								---
+								ExpenseImport::afterUnlock(vars.readyLines, payload)]]></ee:set-variable>
+													</ee:variables>
+												</ee:transform>
+												<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.afterUnlock.rejected]" doc:name="outcomes + unlock failed (REPORT_LOCKED)" />
+												<set-variable variableName="readyLines" value="#[vars.afterUnlock.ready]" doc:name="readyLines after unlock" />
+											</when>
+										</choice>
+									</when>
+								</choice>
+								<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b) -->
+
+
+								<!-- 3. Expense Reports first (expenses need the report Id) -->
+								<ee:transform doc:name="Report records in batches">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="reportChunks">
+											<![CDATA[%dw 2.0
+import divideBy from dw::core::Arrays
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::reportRecords(vars.readyLines, vars.importCfg, vars.existingReports default []) divideBy vars.importCfg.batchSize]]>
+										</ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<set-variable variableName="reportResults" value="#[[]]" doc:name="reportResults" />
+								<foreach collection="#[vars.reportChunks]" doc:name="Each report batch">
+									<set-variable variableName="sfObject" value="#[vars.importCfg.objects.report]" doc:name="sfObject = report" />
+									<set-variable variableName="sfExternalId" value="#[vars.importCfg.reportExternalIdField]" doc:name="sfExternalId = report key" />
+									<set-variable variableName="sfRecords" value="#[payload]" doc:name="sfRecords" />
+									<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="sys-certinia upsert reports" />
+									<set-variable variableName="reportResults" value="#[vars.reportResults ++ payload]" doc:name="append report results" />
+								</foreach>
+
+								<!-- 4. Expenses -->
+								<ee:transform doc:name="Expense records in batches">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="expenses">
+											<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::expenseRecords(vars.readyLines, vars.reportResults, vars.importCfg)]]>
+										</ee:set-variable>
+										<ee:set-variable variableName="expenseChunks">
+											<![CDATA[%dw 2.0
+import divideBy from dw::core::Arrays
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::expenseRecords(vars.readyLines, vars.reportResults, vars.importCfg).records divideBy vars.importCfg.batchSize]]>
+										</ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.expenses.blocked]" doc:name="outcomes + blocked by report" />
+								<set-variable variableName="expenseResults" value="#[[]]" doc:name="expenseResults" />
+								<foreach collection="#[vars.expenseChunks]" doc:name="Each expense batch">
+									<set-variable variableName="sfObject" value="#[vars.importCfg.objects.expense]" doc:name="sfObject = expense" />
+									<set-variable variableName="sfExternalId" value="#[vars.importCfg.lineExternalIdField]" doc:name="sfExternalId = line key" />
+									<set-variable variableName="sfRecords" value="#[payload]" doc:name="sfRecords" />
+									<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="sys-certinia upsert expenses" />
+									<set-variable variableName="expenseResults" value="#[vars.expenseResults ++ payload]" doc:name="append expense results" />
+								</foreach>
+								<ee:transform doc:name="Results to outcomes">
+									<ee:message />
+									<ee:variables>
+										<ee:set-variable variableName="written">
+											<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+ExpenseImport::outcomesFrom(vars.expenseResults)]]>
+										</ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.written]" doc:name="outcomes + results" />
+
+								<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b, 2026-11-24: reopen, add lines, re-approve) -->
+								<!-- 5. re-approve every report of the page. Always runs, also when lines failed, so no report stays in Draft because of this run -->
+								<choice doc:name="Re-approve reports?">
+									<when expression="#[vars.importCfg.recipe == 'REOPEN_ADD_REAPPROVE']">
+										<ee:transform doc:name="Relock records">
+											<ee:message />
+											<ee:variables>
+												<ee:set-variable variableName="relockRecords"><![CDATA[%dw 2.0
+								import modules::ExpenseImport
+								output application/java
+								---
+								ExpenseImport::relockRecords(vars.readyLines, vars.reportResults, vars.importCfg)]]></ee:set-variable>
+												<ee:set-variable variableName="relockResults"><![CDATA[%dw 2.0
+								output application/java
+								---
+								[]]]></ee:set-variable>
+											</ee:variables>
+										</ee:transform>
+										<foreach collection="#[vars.relockRecords]" doc:name="Each report to approve">
+											<set-variable variableName="sfObject" value="#[vars.importCfg.objects.report]" doc:name="sfObject = report" />
+											<set-variable variableName="sfExternalId" value="#[vars.importCfg.reportExternalIdField]" doc:name="sfExternalId = report key" />
+											<set-variable variableName="sfRecords" value="#[[payload]]" doc:name="sfRecords = approve" />
+											<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="sys-certinia re-approve report" />
+											<set-variable variableName="relockResults" value="#[vars.relockResults ++ payload]" doc:name="append relock results" />
+										</foreach>
+										<ee:transform doc:name="Mark reports left in Draft">
+											<ee:message />
+											<ee:variables>
+												<ee:set-variable variableName="outcomes"><![CDATA[%dw 2.0
+								import modules::ExpenseImport
+								output application/java
+								---
+								ExpenseImport::markLeftDraft(vars.outcomes, vars.readyLines, vars.relockResults)]]></ee:set-variable>
+											</ee:variables>
+										</ee:transform>
+										<logger level="INFO" message="#[(vars.correlationId default '') ++ ' re-approved ' ++ (sizeOf((vars.relockResults default []) filter ($.successful default false)) as String) ++ ' of ' ++ (sizeOf(vars.relockResults default []) as String) ++ ' report(s)']" category="com.coalfire.expense" doc:name="Log re-approve" />
+									</when>
+								</choice>
+								<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b) -->
+
+							</when>
+						</choice>
+					</when>
+				</choice>
+			</when>
+		</choice>
+	</sub-flow>
+</mule> <!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->

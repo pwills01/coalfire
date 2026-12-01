@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>Revenue 300</label>
+    <protected>false</protected>
+    <values><field>Active__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>Certinia_GLA_Code__c</field><value xsi:type="xsd:string">300</value></values>
+    <values><field>NetSuite_Deferred_Account_Id__c</field><value xsi:type="xsd:string">274</value></values>
+    <values><field>NetSuite_Revenue_Account_Id__c</field><value xsi:type="xsd:string">54</value></values>
+    <values><field>Notes__c</field><value xsi:type="xsd:string">Starter row, 24 Nov 2026: Certinia 300 Revenue to NetSuite 400000 TAAS Revenue (id 54), deferred 250100 Deferred Revenue - Services (id 274). Assumes only services revenue goes through Certinia recognition: finance to confirm.</value></values>
+</CustomMetadata>

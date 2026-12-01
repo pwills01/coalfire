@@ -1,0 +1,17 @@
+{
+  "runId": "sample-05",
+  "dryRun": false,
+  "batch": {
+    "number": 1,
+    "of": 1
+  },
+  "rows": [
+    {
+      "employeeId": "100917",
+      "category": "(PSA)Product Experience",
+      "skillName": "Age Assurance Laws",
+      "level": 2,
+      "sourceKey": "S05-1"
+    }
+  ]
+}

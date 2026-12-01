@@ -1,0 +1,262 @@
+openapi: 3.0.3
+info:
+  title: prc-fx-rates
+  version: 1.1.0
+  description: |
+    Process API. Copies currency exchange rates from NetSuite (SuiteQL table `currencyrate`, loaded by Xignite) into
+    Certinia `c2g__codaExchangeRate__c`, so Certinia invoices in GBP and EUR use the same rates as NetSuite.
+
+    **Scheduled and manual.** A scheduler flow runs this once a day (cron `fx.sync.cron`, default 06:00 UTC, zone `fx.sync.timeZone`; started or stopped per
+    environment with `fx.sync.scheduler.initialState`; the scheduled run only reports until `fx.sync.scheduler.dryRun`
+    is `false`). `POST /syncs` runs the same code on demand. Results of both are kept for 7 days and read with
+    `GET /syncs/{runId}`.
+
+    **Which rates.** Driven by the Certinia setup. Each company's non-home Accounting Currency
+    (`c2g__codaAccountingCurrency__c`, for example Coalfire Systems Limited: home GBP, USD) is a target; the rate comes from
+    the NetSuite row with base currency = the company's home currency and transaction currency = that currency. Only
+    currencies in `fx.netsuite.currencies` (USD, GBP, EUR) are synced. A company with no Accounting Currency for an
+    allowed currency (today: EUR everywhere) gets nothing written; the response lists it in `missingAccountingCurrencies`.
+
+    **Direction and rounding.** NetSuite stores home units per 1 foreign unit; Certinia stores foreign units per 1
+    home unit. The rate is inverted (`fx.rate.invert`) and rounded to `fx.rate.scale` (6 decimal places).
+
+    **What is new.** The highest NetSuite `currencyrate` id loaded (the watermark, kept in an object store). First run
+    with no watermark: rates effective in the last `fx.sync.initialLookbackDays` days. `sinceId` or `sinceDate` in the
+    request override the watermark for that run and leave it unchanged.
+
+    **Idempotency.** Each row is upserted on `c2g__ExternalId__c` = `NS-<accounting currency id>-<yyyymmdd>`. NetSuite is
+    the book of record: a rate that changed for a date already loaded overwrites the Certinia rate (reported as an
+    update). Rows already equal are not written. If NetSuite holds two rows for the same pair and date, the one with the
+    highest id wins.
+
+    **Partial failure.** Rows are upserted in batches of 200. A failed row is listed in `written.errors`; other rows are
+    still written. The watermark moves only when a real run had no failed row, so a failed row is retried next run.
+
+    **Dry run.** `dryRun` defaults to true. A dry run reads NetSuite and Certinia, returns what it would create or
+    update, and writes nothing (no Certinia write, no watermark change).
+
+    **Auth.** Every operation requires the `X-APIM-ID` header.
+servers:
+  - url: https://{host}/prc-fx-rates/api/v1
+    variables:
+      host:
+        default: coalfire-certinia-integration-dev.example.com
+security:
+  - apimId: []
+tags:
+  - name: Syncs
+paths:
+  /syncs:
+    post:
+      tags: [Syncs]
+      operationId: startFxRateSync
+      summary: Run an exchange rate sync now (dry run by default)
+      description: |
+        Synchronous. Returns 200 with the result; the run is also stored for `GET /syncs/{runId}`.
+        A 200 does not mean every row was written: check `written.failed`. Send `{}` for a dry run.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncRequest'
+            example:
+              dryRun: true
+              sinceDate: '2026-11-10'
+      responses:
+        '200':
+          description: Sync finished (or planned, for a dry run).
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Rejected' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /syncs/{runId}:
+    get:
+      tags: [Syncs]
+      operationId: getFxRateSync
+      summary: Result of a manual or scheduled sync
+      description: Results are kept for 7 days. 404 when the runId is unknown or expired.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: runId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The stored result.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+components:
+  securitySchemes:
+    apimId:
+      type: apiKey
+      in: header
+      name: X-APIM-ID
+      description: Shared secret. Must match the `apim.sharedSecret` property of the target environment.
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Propagated to logs. Generated if absent.
+      schema: { type: string }
+  headers:
+    CorrelationId:
+      schema: { type: string }
+  schemas:
+    SyncRequest:
+      type: object
+      properties:
+        dryRun:
+          type: boolean
+          default: true
+          description: Defaults to true. Only an explicit false writes to Certinia.
+        sinceId:
+          type: integer
+          minimum: 0
+          description: Read NetSuite `currencyrate` rows with an id above this, instead of the watermark. The watermark is not changed.
+        sinceDate:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+          description: Read rates effective on or after this date (yyyy-MM-dd), instead of the watermark. Ignored when `sinceId` is set. The watermark is not changed.
+    SyncResult:
+      type: object
+      required: [runId, trigger, dryRun, summary, written]
+      properties:
+        runId: { type: string }
+        trigger: { type: string, enum: [MANUAL, SCHEDULER] }
+        dryRun: { type: boolean }
+        startedAt: { type: string }
+        finishedAt: { type: string }
+        summary:
+          type: object
+          properties:
+            watermarkFrom: { type: string, description: 'Where this run started reading, for example "watermark 196401" or "initial lookback 2026-11-10".' }
+            accountingCurrenciesRead: { type: integer, description: 'Accounting Currency rows the integration user can see in Certinia. 0 means a permission or query problem.' }
+            targets: { type: integer, description: 'Company and non-home currency combinations found in Certinia.' }
+            netsuiteRowsRead: { type: integer }
+            rowsForTargets: { type: integer }
+            duplicatesCollapsed: { type: integer }
+            rejected: { type: integer }
+            toCreate: { type: integer }
+            toUpdate: { type: integer }
+            unchanged: { type: integer }
+            maxNetsuiteRateId: { type: integer, nullable: true }
+        written:
+          type: object
+          description: All zero for a dry run.
+          properties:
+            attempted: { type: integer }
+            succeeded: { type: integer }
+            failed: { type: integer }
+            errors:
+              type: array
+              items:
+                type: object
+                properties:
+                  externalId: { type: string }
+                  code: { type: string }
+                  message: { type: string }
+        watermark:
+          type: object
+          properties:
+            previous: { type: string, nullable: true }
+            current: { type: string, nullable: true }
+            moved: { type: boolean }
+        accountingCurrenciesSeen:
+          type: array
+          description: The Certinia Accounting Currency rows the integration user can read (company, currency, home flag).
+          items:
+            type: object
+            properties:
+              company: { type: string }
+              currency: { type: string }
+              home: { type: string }
+        targets:
+          type: array
+          items:
+            type: object
+            properties:
+              companyName: { type: string }
+              home: { type: string }
+              currency: { type: string }
+        missingAccountingCurrencies:
+          type: array
+          description: Allowed currencies a company has no Accounting Currency for. Nothing is written for them.
+          items:
+            type: object
+            properties:
+              companyId: { type: string }
+              companyName: { type: string }
+              currencyCode: { type: string }
+        changes:
+          type: array
+          description: Rows created or updated (or that would be), at most 200, oldest date first.
+          items:
+            type: object
+            properties:
+              externalId: { type: string }
+              action: { type: string, enum: [create, update] }
+              companyName: { type: string }
+              homeCode: { type: string }
+              currencyCode: { type: string }
+              effectiveDate: { type: string }
+              nsRateId: { type: integer }
+              nsRate: { type: number, description: 'NetSuite value: home units per 1 foreign unit.' }
+              rate: { type: number, description: 'Value written to c2g__Rate__c.' }
+              certiniaRate: { type: number, nullable: true, description: 'Existing Certinia value for an update.' }
+        changesTruncated: { type: boolean }
+        rejected:
+          type: array
+          items:
+            type: object
+            properties:
+              externalId: { type: string }
+              nsRateId: { type: integer }
+              reason: { type: string }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'BAD_REQUEST, UNAUTHORIZED, NOT_FOUND, NETSUITE_REJECTED (422), NETSUITE_UNAVAILABLE (retryable), CERTINIA_UNAVAILABLE (retryable), NETSUITE_AUTH_FAILED, INTERNAL_ERROR. Router errors: METHOD_NOT_ALLOWED (405), NOT_ACCEPTABLE (406), UNSUPPORTED_MEDIA_TYPE (415), NOT_IMPLEMENTED (501).' }
+        message: { type: string }
+        retryable: { type: boolean }
+        correlationId: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing or invalid X-APIM-ID.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Unknown or expired runId.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Rejected:
+      description: NetSuite refused the query (NETSUITE_REJECTED).
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ServerError:
+      description: Unexpected error, or NetSuite authentication failed.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unavailable:
+      description: NetSuite or Certinia unreachable or timed out. Retryable.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

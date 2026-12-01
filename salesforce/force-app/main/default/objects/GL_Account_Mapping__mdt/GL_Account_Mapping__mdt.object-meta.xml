@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>GL Account Mapping</label>
+    <pluralLabel>GL Account Mappings</pluralLabel>
+    <description>Revenue journal (Mule, Certinia to NetSuite): which NetSuite revenue and deferred revenue accounts a Certinia revenue recognition line posts to. One row per Certinia revenue general ledger account. Read by the Mule app at run time (cached about 10 minutes).</description>
+    <visibility>Public</visibility>
+</CustomObject>

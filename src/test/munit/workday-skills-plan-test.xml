@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+	xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- Exercises modules/WorkdaySkills.dwl through dwl/workday-skills-plan.dwl with the middleware row fixtures
+	     (src/test/resources/workday). No Workday, middleware or Certinia connection needed. -->
+
+	<munit:config name="workday-skills-plan-test.xml" />
+
+	<munit:test name="workday-skills-plan-fresh-load-test" doc:name="Fresh load: 2 creates, 2 exceptions">
+		<munit:behavior>
+			<ee:transform doc:name="Load fixtures and props">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="wdRows"><![CDATA[%dw 2.0
+output application/java
+---
+readUrl("classpath://workday/sample_skill_rows.json", "application/json").rows]]></ee:set-variable>
+					<ee:set-variable variableName="resources"><![CDATA[%dw 2.0
+output application/java
+---
+readUrl("classpath://workday/sample_certinia_lookups.json", "application/json").resources]]></ee:set-variable>
+					<ee:set-variable variableName="catalog"><![CDATA[%dw 2.0
+output application/java
+---
+readUrl("classpath://workday/sample_certinia_lookups.json", "application/json").catalog]]></ee:set-variable>
+					<ee:set-variable variableName="existing"><![CDATA[%dw 2.0
+output application/java
+---
+[]]]></ee:set-variable>
+					<ee:set-variable variableName="wdProps"><![CDATA[%dw 2.0
+output application/java
+---
+{ ratingMap: { "2": "2 - Some Familiarity", "3": "3 - Comfortable", "4": "4 - Strong", "5": "5 - Expert" }, approvalStatus: "", allowUpdate: false }]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</munit:behavior>
+		<munit:execution>
+			<ee:transform doc:name="Plan">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="plan" resource="dwl/workday-skills-plan.dwl" />
+				</ee:variables>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.plan.summary.ignored]" is="#[MunitTools::equalTo(3)]" message="ignored by category and level rules" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.rowsReceived]" is="#[MunitTools::equalTo(7)]" message="received" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.eligible]" is="#[MunitTools::equalTo(4)]" message="eligible" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.toCreate]" is="#[MunitTools::equalTo(2)]" message="creates" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.exceptions]" is="#[MunitTools::equalTo(2)]" message="exceptions" />
+			<munit-tools:assert-that expression="#[vars.plan.creates[0].pse__Resource__c]" is="#[MunitTools::equalTo('003AA0000001')]" message="leading zeros stripped to match resource" />
+			<munit-tools:assert-that expression="#[vars.plan.creates[0].pse__Rating__c]" is="#[MunitTools::equalTo('4 - Strong')]" message="rating mapped" />
+			<munit-tools:assert-that expression="#[vars.plan.exceptions map $.reason]" is="#[MunitTools::equalTo(['Skill not in Certinia catalog', 'No active Certinia resource for this Employee ID'])]" message="exception reasons" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="workday-skills-plan-diff-test" doc:name="Diff: one unchanged, one update">
+		<munit:behavior>
+			<ee:transform doc:name="Load fixtures and props">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="wdRows"><![CDATA[%dw 2.0
+output application/java
+---
+readUrl("classpath://workday/sample_skill_rows.json", "application/json").rows]]></ee:set-variable>
+					<ee:set-variable variableName="resources"><![CDATA[%dw 2.0
+output application/java
+---
+readUrl("classpath://workday/sample_certinia_lookups.json", "application/json").resources]]></ee:set-variable>
+					<ee:set-variable variableName="catalog"><![CDATA[%dw 2.0
+output application/java
+---
+readUrl("classpath://workday/sample_certinia_lookups.json", "application/json").catalog]]></ee:set-variable>
+					<ee:set-variable variableName="existing"><![CDATA[%dw 2.0
+output application/java
+---
+[
+	{ Id: "a0R000000000001", pse__Resource__c: "003AA0000001", pse__Skill_Certification__c: "aIlAA0000001", pse__Rating__c: "2 - Some Familiarity" },
+	{ Id: "a0R000000000002", pse__Resource__c: "003AA0000002", pse__Skill_Certification__c: "aIlAA0000002", pse__Rating__c: "5 - Expert" }
+]]]></ee:set-variable>
+					<ee:set-variable variableName="wdProps"><![CDATA[%dw 2.0
+output application/java
+---
+{ ratingMap: { "2": "2 - Some Familiarity", "3": "3 - Comfortable", "4": "4 - Strong", "5": "5 - Expert" }, approvalStatus: "", allowUpdate: false }]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</munit:behavior>
+		<munit:execution>
+			<ee:transform doc:name="Plan">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="plan" resource="dwl/workday-skills-plan.dwl" />
+				</ee:variables>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.plan.summary.toCreate]" is="#[MunitTools::equalTo(0)]" message="creates" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.toUpdate]" is="#[MunitTools::equalTo(1)]" message="updates" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.unchanged]" is="#[MunitTools::equalTo(1)]" message="unchanged" />
+			<munit-tools:assert-that expression="#[vars.plan.updates[0].Id]" is="#[MunitTools::equalTo('a0R000000000001')]" message="update targets the existing rating" />
+			<munit-tools:assert-that expression="#[vars.plan.updates[0].pse__Rating__c]" is="#[MunitTools::equalTo('4 - Strong')]" message="update carries new rating" />
+		</munit:validation>
+	</munit:test>
+	<!-- dwl/workday-skills-result.dwl: dry run (no write results) and a live run with one failed create. -->
+	<munit:test name="workday-skills-result-dry-run-test" doc:name="Result: dry run has zero writes">
+		<munit:behavior>
+			<ee:transform doc:name="Vars">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="runId"><![CDATA[%dw 2.0
+output application/java
+---
+"run-1"]]></ee:set-variable>
+					<ee:set-variable variableName="wdRun"><![CDATA[%dw 2.0
+output application/java
+---
+{ dryRun: true, runId: "mw-1", batch: { number: 2, of: 3 } }]]></ee:set-variable>
+					<ee:set-variable variableName="wdProps"><![CDATA[%dw 2.0
+output application/java
+---
+{ allowUpdate: false }]]></ee:set-variable>
+					<ee:set-variable variableName="plan"><![CDATA[%dw 2.0
+output application/java
+---
+{ summary: { toCreate: 2 }, updatePreview: [], exceptions: [] }]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</munit:behavior>
+		<munit:execution>
+			<ee:transform doc:name="Result">
+				<ee:message>
+					<ee:set-payload resource="dwl/workday-skills-result.dwl" />
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.dryRun]" is="#[MunitTools::equalTo(true)]" message="dryRun echoed" />
+				<munit-tools:assert-that expression="#[payload.runId]" is="#[MunitTools::equalTo('mw-1')]" message="caller runId echoed" />
+				<munit-tools:assert-that expression="#[payload.batch.number]" is="#[MunitTools::equalTo(2)]" message="batch echoed" />
+			<munit-tools:assert-that expression="#[payload.written.creates.attempted]" is="#[MunitTools::equalTo(0)]" message="no creates attempted" />
+			<munit-tools:assert-that expression="#[payload.summary.toCreate]" is="#[MunitTools::equalTo(2)]" message="summary passed through" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="workday-skills-result-live-run-test" doc:name="Result: live run counts failures">
+		<munit:behavior>
+			<ee:transform doc:name="Vars">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="runId"><![CDATA[%dw 2.0
+output application/java
+---
+"run-2"]]></ee:set-variable>
+					<ee:set-variable variableName="wdRun"><![CDATA[%dw 2.0
+output application/java
+---
+{ dryRun: false }]]></ee:set-variable>
+					<ee:set-variable variableName="wdProps"><![CDATA[%dw 2.0
+output application/java
+---
+{ allowUpdate: false }]]></ee:set-variable>
+					<ee:set-variable variableName="plan"><![CDATA[%dw 2.0
+output application/java
+---
+{ summary: { toCreate: 2 }, updatePreview: [], exceptions: [] }]]></ee:set-variable>
+					<ee:set-variable variableName="createResult"><![CDATA[%dw 2.0
+output application/java
+---
+{ items: [
+	{ successful: true, errors: [] },
+	{ successful: false, errors: [{ statusCode: "REQUIRED_FIELD_MISSING", message: "Required fields are missing" }] }
+] }]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</munit:behavior>
+		<munit:execution>
+			<ee:transform doc:name="Result">
+				<ee:message>
+					<ee:set-payload resource="dwl/workday-skills-result.dwl" />
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.written.creates.attempted]" is="#[MunitTools::equalTo(2)]" message="attempted" />
+			<munit-tools:assert-that expression="#[payload.written.creates.succeeded]" is="#[MunitTools::equalTo(1)]" message="succeeded" />
+			<munit-tools:assert-that expression="#[payload.written.creates.failed]" is="#[MunitTools::equalTo(1)]" message="failed" />
+			<munit-tools:assert-that expression="#[payload.written.creates.errors[0]]" is="#[MunitTools::equalTo('REQUIRED_FIELD_MISSING: Required fields are missing')]" message="error text" />
+		</munit:validation>
+	</munit:test>
+	<!-- dwl/workday-props.dwl reads workday.* from properties/dev.config.yaml. -->
+	<munit:test name="workday-props-test" doc:name="Props: rating map and flags load from config">
+		<munit:execution>
+			<ee:transform doc:name="Props">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="wdProps" resource="dwl/workday-props.dwl" />
+				</ee:variables>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.wdProps.ratingMap['2']]" is="#[MunitTools::equalTo('2 - Some Familiarity')]" message="w2" />
+			<munit-tools:assert-that expression="#[vars.wdProps.ratingMap['5']]" is="#[MunitTools::equalTo('5 - Expert')]" message="w5" />
+			<munit-tools:assert-that expression="#[vars.wdProps.allowUpdate]" is="#[MunitTools::equalTo(false)]" message="updates off by default" />
+		</munit:validation>
+	</munit:test>
+</mule>

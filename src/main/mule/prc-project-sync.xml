@@ -1,0 +1,270 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+	<!-- =====================================================================
+	     prc-project-sync  (contract: src/main/resources/api/prc-project-sync.oas.yaml, design: docs/project-sync-design.md)
+	     Creates the NetSuite project (job) for Certinia projects (pse__Proj__c) that have none, and writes the NetSuite id back to
+	     pse__Proj__c.NetSuite_Project_ID__c. No event source: called on demand (for example by a Salesforce schedule), so it costs no
+	     flow of the licence. Synchronous, bounded by maxProjects.
+	     Per project: id already set -> UNCHANGED; job found by external id -> LINKED; found by the OpenAir id -> LINKED_LEGACY;
+	     else created (PUT eid:<Salesforce project id>) -> CREATED. The write-back is the commit point: a rerun after a failed write-back
+	     finds the job by external id and links it, so a job is never created twice. dryRun (default true) writes nothing.
+	     ===================================================================== -->
+
+	<sub-flow name="prc-project-sync-start-subflow" doc:name="prc-project-sync-start-subflow">
+		<ee:transform doc:name="Validate request">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="pjReq" resource="dwl/pj-request.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid request?">
+			<when expression="#[vars.pjReq.invalid != null]">
+				<raise-error type="APP:BAD_REQUEST" description="#[vars.pjReq.invalid]" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<ee:transform doc:name="Selection for sys-certinia">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="pjSel"><![CDATA[%dw 2.0
+output application/java
+---
+{ ids: vars.pjReq.projectIds, limit: vars.pjReq.maxProjects }]]></ee:set-variable>
+				<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.projects", kind: null, id: null }]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<flow-ref name="sys-certinia-read-projects-subflow" doc:name="sys-certinia read projects" />
+		<set-variable variableName="pjProjects" value="#[payload.items]" doc:name="projects" />
+		<set-variable variableName="pjResults" value="#[[]]" doc:name="results" />
+		<foreach collection="#[vars.pjProjects]" doc:name="Each project">
+			<set-variable variableName="pj" value="#[payload]" doc:name="project" />
+			<flow-ref name="prc-project-sync-one-subflow" doc:name="sync one project" />
+			<set-variable variableName="pjResults" value="#[vars.pjResults ++ [vars.pjResult]]" doc:name="append result" />
+		</foreach>
+		<ee:transform doc:name="Response">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+{
+	dryRun: vars.pjReq.dryRun,
+	count: sizeOf(vars.pjResults),
+	summary: (vars.pjResults groupBy $.action) mapObject ((v, k) -> { (k): sizeOf(v) }),
+	results: vars.pjResults
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<set-variable variableName="httpStatus" value="#[200]" doc:name="200" />
+	</sub-flow>
+
+	<!-- One project. Output: vars.pjResult. Never throws: any failure becomes a REJECTED result. Input: vars.pj. -->
+	<sub-flow name="prc-project-sync-one-subflow" doc:name="prc-project-sync-one-subflow">
+		<ee:transform doc:name="Reset per-project state">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="pjAction"><![CDATA[%dw 2.0
+output application/java
+---
+"UNCHANGED"]]></ee:set-variable>
+				<ee:set-variable variableName="pjNsId"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="pjWritebackError"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="rejectCode"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="customer"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="subsidiaryId"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="jobBody"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<try doc:name="Sync one project">
+			<choice doc:name="Already has a NetSuite project?">
+				<when expression="#[vars.pj.netsuiteProjectId != null]">
+					<set-variable variableName="pjNsId" value="#[vars.pj.netsuiteProjectId]" doc:name="existing id" />
+				</when>
+				<otherwise>
+					<ee:transform doc:name="Missing data">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="pjMissing"><![CDATA[%dw 2.0
+import modules::ProjectModel
+output application/java
+---
+ProjectModel::missing(vars.pj)]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<choice doc:name="Complete?">
+						<when expression="#[not isEmpty(vars.pjMissing)]">
+							<raise-error type="APP:PROJECT_INCOMPLETE" description="#['The Certinia project cannot be created in NetSuite, missing: ' ++ (vars.pjMissing joinBy ', ')]" doc:name="Raise PROJECT_INCOMPLETE" />
+						</when>
+					</choice>
+
+					<!-- customer: the Account must already exist in NetSuite (account sync is handled elsewhere), in the subsidiary mapped from the project company when there is a mapping -->
+					<try doc:name="Resolve customer">
+						<ee:transform doc:name="Route for customer lookup">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "netsuite.customer", kind: null, id: vars.pj.accountId }]]></ee:set-variable>
+								<ee:set-variable variableName="customerSubsidiaryId"><![CDATA[%dw 2.0
+output application/java
+var map = readUrl("classpath://mappings/project-company-subsidiary.json", "application/json")
+---
+if (vars.pj.companyId == null) null else map[vars.pj.companyId]]]></ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<flow-ref name="sys-netsuite-get-customer-subflow" doc:name="sys-netsuite customer" />
+						<set-variable variableName="customer" value="#[payload]" doc:name="customer" />
+						<error-handler>
+							<on-error-propagate type="APP:NOT_FOUND" doc:name="Customer not synced">
+								<set-variable variableName="rejectCode" value="MISSING_CUSTOMER_MAPPING" doc:name="MISSING_CUSTOMER_MAPPING" />
+								<raise-error type="APP:NOT_FOUND" description="#['NetSuite customer not found for Salesforce Account ' ++ vars.pj.accountId ++ '. Run the account sync first. ' ++ (error.description default '')]" doc:name="Re-raise" />
+							</on-error-propagate>
+							<on-error-propagate type="APP:CONFLICT" doc:name="Customer ambiguous">
+								<set-variable variableName="rejectCode" value="AMBIGUOUS_CUSTOMER_MAPPING" doc:name="AMBIGUOUS_CUSTOMER_MAPPING" />
+							</on-error-propagate>
+						</error-handler>
+					</try>
+					<ee:transform doc:name="Subsidiary, NetSuite props">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="subsidiaryId"><![CDATA[%dw 2.0
+output application/java
+---
+vars.customerSubsidiaryId default vars.customer.subsidiaryId]]></ee:set-variable>
+							<ee:set-variable variableName="netsuiteProps" resource="dwl/netsuite-props.dwl" />
+						</ee:variables>
+					</ee:transform>
+
+					<!-- does a job exist already? by external id (the Salesforce project Id) or by the OpenAir id -->
+					<ee:transform doc:name="Job key">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="jobKey"><![CDATA[%dw 2.0
+output application/java
+---
+{ externalId: vars.pj.id, legacyId: vars.pj.legacyProjectId }]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<flow-ref name="sys-netsuite-find-job-subflow" doc:name="sys-netsuite find job" />
+					<set-variable variableName="jobMatches" value="#[payload.matches]" doc:name="matches" />
+					<choice doc:name="More than one job?">
+						<when expression="#[sizeOf(vars.jobMatches) > 1]">
+							<raise-error type="APP:AMBIGUOUS_PROJECT_MAPPING" description="#['More than one NetSuite project matches Certinia project ' ++ vars.pj.id ++ ': ' ++ (vars.jobMatches map $.id joinBy ', ') ++ '. Set NetSuite_Project_ID__c on the project to choose one.']" doc:name="Raise AMBIGUOUS_PROJECT_MAPPING" />
+						</when>
+					</choice>
+					<ee:transform doc:name="Action and job body">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="pjAction"><![CDATA[%dw 2.0
+output application/java
+---
+if (isEmpty(vars.jobMatches)) "CREATED" else (if (vars.jobMatches[0].via == "EXTERNAL_ID") "LINKED" else "LINKED_LEGACY")]]></ee:set-variable>
+							<ee:set-variable variableName="jobIn" resource="dwl/pj-job-input.dwl" />
+						</ee:variables>
+					</ee:transform>
+					<ee:transform doc:name="NetSuite job body (shown on a dry run)">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="jobBody" resource="dwl/netsuite-job-body.dwl" />
+						</ee:variables>
+					</ee:transform>
+
+					<choice doc:name="Dry run?">
+						<when expression="#[not vars.pjReq.dryRun]">
+							<choice doc:name="Link or create?">
+								<when expression="#[vars.pjAction == 'CREATED']">
+									<ee:transform doc:name="Route + body: create job">
+										<ee:message>
+											<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+vars.jobIn]]></ee:set-payload>
+										</ee:message>
+										<ee:variables>
+											<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "netsuite.job.upsert", kind: null, id: vars.pj.id }]]></ee:set-variable>
+										</ee:variables>
+									</ee:transform>
+									<flow-ref name="sys-netsuite-upsert-job-subflow" doc:name="sys-netsuite upsert job" />
+									<set-variable variableName="pjNsId" value="#[payload.netsuiteId]" doc:name="new job id" />
+								</when>
+								<otherwise>
+									<set-variable variableName="pjNsId" value="#[vars.jobMatches[0].id]" doc:name="linked job id" />
+								</otherwise>
+							</choice>
+							<!-- the commit point: NetSuite id back to Certinia. A failure here does not undo the job; the next run links it. -->
+							<try doc:name="Write NetSuite id to Certinia">
+								<ee:transform doc:name="Route + body: write back">
+									<ee:message>
+										<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+{ netsuiteId: vars.pjNsId }]]></ee:set-payload>
+									</ee:message>
+									<ee:variables>
+										<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.project.write", kind: null, id: vars.pj.id }]]></ee:set-variable>
+									</ee:variables>
+								</ee:transform>
+								<flow-ref name="sys-certinia-write-project-subflow" doc:name="sys-certinia write NetSuite id" />
+								<error-handler>
+									<on-error-continue type="ANY" logException="true" doc:name="Write-back failed">
+										<set-variable variableName="pjWritebackError" value="#[error.description default 'unknown error']" doc:name="writeback error" />
+									</on-error-continue>
+								</error-handler>
+							</try>
+						</when>
+					</choice>
+				</otherwise>
+			</choice>
+			<ee:transform doc:name="Result">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="pjResult" resource="dwl/pj-result.dwl" />
+				</ee:variables>
+			</ee:transform>
+			<error-handler>
+				<on-error-continue type="ANY" logException="true" doc:name="Project rejected">
+					<ee:transform doc:name="Rejected result">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="pjResult" resource="dwl/pj-result-failure.dwl" />
+						</ee:variables>
+					</ee:transform>
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+</mule>

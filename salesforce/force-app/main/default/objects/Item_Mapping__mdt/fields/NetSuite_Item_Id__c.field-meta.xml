@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>NetSuite_Item_Id__c</fullName>
+    <label>NetSuite Item Id</label>
+    <description>NetSuite item internal id (the number in the item URL, not the item name).</description>
+    <fieldManageability>DeveloperControlled</fieldManageability>
+    <required>false</required>
+    <type>Text</type>
+    <length>20</length>
+    <unique>false</unique>
+</CustomField>

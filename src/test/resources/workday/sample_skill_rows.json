@@ -1,0 +1,59 @@
+{
+  "runId": "fixture-run",
+  "dryRun": true,
+  "batch": {
+    "number": 1,
+    "of": 1
+  },
+  "rows": [
+    {
+      "employeeId": "000134",
+      "category": "(PSA)Technical Skill",
+      "skillName": "Cloud - Microsoft Azure",
+      "level": 4,
+      "sourceKey": "REMOTE_SKILL-1-1001"
+    },
+    {
+      "employeeId": "1154",
+      "category": "(PSA)Framework - Service - Line",
+      "skillName": "CMMC",
+      "level": 5,
+      "sourceKey": "REMOTE_SKILL-1-1002"
+    },
+    {
+      "employeeId": "1154",
+      "category": "(PSA)Technical Skill",
+      "skillName": "Containerization",
+      "level": 0,
+      "sourceKey": "REMOTE_SKILL-1-1003"
+    },
+    {
+      "employeeId": "000134",
+      "category": "(PSA)Product Experience",
+      "skillName": "Phishing",
+      "level": 3,
+      "sourceKey": "REMOTE_SKILL-1-1004"
+    },
+    {
+      "employeeId": "000134",
+      "category": "Tech(Security) (Inactive)",
+      "skillName": "Atlassian Confluence",
+      "level": 5,
+      "sourceKey": "REMOTE_SKILL-1-1005"
+    },
+    {
+      "employeeId": "999999",
+      "category": "(PSA)Technical Skill",
+      "skillName": "CCCS",
+      "level": 4,
+      "sourceKey": "REMOTE_SKILL-1-1006"
+    },
+    {
+      "employeeId": "1154",
+      "category": "(PSA)Technical Skill",
+      "skillName": "Cloud Services",
+      "level": null,
+      "sourceKey": "REMOTE_SKILL-1-1007"
+    }
+  ]
+}

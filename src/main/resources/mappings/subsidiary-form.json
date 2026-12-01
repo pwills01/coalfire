@@ -1,0 +1,7 @@
+{
+  "_comment": "NetSuite subsidiary internal id -> invoice/credit memo custom form id. Used only when netsuite.formBySubsidiary.enabled is true. Keys are INVOICE, INVOICE:<currency> (checked first) and CREDIT_NOTE; anything missing falls back to netsuite.defaults.customForm. Production usage since Jan 2026 (read-only queries, 2026-11-19): subsidiary 2 -> form 150 (6,759 invoices); 3 -> 132 CC Standard Invoice (1,023) and 149 CC Standard Form (GBP) (10); 6 -> 103 CFS US Fixed Fee Invoice (11); 24 -> 103 (1); credit memos form 128 on subsidiaries 2 and 3 (149). Subsidiary 6 and 24 forms and their credit memo form 128 are unconfirmed with finance.",
+  "2": { "INVOICE": "150", "CREDIT_NOTE": "128" },
+  "3": { "INVOICE": "132", "INVOICE:GBP": "149", "CREDIT_NOTE": "128" },
+  "6": { "INVOICE": "103", "CREDIT_NOTE": "128" },
+  "24": { "INVOICE": "103", "CREDIT_NOTE": "128" }
+}

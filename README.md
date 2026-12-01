@@ -1,0 +1,80 @@
+# coalfire-certinia-netsuite-integration
+
+One Mule 4.9 app that implements all three layers for the Certinia → NetSuite invoice export:
+
+| Layer | Contract (`src/main/resources/api`) | Base path |
+|---|---|---|
+| Process | `prc-invoice-to-ledger.oas.yaml` | `/prc-invoice-to-ledger/api/v1` |
+| System | `sys-certinia-api.oas.yaml` | `/sys-certinia/api/v1` |
+| System | `sys-netsuite-api.oas.yaml` | `/sys-netsuite/api/v1` |
+| Process | `prc-expense-import.oas.yaml` | `/prc-expense-import/api/v1` (Emburse to Certinia expense import, CRTN-234) |
+| System | `sys-emburse-gateway.oas.yaml` | `/sys-emburse/api/v1` (read-only test route; 404 when `gateway.sysRoutes.enabled` is false) |
+| Docs only | `sys-emburse-api.oas.yaml` | not routed: documents the upstream Emburse calls |
+
+Auth on every route except `GET /prc-invoice-to-ledger/api/v1/health`: `X-APIM-ID` = `secure::apim.sharedSecret`.
+
+**The OAS files are the contracts and drive the routing.** They live in `src/main/resources/api` (the single source; `projectDocs/api-specs` only points here). The gateway serves them with one `apikit:router` per spec, so APIkit validates the request (path, method, content type, body schema) and answers 404/405/406/415/400 itself; `tools/check-api-specs.py` checks that every spec operation has its resource flow and the reverse (method and path, not fields). Any change to a route, request or response shape, error code or header must update the matching OAS file in the same change (see `CLAUDE.md`). All three are at 1.2.0. There is no spec yet for `prc-workday-skills` (`POST /prc-workday-skills/api/v1/runs`), which stays a plain route in the gateway.
+
+## Flow budget (Integration Starter, 50 flows across prod + non-prod)
+
+Only flows with an event source (HTTP listener, scheduler) count against the limit; flows without one (sub-flows, and the resource flows APIkit generates) are free. Design:
+
+- **One deployable, one HTTP listener.** `api-gateway-flow` listens on `/{api}/api/v1/*` and, after request init, authentication and id validation, hands each API to its `apikit:router` (one `apikit:config` per spec). The Workday scheduler is the only other flow with an event source.
+- **APIkit resource flows** (`src/main/mule/api-resources.xml`, 17 of them, named `get:\sales-invoices\(id):sys-certinia-config` and so on) have no event source. Each sets `vars.route` and `flow-ref`s the existing sub-flow, so the business logic is unchanged.
+- **Process calls system in-process** via `flow-ref`, so it needs no listeners, HTTP hops or extra flows.
+- **Invoice and credit note share every subflow.** `vars.route.kind` selects the object/record type (`modules/CertiniaModel.dwl`, `modules/NetSuiteModel.dwl`).
+- **Run worker is a sub-flow in an `async` scope**, not a message-source flow. No scheduler for the export: the hourly fallback is the existing Salesforce callout (spec trigger `FALLBACK`).
+
+Counted per deployment: **3** (the listener flow, `prc-fx-rates-scheduler-flow`, the daily NetSuite to Certinia exchange rate sync, see `docs/fx-rate-sync-design.md`, and `prc-payment-status-scheduler-flow`, the hourly NetSuite to Certinia payment status sync, see `docs/payment-status-design.md`; the Workday scheduler was removed when the middleware took over the Workday extract). `prc-revenue-journal` (Certinia revenue recognition to NetSuite journals, see `docs/revenue-journal-design.md`) adds no flow with an event source: its run is an `async` scope. `prc-expense-import` (Emburse to Certinia expenses, merged in from Sudarshan's app, run on demand with `POST /prc-expense-import/api/v1/expense-imports`) also adds none: it is routed through the gateway like the others, so the merged app still counts **3**. Adding a route means a spec path plus a resource flow, not a new listener. Add the next integrations (Ironclad, Workday certifications) as new routes and sub-flows in this same app rather than new apps.
+
+## Layout
+
+```
+src/main/mule/
+  global-config.xml          properties, secure props, HTTP listener, Salesforce + NetSuite configs, object stores, default error handler
+  api-gateway.xml            the listener flow, APIkit configs and routers, request init/auth sub-flows
+  api-resources.xml          APIkit resource flows (one per spec operation), each flow-refs a sub-flow
+  sys-certinia.xml           read documents, write integration status, write tax result
+  sys-netsuite.xml           token, get document, upsert document, get customer
+  prc-invoice-to-ledger.xml  start run, get run, background worker, per-document pipeline
+src/main/resources/
+  api/*.oas.yaml             the three OAS contracts
+  properties/<env>.config.yaml  (dev / qa / prod; secrets inline as ![ciphertext])
+  mappings/company-subsidiary.json
+  modules/*.dwl, dwl/*.dwl
+```
+
+## Item mapping overrides (Salesforce custom metadata)
+
+Overrides for the NetSuite item lookup live in the custom metadata type `Item_Mapping__mdt` (Setup > Custom Metadata Types > Item Mapping), not in the jar. `sys-netsuite-get-item-overrides-subflow` reads the active rows with `salesforce:query` and caches them 10 minutes (`NetSuite_Item_Override_Store`), so an edit is live within 10 minutes with no redeploy. Source: `salesforce/force-app/main/default`.
+
+Fields: `Product_Id__c` (18-char Product2 Id), `Offering_Component__c`, `NetSuite_Item_Id__c` (internal id), `Active__c`, `Notes__c`. A row with a Product Id is a product override (its component is informational); a row with only a component is a component override (case, spacing, punctuation ignored). Resolution order: caller-supplied item id, product override, component override, NetSuite item whose external id is the product id, NetSuite item named like the component, else 422 `MISSING_ITEM_MAPPING`.
+
+- **No fallback file.** `mappings/product-item.json` was removed: a stale bundled copy would silently resolve to wrong items while Salesforce is unreachable, so a failed read fails the call instead. The Mule connected app's run-as user needs read access to the type (custom metadata is readable via SOQL by any user with API access; confirm in each org).
+- **Sandbox vs production.** Product2 Ids differ per org, Offering Component names do not. Prefer component rows; use product rows only for one-offs, and expect different rows per org. NetSuite item ids differ between sandbox and production too.
+- **Promoting a change.** CMDT rows are metadata: edit in staging, then deploy the record file(s) to production (change set, `sf project deploy start --source-dir salesforce/force-app/main/default/customMetadata/<file>`, or a CI deploy), or add the row directly in production Setup. Never deploy the `TEST_ONLY_*` record to production.
+- **Alternative considered: a NetSuite item field on `Product2`.** Simpler per-product admin (one place, shows on the product, data travels with the record) but it is per product id, so it needs re-entry in each org's products and cannot express component-level rules; it also takes a Product2 schema change and sees data edits as normal record changes rather than deployable metadata. Recommendation: keep the CMDT for overrides, and use a Product2 field only if business users must maintain per-product mappings without admin help.
+
+## Connections to fill in
+
+`<env>.config.yaml` (credentials encrypted as `![ciphertext]`, AES/CBC, 16 or 32 character key; runtime property `secure.key`, never committed, different per environment):
+
+- `certinia.oauth.clientSecret` (encrypted) and `clientId` (plain): Salesforce Connected App, Client Credentials flow. Also set `certinia.oauth.tokenUrl` in `<env>.config.yaml`.
+- `netsuite.oauth.privateKey` (encrypted); `clientId` and `certificateId` are plain identifiers: NetSuite Integration record (Client Credentials M2M) and the certificate mapped to it. Also set `netsuite.host` (`<account-with-dashes>.suitetalk.api.netsuite.com`).
+- `apim.sharedSecret`.
+
+## Open items before this runs end to end
+
+1. **NetSuite auth is OAuth 2.0 Client Credentials (M2M) with a signed JWT.** `sys-netsuite-get-token-subflow` calls `com.coalfire.auth.NetSuiteJwt.sign` (Java module, `src/main/java`) to build the client assertion, POSTs it to the token endpoint, and caches the access token for 50 minutes. No refresh token, so nothing expires weekly. Set-up in NetSuite:
+   1. Generate a key pair and certificate (PS256 recommended; the key type must match `netsuite.oauth.signingAlgorithm`):
+      `openssl req -new -x509 -newkey rsa:3072 -sha256 -nodes -keyout ns-m2m.key -out ns-m2m.pem -days 730 -subj "/CN=coalfire-mule"`
+   2. On the Integration record tick **Client Credentials (Machine to Machine) Grant** (scope REST Web Services).
+   3. Setup > Integration > **OAuth 2.0 Client Credentials (M2M) Setup**: map the integration, a role with REST Web Services + the record permissions, and upload `ns-m2m.pem`. Copy the **Certificate ID**.
+   4. Convert the key to one-line PKCS#8 and encrypt it: `openssl pkcs8 -topk8 -nocrypt -in ns-m2m.key -outform DER | base64 | tr -d '\n'`.
+   Certificates expire (NetSuite allows up to 2 years): set a reminder to rotate. The Integration's old Authorization Code consent is no longer used.
+2. **Certinia write-back fields not in the org yet** (`certinia.field.*` in config, blank = skipped): sync status, last sync time, last error, Avalara tax total, line tax. A sweep (no `documentIds`) is rejected with 400 until `certinia.field.syncStatus` is set.
+3. **Unverified Certinia names:** line child relationships (`certinia.relationship.*`) and the credit-note NetSuite write-back fields (`certinia.creditNote.field.*`). Check with `describe-sobject` on the Certinia staging org.
+4. **NetSuite values to confirm:** `netsuite.defaults.location/class`, `netsuite.currency.*` internal ids, item reference (`item: {id}` vs external id), the line external-ID custom column (`netsuite.field.lineExternalId`).
+5. **`mappings/company-subsidiary.json`** is a stub. Without an entry the customer's own subsidiary is used.
+6. Run state is stored in a persistent object store. A restart mid-run leaves the run in `RUNNING` (locks expire after `prc.documentLockMinutes`).
+7. Not compiled yet: the build needs Anypoint/EE repository credentials. XML is well-formed, but open it in Studio to resolve dependencies and let it validate.

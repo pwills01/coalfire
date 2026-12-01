@@ -1,0 +1,296 @@
+openapi: 3.0.3
+info:
+  title: prc-revenue-journal
+  version: 1.0.5
+  description: |
+    Process API. Posts Certinia revenue recognition to NetSuite as journal entries: credit the revenue account, debit the deferred revenue
+    account (a negative recognition swaps the sides). Journals only; Coalfire does not use NetSuite ARM.
+
+    **Which recognition.** Certinia Revenue Recognition Transaction headers with status Committed and an originating process that is blank or in
+    `rj.eligible.processes` (default Revenue Recognition), recognised in the requested month, whose sync status is not ACKNOWLEDGED.
+    Other originating processes (true-ups, transfers) are listed under `skipped` and never posted silently.
+
+    **One journal per subsidiary, project and month.** Certinia writes two lines per recognition, an Income Statement line and an equal and opposite Balance Sheet line; only the Income Statement lines are used (`rj.eligible.accountType`). A milestone line has no project of its own, so its project is the milestone's. The lines are grouped in DataWeave: the subsidiary comes from the line's company
+    (`mappings/company-subsidiary.json`), the NetSuite job, class and location from the project (`NetSuite_Project_ID__c`; the class from the project's practice, `pse__Practice__r.NetSuite_Class_ID__c`, falling back to
+    `NS_Practice_ID__c`; `NS_Cost_Center_ID__c`), the accounts from the custom metadata type `GL_Account_Mapping__mdt` (one row per Certinia revenue account, with the
+    NetSuite revenue and deferred account ids). Home-currency amounts only. A group that cannot be mapped is not sent and appears under `errors`
+    with a code; the other groups still go: MISSING_ACCOUNT_MAPPING, MISSING_HOME_AMOUNT (home amount blank and the line is not in the home currency), MISSING_PROJECT_MAPPING, UNMAPPED_COMPANY, PERIOD_CLOSED, PERIOD_NOT_FOUND,
+    UNBALANCED_JOURNAL.
+
+    **Dry run.** `dryRun` defaults to true: reads Certinia and the NetSuite posting period, returns the plan, writes nothing. A live run needs an
+    explicit `dryRun: false`.
+
+    **Live run.** Each journal is upserted with `PUT /journalEntry/eid:<externalId>?replace=line`, so a repeat is a no-op. The external id is
+    `CRJ-<yyyymm>-<subsidiary>-<NetSuite project>-<lowest header name in the group>`. Afterwards each posted line gets the NetSuite journal link
+    and each header gets ACKNOWLEDGED (every journal that holds one of its lines is posted) or ERROR with the reason. A header that spawned
+    several journals gets `MULTIPLE` in the journal id and number fields. `maxJournals` limits how many journals a live call posts (the rest are
+    `deferred`; call again). NetSuite rejecting one journal is recorded in `errors`; NetSuite unavailable or an auth failure stops the run (status FAILED).
+
+    **Asynchronous.** `POST /postings` returns 202 with a `runId`; poll `GET /postings/{runId}` (status QUEUED, RUNNING, COMPLETED or FAILED;
+    results are kept for 7 days). Only one live run per month at a time (409 CONFLICT); dry runs never conflict.
+
+    **Not built yet.** Reversals of headers discarded or replaced after they were acknowledged.
+
+    **Auth.** Every operation requires the `X-APIM-ID` header.
+servers:
+  - url: https://{host}/prc-revenue-journal/api/v1
+    variables:
+      host:
+        default: coalfire-certinia-integration-dev.example.com
+security:
+  - apimId: []
+tags:
+  - name: Postings
+paths:
+  /postings:
+    post:
+      tags: [Postings]
+      operationId: startRevenueJournalPosting
+      summary: Plan or post the revenue journals of one month (dry run by default)
+      description: |
+        Returns 202 with a runId; the run continues in the background. Send `{"period": "2026-08"}` for a dry run.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostingRequest'
+            example:
+              period: '2026-08'
+              dryRun: true
+              subsidiaryIds: ['2']
+              maxJournals: 20
+      responses:
+        '202':
+          description: Accepted. Poll the Location URL.
+          headers:
+            Location:
+              schema: { type: string }
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunAccepted'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /postings/{runId}:
+    get:
+      tags: [Postings]
+      operationId: getRevenueJournalPosting
+      summary: Status and result of a posting run
+      description: Results are kept for 7 days. 404 when the runId is unknown or expired.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: runId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The run. While QUEUED or RUNNING only the header fields are present; FAILED carries `error`; COMPLETED carries the result.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostingRun'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+components:
+  securitySchemes:
+    apimId:
+      type: apiKey
+      in: header
+      name: X-APIM-ID
+      description: Shared secret. Must match the `apim.sharedSecret` property of the target environment.
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Propagated to logs. Generated if absent.
+      schema: { type: string }
+  headers:
+    CorrelationId:
+      schema: { type: string }
+  schemas:
+    PostingRequest:
+      type: object
+      required: [period]
+      properties:
+        period:
+          type: string
+          pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
+          description: The month to post, as YYYY-MM. Recognition dated in this month is selected; the NetSuite posting period is resolved from it.
+        dryRun:
+          type: boolean
+          default: true
+          description: Defaults to true. Only an explicit false writes to NetSuite and Certinia.
+        subsidiaryIds:
+          type: array
+          description: Post only journals of these NetSuite subsidiary ids. Headers with journals in other subsidiaries stay unacknowledged until those are posted.
+          items: { type: string, pattern: '^[0-9]{1,6}$' }
+        transactionNames:
+          type: array
+          maxItems: 200
+          description: Limit the run to these Certinia recognition transaction names (for testing).
+          items: { type: string, pattern: '^[A-Za-z0-9_-]{1,40}$' }
+        maxJournals:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          description: Live runs only. Post at most this many journals (default `rj.run.maxJournals`); the rest are reported as deferred.
+    RunAccepted:
+      type: object
+      required: [runId, status]
+      properties:
+        runId: { type: string }
+        status: { type: string, enum: [QUEUED] }
+        acceptedAt: { type: string }
+    PostingRun:
+      type: object
+      required: [runId, status]
+      properties:
+        runId: { type: string }
+        status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED] }
+        trigger: { type: string, enum: [MANUAL] }
+        dryRun: { type: boolean }
+        period: { type: string }
+        startedAt: { type: string }
+        finishedAt: { type: string }
+        error:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Error'
+        netsuitePeriod:
+          type: object
+          nullable: true
+          description: The NetSuite posting period for the month; null when none was found.
+          properties:
+            id: { type: string }
+            name: { type: string }
+            closed: { type: boolean }
+            locked: { type: boolean }
+        summary:
+          type: object
+          properties:
+            headers: { type: integer, description: 'Committed, unacknowledged headers in the month.' }
+            eligibleHeaders: { type: integer }
+            lines: { type: integer }
+            journals: { type: integer }
+            toPost: { type: integer, description: 'Journals that would be (dry run) or were attempted (live) in this run.' }
+            alreadyPosted: { type: integer, description: 'Journals whose lines all carry the NetSuite link already.' }
+            deferred: { type: integer, description: 'Beyond maxJournals; post them with another call.' }
+            errors: { type: integer, description: 'Journals not sent because of a mapping or period problem.' }
+            skippedHeaders: { type: integer }
+            debitTotal: { type: number }
+            creditTotal: { type: number }
+            posted: { type: integer }
+            failed: { type: integer }
+        written:
+          type: object
+          description: All zero for a dry run.
+          properties:
+            journalsPosted: { type: integer }
+            journalsFailed: { type: integer }
+            linesUpdated: { type: integer }
+            linesFailed: { type: integer }
+            headersAcknowledged: { type: integer }
+            headersMarkedError: { type: integer }
+            headersFailed: { type: integer }
+        journals:
+          type: array
+          description: At most 200, in external id order.
+          items:
+            type: object
+            properties:
+              externalId: { type: string }
+              subsidiary: { type: string, nullable: true }
+              project: { type: string, description: 'Certinia project Id.' }
+              nsProject: { type: string, description: 'NetSuite job internal id.' }
+              tranDate: { type: string }
+              action: { type: string, enum: [post, posted, posted-now, deferred, error, failed] }
+              lines: { type: integer, description: 'Recognition lines in the journal.' }
+              headers: { type: array, items: { type: string } }
+              debitTotal: { type: number }
+              creditTotal: { type: number }
+              nsLines:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    account: { type: string }
+                    role: { type: string, enum: [revenue, deferred] }
+                    debit: { type: number }
+                    credit: { type: number }
+              netsuite:
+                type: object
+                nullable: true
+                properties:
+                  id: { type: string }
+                  tranId: { type: string }
+                  tranDate: { type: string }
+                  postingPeriod: { type: string, nullable: true }
+        journalsTruncated: { type: boolean }
+        errors:
+          type: array
+          description: Journals not sent or rejected, and Certinia write failures (externalId then reads `header <Id>` or `line <Id>`, with Salesforce's code and message).
+          items:
+            type: object
+            properties:
+              externalId: { type: string }
+              code: { type: string }
+              message: { type: string }
+              problems: { type: array, items: { type: string } }
+              lines: { type: array, items: { type: object, additionalProperties: true } }
+        skipped:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              process: { type: string }
+              reason: { type: string, enum: [PROCESS_NOT_ELIGIBLE, NO_LINES] }
+        reconciliation:
+          type: array
+          description: Per subsidiary, for finance to compare with NetSuite.
+          items:
+            type: object
+            properties:
+              subsidiary: { type: string }
+              journals: { type: integer }
+              certiniaRecognized: { type: number }
+              journalRevenue: { type: number, description: 'Revenue the journals book in NetSuite, signed like certiniaRecognized: credits to revenue minus debits to revenue. It should equal certiniaRecognized.' }
+              postedRevenue: { type: number, description: 'The part of journalRevenue that is posted (this run or earlier).' }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'BAD_REQUEST, UNAUTHORIZED, NOT_FOUND, CONFLICT (409), TOO_MANY_CANDIDATES (422, too many recognition lines), NETSUITE_REJECTED (422), NETSUITE_UNAVAILABLE (retryable), CERTINIA_UNAVAILABLE (retryable), NETSUITE_AUTH_FAILED, INTERNAL_ERROR. Router errors: METHOD_NOT_ALLOWED (405), NOT_ACCEPTABLE (406), UNSUPPORTED_MEDIA_TYPE (415), NOT_IMPLEMENTED (501).' }
+        message: { type: string }
+        retryable: { type: boolean }
+        correlationId: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing or invalid X-APIM-ID.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Unknown or expired runId.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: A live run is already posting this month.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ServerError:
+      description: Unexpected error.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

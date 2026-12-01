@@ -1,0 +1,222 @@
+openapi: 3.0.3
+info:
+  title: prc-payment-status
+  version: 1.0.0
+  description: |
+    Process API. Returns the NetSuite payment state of each exported invoice to summary fields on the Certinia Sales Invoice
+    (`c2g__codaInvoice__c`). Cash, credit notes and journals are not recreated in Certinia (SDD "Option 2"); NetSuite stays the
+    book of record for AR and cash.
+
+    **Scheduled and manual.** A scheduler flow runs this hourly (cron `ps.sync.cron`, zone `ps.sync.timeZone`; started or stopped per
+    environment with `ps.sync.scheduler.initialState`; the scheduled run only reports until `ps.sync.scheduler.dryRun` is `false`).
+    `POST /syncs` runs the same code on demand. Results of both are kept for 7 days and read with `GET /syncs/{runId}`.
+
+    **Which invoices.** Certinia invoices that were exported (`NetSuite_Sales_Invoice_ID__c` set) and are not yet Paid In Full, or changed in the
+    last `ps.sync.recheckDays` days. `mode` FULL takes every exported invoice (use it weekly to catch deleted or unapplied payments).
+    `invoiceNames` limits the run to the named Certinia invoices. More than `ps.sync.maxInvoices` candidates stops the run with 422 TOO_MANY_CANDIDATES.
+
+    **What is read.** From NetSuite (SuiteQL): the invoice status, total and unpaid amount (document currency), and the payment links
+    (`nextTransactionLineLink`, link type Payment, rows with an amount) with the applied document. Cash paid = types in `ps.netsuite.cashTypes`
+    (CustPymt, DepAppl); credits applied = `ps.netsuite.creditTypes` (CustCred); any other applied type is reported as `otherApplied`.
+    The invoice's own amount-paid is never used, because NetSuite counts a credit memo as a payment. The last payment is the latest cash
+    document by date (ties: the highest internal id).
+
+    **Idempotency.** There is no watermark. Each run compares NetSuite with the current Certinia values and updates only invoices that differ, so
+    replays, overlapping runs and retried batches are harmless.
+
+    **Row actions.** `update` (written unless dry run), `unchanged`, `review` (applied amounts do not equal total minus unpaid; not written) and
+    `error` with `errorCode` NETSUITE_NOT_FOUND, NETSUITE_RESULT_TRUNCATED or INVALID_NETSUITE_ID.
+
+    **Partial failure.** Updates go in batches of 200. A failed row is listed in `written.errors`; the other rows are still written and the failed
+    row is a candidate again next run.
+
+    **Dry run.** `dryRun` defaults to true: reads NetSuite and Certinia, returns the plan, writes nothing.
+
+    **Auth.** Every operation requires the `X-APIM-ID` header.
+servers:
+  - url: https://{host}/prc-payment-status/api/v1
+    variables:
+      host:
+        default: coalfire-certinia-integration-dev.example.com
+security:
+  - apimId: []
+tags:
+  - name: Syncs
+paths:
+  /syncs:
+    post:
+      tags: [Syncs]
+      operationId: startPaymentStatusSync
+      summary: Run a payment status sync now (dry run by default)
+      description: |
+        Synchronous. Returns 200 with the result; the run is also stored for `GET /syncs/{runId}`.
+        A 200 does not mean every row was written: check `written.failed` and the `error` and `review` counts. Send `{}` for a dry run.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncRequest'
+            example:
+              dryRun: true
+              mode: DELTA
+              invoiceNames: [SIN000008]
+      responses:
+        '200':
+          description: Sync finished (or planned, for a dry run).
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Rejected' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /syncs/{runId}:
+    get:
+      tags: [Syncs]
+      operationId: getPaymentStatusSync
+      summary: Result of a manual or scheduled sync
+      description: Results are kept for 7 days. 404 when the runId is unknown or expired.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: runId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The stored result.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResult'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+components:
+  securitySchemes:
+    apimId:
+      type: apiKey
+      in: header
+      name: X-APIM-ID
+      description: Shared secret. Must match the `apim.sharedSecret` property of the target environment.
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Propagated to logs. Generated if absent.
+      schema: { type: string }
+  headers:
+    CorrelationId:
+      schema: { type: string }
+  schemas:
+    SyncRequest:
+      type: object
+      properties:
+        dryRun:
+          type: boolean
+          default: true
+          description: Defaults to true. Only an explicit false writes to Certinia.
+        mode:
+          type: string
+          enum: [DELTA, FULL]
+          default: DELTA
+          description: DELTA = invoices not yet Paid In Full or changed recently. FULL = every exported invoice.
+        invoiceNames:
+          type: array
+          maxItems: 200
+          description: Limit the run to these Certinia invoice names (for example SIN000008). Overrides mode.
+          items:
+            type: string
+            pattern: '^[A-Za-z0-9_-]{1,40}$'
+    SyncResult:
+      type: object
+      required: [runId, trigger, dryRun, mode, summary, written]
+      properties:
+        runId: { type: string }
+        trigger: { type: string, enum: [MANUAL, SCHEDULER] }
+        dryRun: { type: boolean }
+        mode: { type: string, enum: [DELTA, FULL] }
+        startedAt: { type: string }
+        finishedAt: { type: string }
+        summary:
+          type: object
+          properties:
+            candidates: { type: integer }
+            toUpdate: { type: integer }
+            unchanged: { type: integer }
+            review: { type: integer, description: 'Applied amounts do not match NetSuite total minus unpaid; not written.' }
+            errors: { type: integer }
+            withOtherApplied: { type: integer, description: 'Invoices with an applied document that is neither cash nor a credit memo.' }
+        written:
+          type: object
+          description: All zero for a dry run.
+          properties:
+            attempted: { type: integer }
+            succeeded: { type: integer }
+            failed: { type: integer }
+            errors:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  code: { type: string }
+                  message: { type: string }
+        invoices:
+          type: array
+          description: Invoices that are not unchanged, at most 200, in invoice name order.
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              id: { type: string }
+              nsId: { type: string }
+              action: { type: string, enum: [update, review, error] }
+              errorCode: { type: string, nullable: true }
+              reason: { type: string, nullable: true }
+              changedFields: { type: array, items: { type: string } }
+              before: { type: object, additionalProperties: true, description: 'Current Certinia values, by field API name.' }
+              after: { type: object, additionalProperties: true, description: 'Values that are (or would be) written, by field API name.' }
+              nsTotal: { type: number }
+              nsUnpaid: { type: number }
+              otherApplied: { type: number }
+        invoicesTruncated: { type: boolean }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'BAD_REQUEST, UNAUTHORIZED, NOT_FOUND, TOO_MANY_CANDIDATES (422), NETSUITE_REJECTED (422), NETSUITE_UNAVAILABLE (retryable), CERTINIA_UNAVAILABLE (retryable), NETSUITE_AUTH_FAILED, INTERNAL_ERROR. Router errors: METHOD_NOT_ALLOWED (405), NOT_ACCEPTABLE (406), UNSUPPORTED_MEDIA_TYPE (415), NOT_IMPLEMENTED (501).' }
+        message: { type: string }
+        retryable: { type: boolean }
+        correlationId: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing or invalid X-APIM-ID.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Unknown or expired runId.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Rejected:
+      description: NetSuite refused the query (NETSUITE_REJECTED), or too many candidate invoices (TOO_MANY_CANDIDATES).
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ServerError:
+      description: Unexpected error, or NetSuite authentication failed.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unavailable:
+      description: NetSuite or Certinia unreachable or timed out. Retryable.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

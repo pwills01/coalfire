@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Certinia_Sales_Credit_Note_Approved__c</fullName>
+    <label>Certinia Sales Credit Note Approved</label>
+    <description>Send gate: only approved credit notes are sent to NetSuite. Equivalent of Certinia_Sales_Invoice_Approved__c.</description>
+    <externalId>false</externalId>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+</CustomField>

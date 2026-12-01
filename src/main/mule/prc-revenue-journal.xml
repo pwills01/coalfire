@@ -1,0 +1,506 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
+	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd">
+
+	<!-- =====================================================================
+	     prc-revenue-journal
+	     Certinia revenue recognition -> NetSuite journal entries (credit revenue, debit deferred revenue).
+	     Design: docs/revenue-journal-design.md. Contract: api/prc-revenue-journal.oas.yaml.
+
+	       1. select Committed, not yet acknowledged recognition headers whose recognised date is in the requested month, and their lines
+	       2. look up projects (NetSuite job, class, location), companies (subsidiary), GL account mapping (CMDT), the NetSuite posting period
+	       3. plan in DataWeave: one journal per subsidiary x project x month, validate, classify post / posted / deferred / error
+	       4. dryRun (default): store and return the plan. Live: PUT each journal by external id (idempotent), then write the NetSuite link
+	          on each line and ACKNOWLEDGED or ERROR on each header
+	       5. store the result as rj-<runId> (7 days); GET /postings/{runId} reads it back
+
+	     No flow with an event source: POST /postings is an APIkit resource flow, the run is an async scope, everything else is sub-flows.
+	     No watermark: acknowledged headers drop out of the query; lines already carrying the NetSuite link are not re-sent.
+	     ===================================================================== -->
+
+	<!-- POST /prc-revenue-journal/api/v1/postings -> 202 + Location -->
+	<sub-flow name="prc-revenue-journal-start-subflow" doc:name="prc-revenue-journal-start-subflow">
+		<set-variable variableName="rjRun" value="#[{ trigger: 'MANUAL', dryRun: ((payload.dryRun default true) as Boolean), period: payload.period, subsidiaryIds: (payload.subsidiaryIds default []), transactionNames: (payload.transactionNames default []), maxJournals: payload.maxJournals }]" doc:name="rjRun" />
+		<choice doc:name="Valid period?">
+			<when expression="#[not ((vars.rjRun.period default '') matches /^[0-9]{4}-(0[1-9]|1[0-2])$/)]">
+				<raise-error type="APP:BAD_REQUEST" description="period must be a month as YYYY-MM, for example 2026-08" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
+		<set-variable variableName="rjStartedAt" value="#[now() as String { format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot; }]" doc:name="startedAt" />
+
+		<!-- one live run per month at a time (a dry run only reads, so it never conflicts) -->
+		<choice doc:name="Live run?">
+			<when expression="#[not vars.rjRun.dryRun]">
+				<os:contains key="#['rj-' ++ vars.rjRun.period]" objectStore="Document_Lock_Store" target="rjLocked" doc:name="Month locked?" />
+				<choice doc:name="Locked?">
+					<when expression="#[vars.rjLocked]">
+						<raise-error type="APP:CONFLICT" description="#['A live run is already posting ' ++ vars.rjRun.period]" doc:name="Raise CONFLICT" />
+					</when>
+				</choice>
+				<os:store key="#['rj-' ++ vars.rjRun.period]" objectStore="Document_Lock_Store" doc:name="Lock the month">
+					<os:value>#[vars.runId]</os:value>
+				</os:store>
+			</when>
+		</choice>
+
+		<set-variable variableName="rjStatus" value="QUEUED" doc:name="QUEUED" />
+		<flow-ref name="prc-revenue-journal-save-state-subflow" doc:name="save run state" />
+
+		<async doc:name="Run in background">
+			<flow-ref name="prc-revenue-journal-run-subflow" doc:name="run" />
+		</async>
+
+		<set-variable variableName="locationHeader" value="#['/prc-revenue-journal/api/v1/postings/' ++ vars.runId]" doc:name="Location" />
+		<set-variable variableName="httpStatus" value="#[202]" doc:name="202" />
+		<set-payload value="#[{ runId: vars.runId, status: 'QUEUED', acceptedAt: vars.rjStartedAt }]" doc:name="RunAccepted" />
+	</sub-flow>
+
+	<!-- GET /prc-revenue-journal/api/v1/postings/{runId} -> 200 the stored run, or 404 -->
+	<sub-flow name="prc-revenue-journal-get-subflow" doc:name="prc-revenue-journal-get-subflow">
+		<try doc:name="Retrieve if present">
+			<os:retrieve key="#['rj-' ++ vars.route.id]" objectStore="Run_State_Store" doc:name="Load run" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Key not found">
+					<set-payload value="#[null]" doc:name="Not found" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Found?">
+			<when expression="#[isEmpty(payload)]">
+				<raise-error type="APP:NOT_FOUND" description="#['No posting run ' ++ vars.route.id]" doc:name="Raise NOT_FOUND" />
+			</when>
+			<otherwise>
+				<set-payload value="#[read(payload as String, 'application/json')]" doc:name="Parse run" />
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+	<!-- Stores vars.rjStatus (QUEUED, RUNNING, FAILED) for the run; COMPLETED stores the full result instead. -->
+	<sub-flow name="prc-revenue-journal-save-state-subflow" doc:name="prc-revenue-journal-save-state-subflow">
+		<ee:transform doc:name="Run state JSON">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjStateJson"><![CDATA[%dw 2.0
+output application/java
+---
+write({
+	runId: vars.runId,
+	status: vars.rjStatus,
+	trigger: vars.rjRun.trigger,
+	dryRun: vars.rjRun.dryRun,
+	period: vars.rjRun.period,
+	startedAt: vars.rjStartedAt,
+	error: vars.rjError default null
+}, "application/json")]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<os:store key="#['rj-' ++ vars.runId]" objectStore="Run_State_Store" doc:name="Save run state">
+			<os:value>#[vars.rjStateJson]</os:value>
+		</os:store>
+	</sub-flow>
+
+	<!-- The background run: RUNNING, execute, store the result; on any error store FAILED. The month lock is always released. -->
+	<sub-flow name="prc-revenue-journal-run-subflow" doc:name="prc-revenue-journal-run-subflow">
+		<try doc:name="Run and record">
+			<set-variable variableName="rjStatus" value="RUNNING" doc:name="RUNNING" />
+			<flow-ref name="prc-revenue-journal-save-state-subflow" doc:name="save run state" />
+			<flow-ref name="prc-revenue-journal-execute-subflow" doc:name="execute" />
+			<error-handler>
+				<on-error-continue type="ANY" logException="true" doc:name="Record FAILED">
+					<ee:transform doc:name="Error body">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="rjError"><![CDATA[%dw 2.0
+import modules::ErrorMap
+output application/java
+---
+ErrorMap::body(error, vars.correlationId default null)]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<set-variable variableName="rjStatus" value="FAILED" doc:name="FAILED" />
+					<flow-ref name="prc-revenue-journal-save-state-subflow" doc:name="save run state" />
+					<logger level="ERROR" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' revenue journal run ' ++ vars.runId ++ ' failed: ' ++ write(vars.rjError, 'application/json')]" category="com.coalfire.rj" doc:name="Log failure" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Release the month lock?">
+			<when expression="#[not vars.rjRun.dryRun]">
+				<try doc:name="Release lock">
+					<os:remove key="#['rj-' ++ vars.rjRun.period]" objectStore="Document_Lock_Store" doc:name="Remove lock" />
+					<error-handler>
+						<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Lock already gone" />
+					</error-handler>
+				</try>
+			</when>
+		</choice>
+	</sub-flow>
+
+	<sub-flow name="prc-revenue-journal-execute-subflow" doc:name="prc-revenue-journal-execute-subflow">
+		<ee:transform doc:name="Load config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjProps" resource="dwl/rj-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="Header filter">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjWhere" resource="dwl/rj-where.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 1. Committed headers and their lines -->
+		<ee:transform doc:name="Header query">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjHeaderQuery" resource="dwl/rj-header-query.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query recognition headers">
+			<salesforce:salesforce-query><![CDATA[#[vars.rjHeaderQuery]]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="Materialise headers">
+			<ee:message />
+			<ee:variables>
+				<!-- a connector result is a one-pass iterator and is read more than once below -->
+				<ee:set-variable variableName="rjHeaders"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="Line query">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjLineQuery" resource="dwl/rj-line-query.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query recognition lines">
+			<salesforce:salesforce-query><![CDATA[#[vars.rjLineQuery]]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="Materialise lines">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjLines"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' revenue journal ' ++ vars.rjRun.period ++ ' headers=' ++ sizeOf(vars.rjHeaders) ++ ' lines=' ++ sizeOf(vars.rjLines) ++ ' dryRun=' ++ vars.rjRun.dryRun]" category="com.coalfire.rj" doc:name="Log selection" />
+		<choice doc:name="Too many lines?">
+			<when expression="#[sizeOf(vars.rjLines) > vars.rjProps.maxLines]">
+				<raise-error type="APP:TOO_MANY_CANDIDATES" description="#['More than ' ++ vars.rjProps.maxLines ++ ' recognition lines: narrow the run with transactionNames, or raise rj.run.maxLines']" doc:name="Raise TOO_MANY_CANDIDATES" />
+			</when>
+		</choice>
+
+		<!-- 2a. projects: NetSuite job, class and location keys -->
+		<ee:transform doc:name="Project ids">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjProjectIds"><![CDATA[%dw 2.0
+output application/java
+---
+((vars.rjLines default []) map ((l) -> (if (l[vars.rjProps.lf.project] != null) l[vars.rjProps.lf.project] else l[vars.rjProps.lf.milestoneRel][vars.rjProps.lf.milestoneProject])) filter ((i) -> i != null)) distinctBy ((i) -> i)]]></ee:set-variable>
+				<ee:set-variable variableName="rjProjectRows"><![CDATA[%dw 2.0
+output application/java
+---
+[]]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Any projects?">
+			<when expression="#[not isEmpty(vars.rjProjectIds)]">
+				<foreach collection="#[vars.rjProjectIds]" batchSize="200" doc:name="Projects in chunks of 200">
+					<ee:transform doc:name="Project query">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="rjProjectQuery" resource="dwl/rj-project-query.dwl" />
+						</ee:variables>
+					</ee:transform>
+					<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query projects">
+						<salesforce:salesforce-query><![CDATA[#[vars.rjProjectQuery]]]></salesforce:salesforce-query>
+					</salesforce:query>
+					<ee:transform doc:name="Accumulate projects">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="rjProjectRows"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.rjProjectRows default []) ++ (payload as Array)]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+				</foreach>
+			</when>
+		</choice>
+
+		<!-- 2b. companies (recognition lines hold the company as text) and the company -> subsidiary file -->
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query companies">
+			<salesforce:salesforce-query><![CDATA[#["SELECT Id, Name FROM " ++ vars.rjProps.companyObject]]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="Lookups: projects, companies, subsidiaries">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjProjects"><![CDATA[%dw 2.0
+output application/java
+fun idx(arr, field) = (arr groupBy ((x) -> x[field] as String)) mapObject ((v, k) -> { (k): v[0] })
+---
+idx((vars.rjProjectRows default []), "Id")]]></ee:set-variable>
+				<ee:set-variable variableName="rjCompanies"><![CDATA[%dw 2.0
+output application/java
+fun norm(v) = lower(trim(((v default "") as String) replace /\s+/ with " "))
+var rows = payload as Array
+---
+{
+	byId: { (rows map ((r) -> { (r.Id as String): r.Id as String }) ) },
+	byName: { (rows map ((r) -> { (norm(r.Name)): r.Id as String }) ) }
+}]]></ee:set-variable>
+				<ee:set-variable variableName="rjCompanySub"><![CDATA[%dw 2.0
+output application/java
+var file = readUrl("classpath://mappings/company-subsidiary.json", "application/json")
+---
+file filterObject ((v, k) -> not ((k as String) startsWith "_"))]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 2c. GL account mapping (custom metadata, cached) and the NetSuite posting period -->
+		<flow-ref name="prc-revenue-journal-get-gla-subflow" doc:name="GL account mapping" />
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+		<ee:transform doc:name="Period query">
+			<ee:message>
+				<ee:set-payload resource="dwl/rj-ns-period-query.dwl" />
+			</ee:message>
+		</ee:transform>
+		<flow-ref name="prc-payment-status-ns-query-subflow" doc:name="NetSuite posting period" />
+		<ee:transform doc:name="Posting period">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjPeriod"><![CDATA[%dw 2.0
+output application/java
+---
+(payload.items default [])[0] default null]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 3. plan -->
+		<ee:transform doc:name="Plan: group, map, validate">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjPlan" resource="dwl/rj-plan.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 4. post (live only) -->
+		<set-variable variableName="rjOutcomes" value="#[[]]" doc:name="No outcomes yet" />
+		<choice doc:name="Post to NetSuite?">
+			<when expression="#[(not vars.rjRun.dryRun) and (not isEmpty(vars.rjPlan.journals filter ((j) -> j.action == 'post')))]">
+				<foreach collection="#[vars.rjPlan.journals filter ((j) -> j.action == 'post')]" doc:name="Each journal">
+					<flow-ref name="prc-revenue-journal-post-subflow" doc:name="post journal" />
+				</foreach>
+			</when>
+		</choice>
+
+		<!-- 5. write back to Certinia: the link on each posted line, the state on each header (live only) -->
+		<choice doc:name="Write back to Certinia?">
+			<when expression="#[not vars.rjRun.dryRun]">
+				<ee:transform doc:name="Write-back records">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjWriteback" resource="dwl/rj-writeback.dwl" />
+					</ee:variables>
+				</ee:transform>
+				<choice doc:name="Any line links?">
+					<when expression="#[not isEmpty(vars.rjWriteback.lines)]">
+						<foreach collection="#[vars.rjWriteback.lines]" batchSize="200" doc:name="Update lines in batches of 200">
+							<salesforce:update config-ref="Certinia_Salesforce_Config" type="#[vars.rjProps.lineObject]" target="rjBatch" doc:name="Update lines">
+								<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+							</salesforce:update>
+							<set-variable variableName="rjLineItems" value="#[(vars.rjLineItems default []) ++ (vars.rjBatch.items default [])]" doc:name="Accumulate line results" />
+						</foreach>
+					</when>
+				</choice>
+				<choice doc:name="Any headers?">
+					<when expression="#[not isEmpty(vars.rjWriteback.headers)]">
+						<foreach collection="#[vars.rjWriteback.headers]" batchSize="200" doc:name="Update headers in batches of 200">
+							<salesforce:update config-ref="Certinia_Salesforce_Config" type="#[vars.rjProps.headerObject]" target="rjBatch" doc:name="Update headers">
+								<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+							</salesforce:update>
+							<set-variable variableName="rjHeaderItems" value="#[(vars.rjHeaderItems default []) ++ (vars.rjBatch.items default [])]" doc:name="Accumulate header results" />
+						</foreach>
+					</when>
+				</choice>
+			</when>
+		</choice>
+
+		<!-- 6. result -->
+		<ee:transform doc:name="Build result">
+			<ee:message>
+				<ee:set-payload resource="dwl/rj-result.dwl" />
+			</ee:message>
+		</ee:transform>
+		<ee:transform doc:name="Result JSON">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="rjResultJson"><![CDATA[%dw 2.0
+output application/java
+---
+write(payload, "application/json")]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<os:store key="#['rj-' ++ vars.runId]" objectStore="Run_State_Store" doc:name="Save result">
+			<os:value>#[vars.rjResultJson]</os:value>
+		</os:store>
+		<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' revenue journal run ' ++ vars.runId ++ ' ' ++ vars.rjRun.period ++ ' dryRun=' ++ vars.rjRun.dryRun ++ ' ' ++ write(payload.summary, 'application/json') ++ ' written=' ++ write(payload.written, 'application/json')]" category="com.coalfire.rj" doc:name="Log summary" />
+		<choice doc:name="Any failures?">
+			<when expression="#[(payload.written.journalsFailed > 0) or (payload.written.linesFailed > 0) or (payload.written.headersFailed > 0)]">
+				<logger level="WARN" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' revenue journal run ' ++ vars.runId ++ ' failures: ' ++ write(payload.errors, 'application/json')]" category="com.coalfire.rj" doc:name="Log failures" />
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- Active GL_Account_Mapping__mdt rows as vars.rjGla (normalised Certinia GLA text -> { revenue, deferred }), cached 10 minutes like the item overrides. -->
+	<sub-flow name="prc-revenue-journal-get-gla-subflow" doc:name="prc-revenue-journal-get-gla-subflow">
+		<try doc:name="Cached mapping?">
+			<os:retrieve key="glAccountMap" objectStore="NetSuite_Item_Override_Store" target="rjGlaJson" doc:name="Cached mapping" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Not cached">
+					<set-variable variableName="rjGlaJson" value="#[null]" doc:name="Not cached" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Load mapping?">
+			<when expression="#[isEmpty(vars.rjGlaJson)]">
+				<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query GL_Account_Mapping__mdt">
+					<salesforce:salesforce-query><![CDATA[SELECT Certinia_GLA_Code__c, NetSuite_Revenue_Account_Id__c, NetSuite_Deferred_Account_Id__c FROM GL_Account_Mapping__mdt WHERE Active__c = true AND Certinia_GLA_Code__c != null AND NetSuite_Revenue_Account_Id__c != null AND NetSuite_Deferred_Account_Id__c != null]]></salesforce:salesforce-query>
+				</salesforce:query>
+				<ee:transform doc:name="Build mapping table">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjGlaJson"><![CDATA[%dw 2.0
+output application/java
+fun norm(v) = lower(trim(((v default "") as String) replace /\s+/ with " "))
+var rows = payload default []
+---
+write({ (rows map ((r) -> { (norm(r.Certinia_GLA_Code__c)): { revenue: trim(r.NetSuite_Revenue_Account_Id__c as String), deferred: trim(r.NetSuite_Deferred_Account_Id__c as String) } })) }, "application/json") as String]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<os:store key="glAccountMap" objectStore="NetSuite_Item_Override_Store" doc:name="Cache mapping">
+					<os:value>#[vars.rjGlaJson]</os:value>
+				</os:store>
+			</when>
+		</choice>
+		<set-variable variableName="rjGla" value="#[read(vars.rjGlaJson, 'application/json')]" doc:name="rjGla" />
+	</sub-flow>
+
+	<!-- One journal (payload, from the plan): upsert by external id, replacing the lines so a repeat is a no-op, then read it back.
+	     A NetSuite rejection of this journal is recorded and the run goes on; NetSuite unavailable or an auth failure stops the run
+	     (nothing is lost: the next run re-sends the same external ids). Appends to vars.rjOutcomes. -->
+	<sub-flow name="prc-revenue-journal-post-subflow" doc:name="prc-revenue-journal-post-subflow">
+		<set-variable variableName="rjJ" value="#[payload]" doc:name="rjJ" />
+		<try doc:name="Post and read back">
+			<ee:transform doc:name="Journal body">
+				<ee:message>
+					<ee:set-payload resource="dwl/rj-journal-body.dwl" />
+				</ee:message>
+			</ee:transform>
+			<set-variable variableName="rjBody" value="#[payload]" doc:name="Keep the body for a retry" />
+			<try doc:name="Write, retry once on 401">
+				<flow-ref name="prc-revenue-journal-ns-write-subflow" doc:name="PUT and read back" />
+				<error-handler>
+					<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+						<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+						<set-payload value="#[vars.rjBody]" doc:name="Restore the body" />
+						<flow-ref name="prc-revenue-journal-ns-write-subflow" doc:name="PUT and read back again" />
+					</on-error-continue>
+				</error-handler>
+			</try>
+			<ee:transform doc:name="Record success">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="rjOutcomes"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.rjOutcomes default []) ++ [{
+	externalId: vars.rjJ.externalId,
+	ok: true,
+	id: payload.id,
+	tranId: payload.tranId,
+	tranDate: payload.tranDate,
+	postingPeriod: payload.postingPeriod.id default null
+}]]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<error-handler>
+				<on-error-continue type="APP:NS_REJECTED" logException="false" doc:name="Record rejection">
+					<ee:transform doc:name="Record failure">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="rjOutcomes"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.rjOutcomes default []) ++ [{
+	externalId: vars.rjJ.externalId,
+	ok: false,
+	code: "NETSUITE_REJECTED",
+	message: (error.errorMessage.payload.'o:errorDetails'[0].detail default error.description default "NetSuite rejected the journal")
+}]]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- The journal PUT (payload = the NetSuite body) and its read back. Safe to repeat: the same external id replaces the lines. -->
+	<sub-flow name="prc-revenue-journal-ns-write-subflow" doc:name="prc-revenue-journal-ns-write-subflow">
+			<http:request config-ref="NetSuite_REST_Request_config" method="PUT" path="#[p('netsuite.restBasePath') ++ '/journalEntry/eid:' ++ vars.rjJ.externalId]" doc:name="Upsert journal">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+				<!-- replace=line: the body is the complete line list, so re-sending a journal never adds lines -->
+				<http:query-params><![CDATA[#[{ replace: 'line' }]]]></http:query-params>
+			</http:request>
+			<http:request config-ref="NetSuite_REST_Request_config" method="GET" sendBodyMode="NEVER" path="#[p('netsuite.restBasePath') ++ '/journalEntry/eid:' ++ vars.rjJ.externalId]" doc:name="Read back">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+				<http:query-params><![CDATA[#[{ fields: 'id,tranId,tranDate,postingPeriod' }]]]></http:query-params>
+			</http:request>
+	</sub-flow>
+</mule>

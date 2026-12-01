@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Offering_Component__c</fullName>
+    <label>Offering Component</label>
+    <description>Offering Component name (Product2.Offering_Component__c). Stable across orgs. Used when Product Id is blank. Case, spacing and punctuation are ignored.</description>
+    <fieldManageability>DeveloperControlled</fieldManageability>
+    <required>false</required>
+    <type>Text</type>
+    <length>255</length>
+    <unique>false</unique>
+</CustomField>

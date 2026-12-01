@@ -1,0 +1,727 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:java="http://www.mulesoft.org/schema/mule/java"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
+	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/java http://www.mulesoft.org/schema/mule/java/current/mule-java.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+			http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd">
+
+	<!-- =====================================================================
+	     sys-netsuite-api  (contract: src/main/resources/api/sys-netsuite-api.oas.yaml)
+	     SuiteTalk REST. Writes are upserts: PUT /record/v1/{invoice|creditMemo}/eid:{externalId}.
+	     Invoices and credit memos share every subflow; vars.route.kind picks the
+	     record type. HTTP errors are mapped to APP:* types (see modules/ErrorMap.dwl):
+	       400/403/other 4xx -> APP:NS_REJECTED (422, not retryable)
+	       429/5xx/timeout -> APP:NS_UNAVAILABLE (503, retryable)
+	       404             -> APP:NOT_FOUND
+	     ===================================================================== -->
+
+	<!-- Sets vars.nsToken. Cached in NetSuite_Token_Store (50 min TTL; NetSuite tokens last 60).
+	     OAuth 2.0 Client Credentials (M2M): sign a JWT with the certificate's private key
+	     (com.coalfire.auth.NetSuiteJwt) and POST it as a client assertion. No refresh token. -->
+	<sub-flow name="sys-netsuite-get-token-subflow" doc:name="sys-netsuite-get-token-subflow">
+		<try doc:name="Retrieve if present">
+			<os:retrieve key="accessToken" objectStore="NetSuite_Token_Store" target="nsToken" doc:name="Cached token?" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Key not found">
+					<set-variable variableName="nsToken" value="#[null]" doc:name="Not found" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Need a new token?">
+			<when expression="#[isEmpty(vars.nsToken)]">
+				<java:invoke-static class="com.coalfire.auth.NetSuiteJwt" method="sign(java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String)" target="nsAssertion" doc:name="Sign client assertion (JWT)">
+					<java:args><![CDATA[#[{
+	arg0: p('netsuite.oauth.clientId'),
+	arg1: p('netsuite.oauth.certificateId'),
+	arg2: 'https://' ++ p('netsuite.host') ++ p('netsuite.tokenPath'),
+	arg3: p('netsuite.oauth.scope'),
+	arg4: p('netsuite.oauth.signingAlgorithm'),
+	arg5: p('secure::netsuite.oauth.privateKey')
+}]]]></java:args>
+				</java:invoke-static>
+				<ee:transform doc:name="Build token request">
+					<ee:message>
+						<ee:set-payload resource="dwl/netsuite-token-request.dwl" />
+					</ee:message>
+				</ee:transform>
+				<http:request config-ref="NetSuite_OAuth_Token_config" method="POST" path="#[p('netsuite.tokenPath')]" doc:name="NetSuite token endpoint">
+					<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_AUTH" />
+					<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+					<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+					<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+					<http:headers><![CDATA[#[output application/java
+---
+{ 'Content-Type': 'application/x-www-form-urlencoded' }]]]></http:headers>
+				</http:request>
+				<set-variable variableName="nsToken" value="#[payload.access_token]" doc:name="nsToken" />
+				<os:store key="accessToken" objectStore="NetSuite_Token_Store" doc:name="Cache token">
+					<os:value>#[vars.nsToken]</os:value>
+				</os:store>
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- Called after NetSuite answered 401 (APP:NS_AUTH) to a request: drops the cached token and fetches a new one into
+	     vars.nsToken, so the caller can retry once. Leaves the payload alone only if the caller saved it first (the token request
+	     replaces it). A second 401 on the retry is a real authentication failure and is not retried. -->
+	<sub-flow name="sys-netsuite-refresh-token-subflow" doc:name="sys-netsuite-refresh-token-subflow">
+		<try doc:name="Drop the cached token">
+			<os:remove key="accessToken" objectStore="NetSuite_Token_Store" doc:name="Remove cached token" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Nothing cached" />
+			</error-handler>
+		</try>
+		<logger level="WARN" message="NetSuite answered 401: the cached token was dropped and a new one is requested" category="com.coalfire.netsuite" doc:name="Log refresh" />
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="new token" />
+	</sub-flow>
+
+	<!-- Sets vars.itemIndexJson: every active NetSuite item that has an external id, indexed by external id and by
+	     normalised name (see modules/ItemResolver.dwl). Loaded with one SuiteQL call and cached for 60 minutes in
+	     NetSuite_Item_Index_Store, so resolving a document's lines costs no NetSuite calls. -->
+	<sub-flow name="sys-netsuite-get-item-index-subflow" doc:name="sys-netsuite-get-item-index-subflow">
+		<try doc:name="Cached index?">
+			<os:retrieve key="itemIndex" objectStore="NetSuite_Item_Index_Store" target="itemIndexJson" doc:name="Cached item index" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Not cached">
+					<set-variable variableName="itemIndexJson" value="#[null]" doc:name="Not cached" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Load index?">
+			<when expression="#[isEmpty(vars.itemIndexJson)]">
+				<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+				<set-payload value="#[output application/json --- { q: &quot;SELECT id, itemid, externalid, subsidiary, includechildren FROM item WHERE isinactive = 'F'&quot; }]" doc:name="Item index query" />
+				<http:request config-ref="NetSuite_REST_Request_config" method="POST" path="/services/rest/query/v1/suiteql" doc:name="Load NetSuite items">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+					<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'Prefer': 'transient', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+					<http:query-params><![CDATA[#[{ limit: '1000' }]]]></http:query-params>
+				</http:request>
+				<set-variable variableName="itemRows" value="#[payload.items default []]" doc:name="itemRows" />
+				<choice doc:name="More than one page?">
+					<when expression="#[payload.hasMore default false]">
+						<logger level="WARN" message="NetSuite item index is larger than one page (1000); items beyond the first page are not indexed" category="com.coalfire.netsuite" doc:name="Warn: paged" />
+					</when>
+				</choice>
+				<set-payload value="#[output application/json --- { q: &quot;SELECT id, parent FROM subsidiary&quot; }]" doc:name="Subsidiary query" />
+				<http:request config-ref="NetSuite_REST_Request_config" method="POST" path="/services/rest/query/v1/suiteql" doc:name="Load subsidiaries">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+					<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'Prefer': 'transient', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+					<http:query-params><![CDATA[#[{ limit: '1000' }]]]></http:query-params>
+				</http:request>
+				<ee:transform doc:name="Build item index">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="itemIndexJson"><![CDATA[%dw 2.0
+import modules::ItemResolver
+output application/java
+var items = vars.itemRows default []
+var withExt = items filter (i) -> not isEmpty(i.externalid)
+---
+write({
+	byExternalId: { (withExt map (i) -> { (i.externalid): i.id }) },
+	byName: { (withExt map (i) -> { (ItemResolver::norm(i.itemid)): i.id }) },
+	// every active item: the subsidiaries it may be sold to, and whether child subsidiaries are included
+	subsidiaries: { (items map (i) -> { (i.id): { s: i.subsidiary default "", c: (i.includechildren default "F") == "T" } }) },
+	subsidiaryParent: { (((payload.items default []) filter (r) -> not isEmpty(r.parent)) map (r) -> { (r.id): r.parent }) }
+}, "application/json") as String]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<os:store key="itemIndex" objectStore="NetSuite_Item_Index_Store" doc:name="Cache item index">
+					<os:value>#[vars.itemIndexJson]</os:value>
+				</os:store>
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- Sets vars.itemOverridesJson: the active Item_Mapping__mdt rows (Salesforce custom metadata) as
+	     { byProduct: { <Product2 Id>: <NetSuite item id> }, byComponent: { <normalised Offering Component>: <item id> } }.
+	     A row with a Product Id is a product override; a row with only an Offering Component is a component override.
+	     Cached for 10 minutes in NetSuite_Item_Override_Store (global-config.xml), so a mapping edit in Salesforce
+	     is live within 10 minutes with no redeploy. No fallback file: if Salesforce cannot be read the call fails rather than
+	     resolving against stale mappings. -->
+	<sub-flow name="sys-netsuite-get-item-overrides-subflow" doc:name="sys-netsuite-get-item-overrides-subflow">
+		<try doc:name="Cached overrides?">
+			<os:retrieve key="itemOverrides" objectStore="NetSuite_Item_Override_Store" target="itemOverridesJson" doc:name="Cached overrides" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Not cached">
+					<set-variable variableName="itemOverridesJson" value="#[null]" doc:name="Not cached" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Load overrides?">
+			<when expression="#[isEmpty(vars.itemOverridesJson)]">
+				<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query Item_Mapping__mdt">
+					<salesforce:salesforce-query><![CDATA[SELECT Product_Id__c, Offering_Component__c, NetSuite_Item_Id__c FROM Item_Mapping__mdt WHERE Active__c = true AND NetSuite_Item_Id__c != null]]></salesforce:salesforce-query>
+				</salesforce:query>
+				<ee:transform doc:name="Build override table">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="itemOverridesJson"><![CDATA[%dw 2.0
+import modules::ItemResolver
+output application/java
+var rows = payload default []
+var byProductRows = rows filter (r) -> (not isEmpty(trim(r.Product_Id__c default "")))
+var byComponentRows = rows filter (r) -> (isEmpty(trim(r.Product_Id__c default ""))) and (not isEmpty(trim(r.Offering_Component__c default "")))
+---
+write({
+	byProduct: { (byProductRows map (r) -> { (trim(r.Product_Id__c)): trim(r.NetSuite_Item_Id__c as String) }) },
+	byComponent: { (byComponentRows map (r) -> { (ItemResolver::norm(r.Offering_Component__c)): trim(r.NetSuite_Item_Id__c as String) }) }
+}, "application/json") as String]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<os:store key="itemOverrides" objectStore="NetSuite_Item_Override_Store" doc:name="Cache overrides">
+					<os:value>#[vars.itemOverridesJson]</os:value>
+				</os:store>
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- GET /invoices/{externalId} | /credit-notes/{externalId} -->
+	<sub-flow name="sys-netsuite-get-document-subflow" doc:name="sys-netsuite-get-document-subflow">
+		<!-- Read a NetSuite document: one retry after a 401 (stale cached token) with a fresh token. The call is repeated from its start with the
+		     payload it was given; a second 401 is a real authentication failure and propagates. -->
+		<set-variable variableName="nsRetryGetDoc" value="#[payload]" doc:name="Keep the payload for a retry" />
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="sys-netsuite-get-document-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsRetryGetDoc]" doc:name="Restore the payload" />
+					<flow-ref name="sys-netsuite-get-document-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- The call itself: sys-netsuite-get-document-subflow runs this once per attempt. -->
+	<sub-flow name="sys-netsuite-get-document-once-subflow" doc:name="sys-netsuite-get-document-once-subflow">
+		<ee:transform doc:name="Record type + props">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="recordType"><![CDATA[%dw 2.0
+import modules::NetSuiteModel
+output application/java
+---
+NetSuiteModel::recordType(vars.route.kind)]]></ee:set-variable>
+				<ee:set-variable variableName="netsuiteProps" resource="dwl/netsuite-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+			<http:request config-ref="NetSuite_REST_Request_config" method="GET" sendBodyMode="NEVER" path="#[p('netsuite.restBasePath') ++ '/' ++ vars.recordType ++ '/eid:' ++ vars.route.id]" doc:name="Get record">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+				<http:query-params><![CDATA[#[{ expandSubResources: 'true' }]]]></http:query-params>
+			</http:request>
+		<ee:transform doc:name="To canonical NetSuiteDocument">
+			<ee:message>
+				<ee:set-payload resource="dwl/netsuite-document-response.dwl" />
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- PUT /invoices/{externalId} | /credit-notes/{externalId}  ->  201 created / 200 updated -->
+	<sub-flow name="sys-netsuite-upsert-document-subflow" doc:name="sys-netsuite-upsert-document-subflow">
+		<!-- Upsert a NetSuite document: one retry after a 401 (stale cached token) with a fresh token. The call is repeated from its start with the
+		     payload it was given; a second 401 is a real authentication failure and propagates. -->
+		<set-variable variableName="nsRetryUpsertDoc" value="#[payload]" doc:name="Keep the payload for a retry" />
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="sys-netsuite-upsert-document-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsRetryUpsertDoc]" doc:name="Restore the payload" />
+					<flow-ref name="sys-netsuite-upsert-document-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- The call itself: sys-netsuite-upsert-document-subflow runs this once per attempt. -->
+	<sub-flow name="sys-netsuite-upsert-document-once-subflow" doc:name="sys-netsuite-upsert-document-once-subflow">
+		<ee:transform doc:name="Capture body, record type, props">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="docIn"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+				<ee:set-variable variableName="recordType"><![CDATA[%dw 2.0
+import modules::NetSuiteModel
+output application/java
+---
+NetSuiteModel::recordType(vars.route.kind)]]></ee:set-variable>
+				<ee:set-variable variableName="netsuiteProps" resource="dwl/netsuite-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid body?">
+			<when expression="#[(not (vars.docIn is Object)) or isEmpty(vars.docIn.customerExternalId) or isEmpty(vars.docIn.subsidiary) or isEmpty(vars.docIn.currency) or isEmpty(vars.docIn.lines)]">
+				<raise-error type="APP:BAD_REQUEST" description="Send a JSON object body (Content-Type: application/json) with customerExternalId, subsidiary, currency and lines" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<!-- Resolve the NetSuite customer from the Salesforce Account Id unless the caller (process layer) already did -->
+		<choice doc:name="Customer already resolved?">
+			<when expression="#[isEmpty(vars.docIn.customerNetsuiteId)]">
+				<set-variable variableName="customerLookupId" value="#[vars.docIn.customerExternalId]" doc:name="customerLookupId" />
+				<set-variable variableName="customerSubsidiaryId" value="#[vars.docIn.subsidiary]" doc:name="customerSubsidiaryId" />
+				<flow-ref name="sys-netsuite-get-customer-subflow" doc:name="resolve customer" />
+				<set-variable variableName="docIn" value="#[(vars.docIn - 'customerNetsuiteId') ++ { customerNetsuiteId: payload.netsuiteCustomerId }]" doc:name="add customerNetsuiteId" />
+			</when>
+		</choice>
+		<!-- Resolve each line's NetSuite item (modules/ItemResolver.dwl). Lines nothing matches reject the document. -->
+		<flow-ref name="sys-netsuite-get-item-index-subflow" doc:name="item index" />
+		<flow-ref name="sys-netsuite-get-item-overrides-subflow" doc:name="item overrides (Salesforce CMDT)" />
+		<ee:transform doc:name="Resolve line items">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="itemResolution"><![CDATA[%dw 2.0
+import modules::ItemResolver
+output application/java
+var index = read(vars.itemIndexJson, "application/json")
+var table = read(vars.itemOverridesJson, "application/json")
+var lines = vars.docIn.lines default []
+var resolved = lines map (l) -> { line: l, hit: ItemResolver::resolve(l, index, table) }
+---
+{
+	lines: resolved map (r) -> (r.line - "netsuiteItemId") ++ (if (r.hit != null) { netsuiteItemId: r.hit.itemId, itemResolvedVia: r.hit.via } else {}),
+	wrongSubsidiary: (resolved filter (r) -> r.hit != null and not ItemResolver::allowedIn(r.hit.itemId, vars.docIn.subsidiary, index)) map (r) -> ((r.line.productName default r.line.description default "line") ++ " [item " ++ r.hit.itemId ++ ", line " ++ (r.line.externalLineId default "?") ++ "]"),
+	unmapped: (resolved filter (r) -> r.hit == null) map (r) -> ((r.line.productName default "") ++ " [" ++ (r.line.productId default "no product id") ++ ", component: " ++ (r.line.productComponent default "none") ++ "]")
+}]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="All lines mapped?">
+			<when expression="#[not isEmpty(vars.itemResolution.unmapped)]">
+				<raise-error type="APP:MISSING_ITEM_MAPPING" description="#['No NetSuite item for: ' ++ (vars.itemResolution.unmapped joinBy '; ') ++ '. Add an active Item Mapping custom metadata row in Salesforce (changes are live within 10 minutes) or give the NetSuite item an external id.']" doc:name="Raise MISSING_ITEM_MAPPING" />
+			</when>
+		</choice>
+		<choice doc:name="Items allowed in the subsidiary?">
+			<when expression="#[not isEmpty(vars.itemResolution.wrongSubsidiary)]">
+				<raise-error type="APP:ITEM_SUBSIDIARY_MISMATCH" description="#['NetSuite item not available to subsidiary ' ++ vars.docIn.subsidiary ++ ': ' ++ (vars.itemResolution.wrongSubsidiary joinBy '; ') ++ '. Map the product to an item that includes this subsidiary (Item_Mapping__mdt) or add the subsidiary to the item in NetSuite.']" doc:name="Raise ITEM_SUBSIDIARY_MISMATCH" />
+			</when>
+		</choice>
+		<set-variable variableName="docIn" value="#[(vars.docIn - 'lines') ++ { lines: vars.itemResolution.lines }]" doc:name="docIn with resolved items" />
+
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+
+		<!-- Does it exist already? decides 200 vs 201 -->
+			<http:request config-ref="NetSuite_REST_Request_config" method="GET" sendBodyMode="NEVER" path="#[p('netsuite.restBasePath') ++ '/' ++ vars.recordType ++ '/eid:' ++ vars.route.id]" doc:name="Exists?">
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+				<http:response-validator>
+					<http:success-status-code-validator values="200,404" />
+				</http:response-validator>
+			</http:request>
+		<set-variable variableName="existed" value="#[attributes.statusCode == 200]" doc:name="existed" />
+
+		<ee:transform doc:name="Canonical to NetSuite body">
+			<ee:message>
+				<ee:set-payload resource="dwl/netsuite-document-body.dwl" />
+			</ee:message>
+		</ee:transform>
+		<try doc:name="Upsert">
+			<http:request config-ref="NetSuite_REST_Request_config" method="PUT" path="#[p('netsuite.restBasePath') ++ '/' ++ vars.recordType ++ '/eid:' ++ vars.route.id]" doc:name="Upsert record">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+				<!-- On an update NetSuite adds item lines unless told to replace the sublist, so a repeat PUT would double the invoice.
+				     replace=item makes the request body the complete line list. -->
+				<http:query-params><![CDATA[#[if (vars.existed) { replace: 'item' } else {}]]]></http:query-params>
+			</http:request>
+			<error-handler>
+				<on-error-propagate type="APP:NS_REJECTED" logException="true">
+					<raise-error type="APP:NS_REJECTED" description="#['NetSuite rejected the document: ' ++ (error.errorMessage.payload.'o:errorDetails'[0].detail default error.description default '')]" doc:name="Raise NS_REJECTED with detail" />
+				</on-error-propagate>
+			</error-handler>
+		</try>
+
+		<!-- Read back for id, tranId, totals and per-line Avalara tax -->
+		<flow-ref name="sys-netsuite-get-document-subflow" doc:name="read back" />
+		<set-variable variableName="httpStatus" value="#[if (vars.existed) 200 else 201]" doc:name="200 / 201" />
+	</sub-flow>
+
+	<!-- GET /customers/{id}  (id = Salesforce Account Id). 404 = no NetSuite customer carries it yet.
+	     Coalfire's NetSuite customers do not use external id for this (those are QuickBooks-style ids);
+	     the Salesforce Account Id is in custentity_oa_sfa_id (property netsuite.field.customerSalesforceId).
+	     Step 1: SuiteQL finds the internal id. Step 2: read the customer record for subsidiary and name.
+	     The lookup id is vars.customerLookupId when set (upsert), else vars.route.id.
+	     Matching rules (production data, 2026-11-19): stored ids are a mix of 15 and 18 characters while Certinia returns 18,
+	     so the first 15 characters are compared (case-sensitive, in DataWeave); stored values that are not 15 or 18
+	     characters (junk such as "123" or "TBD Federal") are ignored; inactive customers are ignored; and when
+	     vars.customerSubsidiaryId is set only a customer in that subsidiary matches (Coalfire Controls has its own
+	     "(CC)" customer records). More than one match is a conflict (APP:CONFLICT). -->
+	<sub-flow name="sys-netsuite-get-customer-subflow" doc:name="sys-netsuite-get-customer-subflow">
+		<!-- Find a NetSuite customer: one retry after a 401 (stale cached token) with a fresh token. The call is repeated from its start with the
+		     payload it was given; a second 401 is a real authentication failure and propagates. -->
+		<set-variable variableName="nsRetryCustomer" value="#[payload]" doc:name="Keep the payload for a retry" />
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="sys-netsuite-get-customer-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsRetryCustomer]" doc:name="Restore the payload" />
+					<flow-ref name="sys-netsuite-get-customer-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- The call itself: sys-netsuite-get-customer-subflow runs this once per attempt. -->
+	<sub-flow name="sys-netsuite-get-customer-once-subflow" doc:name="sys-netsuite-get-customer-once-subflow">
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+		<ee:transform doc:name="Build customer lookup">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+var accountId = vars.customerLookupId default vars.route.id default ""
+var key = if (sizeOf(accountId) >= 15) accountId[0 to 14] else accountId
+var field = Mule::p('netsuite.field.customerSalesforceId')
+---
+{
+	q: "SELECT id, subsidiary AS subsid, " ++ field ++ " AS sfaid FROM customer WHERE " ++ field ++ " LIKE '" ++ key ++ "%' AND isinactive = 'F' FETCH FIRST 10 ROWS ONLY"
+}]]></ee:set-payload>
+			</ee:message>
+			<ee:variables>
+				<ee:set-variable variableName="customerAccountId"><![CDATA[%dw 2.0
+output application/java
+---
+vars.customerLookupId default vars.route.id default ""]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid account id?">
+			<when expression="#[not (vars.customerAccountId matches /^[a-zA-Z0-9]{15,18}$/)]">
+				<raise-error type="APP:BAD_REQUEST" description="Salesforce Account Id must be 15 or 18 alphanumeric characters" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<http:request config-ref="NetSuite_REST_Request_config" method="POST" path="/services/rest/query/v1/suiteql" doc:name="Find customer by Salesforce Account Id">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' , 'Prefer': 'transient' }]]]></http:headers>
+		</http:request>
+		<ee:transform doc:name="Pick customer">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+var key = if (sizeOf(vars.customerAccountId) >= 15) vars.customerAccountId[0 to 14] else vars.customerAccountId
+var wanted = (vars.customerSubsidiaryId default "") as String
+var valid = (payload.items default []) filter (($.sfaid != null) and ((sizeOf($.sfaid as String) == 15) or (sizeOf($.sfaid as String) == 18)) and (($.sfaid as String)[0 to 14] == key))
+var rows = valid map { id: ($.id as String), subsidiary: (($.subsid default "") as String) }
+---
+{
+	valid: rows,
+	matches: if (wanted == "") rows else (rows filter ($.subsidiary == wanted)),
+	wanted: wanted
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<choice doc:name="Customer found?">
+			<when expression="#[isEmpty(payload.valid)]">
+				<raise-error type="APP:NOT_FOUND" description="#['No active NetSuite customer carries Salesforce Account Id ' ++ vars.customerAccountId]" doc:name="Raise NOT_FOUND" />
+			</when>
+			<when expression="#[isEmpty(payload.matches)]">
+				<raise-error type="APP:NOT_FOUND" description="#['NetSuite customer ' ++ (payload.valid map $.id joinBy ', ') ++ ' carries Salesforce Account Id ' ++ vars.customerAccountId ++ ' but is in subsidiary ' ++ (payload.valid map $.subsidiary joinBy ', ') ++ ', not ' ++ payload.wanted ++ '. Create or link the customer record for that subsidiary.']" doc:name="Raise NOT_FOUND (other subsidiary)" />
+			</when>
+			<when expression="#[sizeOf(payload.matches) > 1]">
+				<raise-error type="APP:CONFLICT" description="#['More than one NetSuite customer (' ++ (payload.matches map $.id joinBy ', ') ++ ') carries Salesforce Account Id ' ++ vars.customerAccountId ++ (if (payload.wanted == '') ' (pass subsidiaryId to choose one)' else ' in subsidiary ' ++ payload.wanted) ++ '. Remove the duplicate.']" doc:name="Raise CONFLICT" />
+			</when>
+		</choice>
+		<set-variable variableName="customerInternalId" value="#[payload.matches[0].id]" doc:name="customerInternalId" />
+		<http:request config-ref="NetSuite_REST_Request_config" method="GET" sendBodyMode="NEVER" path="#[p('netsuite.restBasePath') ++ '/customer/' ++ vars.customerInternalId]" doc:name="Get customer record">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+		</http:request>
+		<ee:transform doc:name="To canonical customer">
+			<ee:message>
+				<ee:set-payload resource="dwl/netsuite-customer-response.dwl" />
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- GET /projects/{externalId}[?legacyId=]  (NetSuite project = job)
+	     Finds the job for a Certinia project: externalid = the Salesforce project Id, or (when given) the SPP/OpenAir id in the job
+	     field netsuite.job.field.legacyId. Input: vars.jobKey = { externalId, legacyId }. Output { matches: [{ id, via }] }, via
+	     EXTERNAL_ID | LEGACY_ID; empty when no job matches (200, not 404). Both keys are checked against a strict pattern before they go into SuiteQL. -->
+	<sub-flow name="sys-netsuite-find-job-subflow" doc:name="sys-netsuite-find-job-subflow">
+		<!-- Find a NetSuite job: one retry after a 401 (stale cached token) with a fresh token. The call is repeated from its start with the
+		     payload it was given; a second 401 is a real authentication failure and propagates. -->
+		<set-variable variableName="nsRetryFindJob" value="#[payload]" doc:name="Keep the payload for a retry" />
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="sys-netsuite-find-job-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsRetryFindJob]" doc:name="Restore the payload" />
+					<flow-ref name="sys-netsuite-find-job-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- The call itself: sys-netsuite-find-job-subflow runs this once per attempt. -->
+	<sub-flow name="sys-netsuite-find-job-once-subflow" doc:name="sys-netsuite-find-job-once-subflow">
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+		<ee:transform doc:name="Build job lookup">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+var eid = vars.jobKey.externalId default ""
+var legacy = vars.jobKey.legacyId default ""
+var legacyField = Mule::p('netsuite.job.field.legacyId')
+var conds = [
+	"externalid = '" ++ eid ++ "'",
+	(if (legacy != "" and legacyField != "") (legacyField ++ " = '" ++ legacy ++ "'") else null)
+] filter ($ != null)
+---
+{ q: "SELECT id, externalid, " ++ (if (legacyField != "") legacyField else "id") ++ " AS legacyid FROM job WHERE (" ++ (conds joinBy " OR ") ++ ") FETCH FIRST 10 ROWS ONLY" }]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<choice doc:name="Valid keys?">
+			<when expression="#[(not ((vars.jobKey.externalId default '') matches /^[A-Za-z0-9_-]{1,80}$/)) or (not isEmpty(vars.jobKey.legacyId) and (not (vars.jobKey.legacyId matches /^[A-Za-z0-9_-]{1,40}$/)))]">
+				<raise-error type="APP:BAD_REQUEST" description="externalId and legacyId may contain only letters, digits, hyphens and underscores" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<http:request config-ref="NetSuite_REST_Request_config" method="POST" path="/services/rest/query/v1/suiteql" doc:name="Find job">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '', 'Prefer': 'transient' }]]]></http:headers>
+		</http:request>
+		<ee:transform doc:name="Matches">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+{
+	matches: (payload.items default []) map {
+		id: ($.id as String),
+		via: if (($.externalid default "") == (vars.jobKey.externalId default "x")) "EXTERNAL_ID" else "LEGACY_ID"
+	}
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- PUT /projects/{externalId}  ->  201 (the job did not exist) / 200
+	     Body: canonical job input { name, customerNetsuiteId, subsidiary, currency, startDate, endDate, statusId, legacyId, customerPo }.
+	     The process API finds an existing job first, so this normally creates; the upsert on eid: makes a repeat harmless. -->
+	<sub-flow name="sys-netsuite-upsert-job-subflow" doc:name="sys-netsuite-upsert-job-subflow">
+		<!-- Upsert a NetSuite job: one retry after a 401 (stale cached token) with a fresh token. The call is repeated from its start with the
+		     payload it was given; a second 401 is a real authentication failure and propagates. -->
+		<set-variable variableName="nsRetryUpsertJob" value="#[payload]" doc:name="Keep the payload for a retry" />
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="sys-netsuite-upsert-job-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsRetryUpsertJob]" doc:name="Restore the payload" />
+					<flow-ref name="sys-netsuite-upsert-job-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- The call itself: sys-netsuite-upsert-job-subflow runs this once per attempt. -->
+	<sub-flow name="sys-netsuite-upsert-job-once-subflow" doc:name="sys-netsuite-upsert-job-once-subflow">
+		<ee:transform doc:name="Capture body, props">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="jobIn"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+				<ee:set-variable variableName="netsuiteProps" resource="dwl/netsuite-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid body?">
+			<when expression="#[(not (vars.jobIn is Object)) or isEmpty(vars.jobIn.name) or isEmpty(vars.jobIn.customerNetsuiteId) or isEmpty(vars.jobIn.subsidiary)]">
+				<raise-error type="APP:BAD_REQUEST" description="Send a JSON object body with name, customerNetsuiteId and subsidiary" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+			<http:request config-ref="NetSuite_REST_Request_config" method="GET" sendBodyMode="NEVER" path="#[p('netsuite.restBasePath') ++ '/job/eid:' ++ vars.route.id]" doc:name="Exists?">
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+				<http:response-validator>
+					<http:success-status-code-validator values="200,404" />
+				</http:response-validator>
+			</http:request>
+		<set-variable variableName="existed" value="#[attributes.statusCode == 200]" doc:name="existed" />
+		<ee:transform doc:name="Canonical to NetSuite job body">
+			<ee:message>
+				<ee:set-payload resource="dwl/netsuite-job-body.dwl" />
+			</ee:message>
+		</ee:transform>
+		<try doc:name="Upsert">
+			<http:request config-ref="NetSuite_REST_Request_config" method="PUT" path="#[p('netsuite.restBasePath') ++ '/job/eid:' ++ vars.route.id]" doc:name="Upsert job">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+			</http:request>
+			<error-handler>
+				<on-error-propagate type="APP:NS_REJECTED" logException="true">
+					<raise-error type="APP:NS_REJECTED" description="#['NetSuite rejected the project: ' ++ (error.errorMessage.payload.'o:errorDetails'[0].detail default error.description default '')]" doc:name="Raise NS_REJECTED with detail" />
+				</on-error-propagate>
+			</error-handler>
+		</try>
+		<!-- read back for the internal id -->
+		<http:request config-ref="NetSuite_REST_Request_config" method="GET" sendBodyMode="NEVER" path="#[p('netsuite.restBasePath') ++ '/job/eid:' ++ vars.route.id]" doc:name="Read back job">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+			<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+		</http:request>
+		<ee:transform doc:name="Job id">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+{ netsuiteId: payload.id, name: payload.companyName }]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<set-variable variableName="httpStatus" value="#[if (vars.existed) 200 else 201]" doc:name="200 / 201" />
+	</sub-flow>
+
+</mule>

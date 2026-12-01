@@ -1,0 +1,393 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd">
+
+	<!-- =====================================================================
+	     sys-certinia-api  (contract: src/main/resources/api/sys-certinia-api.oas.yaml)
+	     Invoices and credit notes share every subflow here. vars.route.kind
+	     (INVOICE | CREDIT_NOTE) selects the Salesforce object, so supporting a
+	     new document type is data (modules/CertiniaModel.dwl), not new flows.
+
+	     Contract inputs (set by the APIkit resource flows, or by the process layer when it
+	     flow-refs in-process):  vars.route = { op, kind, id }.
+	     ===================================================================== -->
+
+	<!-- GET /sales-invoices | /sales-credit-notes [?approved&syncStatus&ids&limit]
+	     GET /sales-invoices/{id} | /sales-credit-notes/{id} -->
+	<sub-flow name="sys-certinia-read-documents-subflow" doc:name="sys-certinia-read-documents-subflow">
+		<ee:transform doc:name="Load field config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="certiniaProps" resource="dwl/certinia-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="Build SOQL">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="query" resource="dwl/certinia-build-soql.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid query?">
+			<when expression="#[vars.query.invalid != null]">
+				<raise-error type="APP:BAD_REQUEST" description="#[vars.query.invalid]" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query Certinia">
+			<salesforce:salesforce-query><![CDATA[#[vars.query.soql]]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<choice doc:name="404 on empty get">
+			<when expression="#[vars.route.op == 'certinia.get' and isEmpty(payload)]">
+				<raise-error type="APP:NOT_FOUND" description="#['No ' ++ vars.route.kind ++ ' with Id ' ++ vars.route.id]" doc:name="Raise NOT_FOUND" />
+			</when>
+		</choice>
+		<ee:transform doc:name="To canonical SalesDocument">
+			<ee:message>
+				<ee:set-payload resource="dwl/certinia-documents-response.dwl" />
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- PATCH /sales-*/{id}/integration-status  ->  204 -->
+	<sub-flow name="sys-certinia-write-integration-status-subflow" doc:name="sys-certinia-write-integration-status-subflow">
+		<ee:transform doc:name="Capture body, load field config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="statusBody"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+				<ee:set-variable variableName="certiniaProps" resource="dwl/certinia-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid body?">
+			<when expression="#[(not (vars.statusBody is Object)) or (not (['PENDING','SENT','ACKNOWLEDGED','ERROR'] contains (vars.statusBody.syncStatus default '')))]">
+				<raise-error type="APP:BAD_REQUEST" description="Send a JSON object body (Content-Type: application/json) with syncStatus one of PENDING, SENT, ACKNOWLEDGED, ERROR" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<ee:transform doc:name="Build update record">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="sfObject"><![CDATA[%dw 2.0
+import modules::CertiniaModel
+output application/java
+---
+CertiniaModel::object(vars.route.kind)]]></ee:set-variable>
+				<ee:set-variable variableName="sfRecords" resource="dwl/certinia-status-record.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<flow-ref name="sys-certinia-update-records-subflow" doc:name="update records" />
+		<set-variable variableName="httpStatus" value="#[204]" doc:name="204" />
+	</sub-flow>
+
+	<!-- PUT /sales-*/{id}/tax-result  ->  204
+	     Writes only the fields configured in certinia.field.avalaraTaxTotal / lineTaxAmount.
+	     Both blank is valid (fields not created in the org yet): the call is accepted and logged. -->
+	<sub-flow name="sys-certinia-write-tax-result-subflow" doc:name="sys-certinia-write-tax-result-subflow">
+		<ee:transform doc:name="Capture body, load field config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="taxBody"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+				<ee:set-variable variableName="certiniaProps" resource="dwl/certinia-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid body?">
+			<when expression="#[(not (vars.taxBody is Object)) or vars.taxBody.taxTotal == null]">
+				<raise-error type="APP:BAD_REQUEST" description="Send a JSON object body (Content-Type: application/json) with taxTotal" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<ee:transform doc:name="Build header + line records">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="headerRecords" resource="dwl/certinia-tax-header-record.dwl" />
+				<ee:set-variable variableName="lineRecords" resource="dwl/certinia-tax-line-records.dwl" />
+				<ee:set-variable variableName="headerObject"><![CDATA[%dw 2.0
+import modules::CertiniaModel
+output application/java
+---
+CertiniaModel::object(vars.route.kind)]]></ee:set-variable>
+				<ee:set-variable variableName="lineObject"><![CDATA[%dw 2.0
+import modules::CertiniaModel
+output application/java
+---
+CertiniaModel::lineObject(vars.route.kind)]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<logger level="INFO" message="#[vars.correlationId ++ ' tax write ' ++ vars.route.id ++ ' header: ' ++ write(vars.headerRecords, 'application/json') ++ ' lines: ' ++ write(vars.lineRecords, 'application/json')]" category="com.coalfire.certinia" doc:name="Log tax records" />
+		<choice doc:name="Header field configured?">
+			<when expression="#[not isEmpty(vars.headerRecords)]">
+				<set-variable variableName="sfObject" value="#[vars.headerObject]" doc:name="sfObject = header" />
+				<set-variable variableName="sfRecords" value="#[vars.headerRecords]" doc:name="sfRecords = header" />
+				<flow-ref name="sys-certinia-update-records-subflow" doc:name="update header" />
+			</when>
+			<otherwise>
+				<logger level="WARN" message="#[vars.correlationId ++ ' certinia.field.avalaraTaxTotal not configured; tax total not written to ' ++ vars.route.id]" category="com.coalfire.certinia" doc:name="Log skipped header" />
+			</otherwise>
+		</choice>
+		<choice doc:name="Line field configured?">
+			<when expression="#[not isEmpty(vars.lineRecords)]">
+				<set-variable variableName="sfObject" value="#[vars.lineObject]" doc:name="sfObject = line" />
+				<set-variable variableName="sfRecords" value="#[vars.lineRecords]" doc:name="sfRecords = lines" />
+				<flow-ref name="sys-certinia-update-records-subflow" doc:name="update lines" />
+			</when>
+		</choice>
+		<set-variable variableName="httpStatus" value="#[204]" doc:name="204" />
+	</sub-flow>
+
+	<!-- Private: update vars.sfRecords on vars.sfObject, fail on any unsuccessful item.
+	     Skips the call when the record list is only Ids (nothing to write). -->
+	<sub-flow name="sys-certinia-update-records-subflow" doc:name="sys-certinia-update-records-subflow">
+		<choice doc:name="Anything to write?">
+			<when expression="#[(not isEmpty(vars.sfRecords)) and sizeOf(vars.sfRecords[0] pluck $$) > 1]">
+				<salesforce:update config-ref="Certinia_Salesforce_Config" type="#[vars.sfObject]" target="updateResult" doc:name="Update">
+					<salesforce:records><![CDATA[#[vars.sfRecords]]]></salesforce:records>
+				</salesforce:update>
+				<choice doc:name="Any failures?">
+					<when expression="#[not isEmpty((vars.updateResult.items default []) filter (not $.successful))]">
+						<set-variable variableName="updateError" value="#[(vars.updateResult.items filter (not $.successful))[0].errors[0]]" doc:name="first error" />
+						<choice doc:name="Not found vs other">
+							<when expression="#[['INVALID_ID_FIELD','ENTITY_IS_DELETED','INVALID_CROSS_REFERENCE_KEY'] contains (vars.updateError.statusCode default '')]">
+								<raise-error type="APP:NOT_FOUND" description="#['Record not found: ' ++ (vars.updateError.message default '')]" doc:name="Raise NOT_FOUND" />
+							</when>
+							<otherwise>
+								<raise-error type="APP:CERTINIA_UPDATE_FAILED" description="#[(vars.updateError.statusCode default 'UNKNOWN') ++ ': ' ++ (vars.updateError.message default '')]" doc:name="Raise CERTINIA_UPDATE_FAILED" />
+							</otherwise>
+						</choice>
+					</when>
+				</choice>
+			</when>
+			<otherwise>
+				<logger level="INFO" message="#[vars.correlationId ++ ' no configured fields to write for ' ++ vars.sfObject]" category="com.coalfire.certinia" doc:name="Log nothing to write" />
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+	<!-- GET /projects [?ids&limit]  (Certinia projects eligible for a NetSuite project, or exactly the ids given)
+	     Input: vars.pjSel = { ids: [Id], limit }. Output { items: [Project] } (modules/ProjectModel.dwl). -->
+	<sub-flow name="sys-certinia-read-projects-subflow" doc:name="sys-certinia-read-projects-subflow">
+		<ee:transform doc:name="Load field config, build SOQL">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="certiniaProps" resource="dwl/certinia-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="Build project SOQL">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="query"><![CDATA[%dw 2.0
+import modules::ProjectModel
+output application/java
+---
+ProjectModel::soql(vars.pjSel, vars.certiniaProps)]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid query?">
+			<when expression="#[vars.query.invalid != null]">
+				<raise-error type="APP:BAD_REQUEST" description="#[vars.query.invalid]" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query projects">
+			<salesforce:salesforce-query><![CDATA[#[vars.query.soql]]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="To canonical Project">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+import modules::ProjectModel
+output application/java
+---
+{ items: (payload default []) map ProjectModel::toCanonical($, vars.certiniaProps) }]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- PATCH /projects/{id}  ->  204   body { netsuiteId }: writes the NetSuite job id to pse__Proj__c.NetSuite_Project_ID__c -->
+	<sub-flow name="sys-certinia-write-project-subflow" doc:name="sys-certinia-write-project-subflow">
+		<ee:transform doc:name="Capture body, load field config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="projectBody"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+				<ee:set-variable variableName="certiniaProps" resource="dwl/certinia-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid body?">
+			<when expression="#[(not (vars.projectBody is Object)) or isEmpty(vars.projectBody.netsuiteId) or isEmpty(vars.certiniaProps.projectNetsuiteIdField)]">
+				<raise-error type="APP:BAD_REQUEST" description="Send a JSON object body with netsuiteId (and set certinia.field.projectNetsuiteId)" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<ee:transform doc:name="Build update record">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="sfObject"><![CDATA[%dw 2.0
+output application/java
+---
+"pse__Proj__c"]]></ee:set-variable>
+				<ee:set-variable variableName="sfRecords"><![CDATA[%dw 2.0
+output application/java
+---
+[{ Id: vars.route.id, (vars.certiniaProps.projectNetsuiteIdField): (vars.projectBody.netsuiteId as String) }]]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<flow-ref name="sys-certinia-update-records-subflow" doc:name="update records" />
+		<set-variable variableName="httpStatus" value="#[204]" doc:name="204" />
+	</sub-flow>
+
+	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- =====================================================================
+	     Emburse expense import: two GENERIC sub-flows (no change to the invoice / credit note ones above).
+	     Used in-process by prc-expense-import. Names of objects and fields come from properties and from
+	     the caller, so the same sub-flows serve resources, projects, milestones, expense reports and expenses.
+	     ===================================================================== -->
+
+	<!-- Look records up by an external key.
+	     Input : vars.certiniaQuery = { object, fields[], keyField, keys[], extraWhere? } (see modules/CertiniaLookup.dwl)
+	     Output: payload = list of the matching records (empty list when there are no keys) -->
+	<sub-flow name="sys-certinia-query-records-subflow" doc:name="sys-certinia-query-records-subflow">
+		<ee:transform doc:name="Build lookup SOQL">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="lookupQueries">
+					<![CDATA[%dw 2.0
+import modules::CertiniaLookup
+output application/java
+---
+CertiniaLookup::queries(vars.certiniaQuery, p('import.lookupChunkSize') as Number)]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="lookupResults">
+					<![CDATA[%dw 2.0
+output application/java
+---
+[]]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid lookup?">
+			<when expression="#[vars.lookupQueries.invalid != null]">
+				<raise-error type="APP:BAD_REQUEST" description="#['Invalid Certinia lookup: ' ++ vars.lookupQueries.invalid]" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<foreach collection="#[vars.lookupQueries.soql]" doc:name="Each chunk of keys">
+			<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query Certinia">
+				<salesforce:salesforce-query>
+					<![CDATA[#[payload]]]>
+				</salesforce:salesforce-query>
+			</salesforce:query>
+			<set-variable variableName="lookupResults" value="#[vars.lookupResults ++ (payload as Array)]" doc:name="append records" />
+		</foreach>
+		<set-payload value="#[vars.lookupResults]" doc:name="Matching records" />
+	</sub-flow>
+
+	<!-- Upsert records on an external ID field (idempotent), with a dry run switch and a sandbox-only write guard.
+	     Input : vars.sfObject (for example pse__Expense__c), vars.sfExternalId (external ID field API name),
+	             vars.sfRecords (up to 200 records), vars.dryRun (optional, default import.dryRun)
+	     Output: payload = one result per record, same order: { key, successful, created, id, errorCode, errorMessage, dryRun }
+	     Business problems (validation rule, bad reference) come back as successful=false results, not exceptions. -->
+	<sub-flow name="sys-certinia-upsert-records-subflow" doc:name="sys-certinia-upsert-records-subflow">
+		<set-variable variableName="writeDryRun" value="#[vars.dryRun default (p('import.dryRun') as Boolean)]" doc:name="writeDryRun" />
+		<set-variable variableName="upsertResult" value="#[null]" doc:name="reset result" />
+		<choice doc:name="Valid input?">
+			<when expression="#[isEmpty(vars.sfObject default '') or isEmpty(vars.sfExternalId default '')]">
+				<raise-error type="APP:BAD_REQUEST" description="sfObject and sfExternalId are required" doc:name="Raise BAD_REQUEST (missing)" />
+			</when>
+			<when expression="#[sizeOf(vars.sfRecords default []) > 200]">
+				<raise-error type="APP:BAD_REQUEST" description="At most 200 records per upsert call" doc:name="Raise BAD_REQUEST (too many)" />
+			</when>
+		</choice>
+		<ee:transform doc:name="Write guard check">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="writeAllowed">
+					<![CDATA[%dw 2.0
+import modules::CertiniaWrite
+output application/java
+---
+CertiniaWrite::guardAllows(p('certinia.oauth.tokenUrl'), p('certinia_guard.allowedWriteHostPattern'))]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Send to Certinia?">
+			<!-- Parentheses are essential: in DataWeave "not a and b" means "not (a and b)" -->
+			<when expression="#[(not isEmpty(vars.sfRecords default [])) and (not vars.writeDryRun)]">
+				<choice doc:name="Write allowed?">
+					<when expression="#[not vars.writeAllowed]">
+						<raise-error type="APP:WRITE_NOT_ALLOWED" description="Certinia writes are only allowed to the sandbox host matching certinia_guard.allowedWriteHostPattern" doc:name="Raise WRITE_NOT_ALLOWED" />
+					</when>
+					<otherwise>
+						<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (date fields as Date, 2026-11-18) -->
+						<ee:transform doc:name="Type the date fields">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="sfRecordsTyped">
+									<![CDATA[%dw 2.0
+import modules::CertiniaWrite
+output application/java
+---
+CertiniaWrite::typedRecords(vars.sfRecords)]]>
+								</ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (date fields as Date, 2026-11-18) -->
+						<salesforce:upsert config-ref="Certinia_Salesforce_Config" objectType="#[vars.sfObject]" externalIdFieldName="#[vars.sfExternalId]" target="upsertResult" doc:name="Upsert">
+							<salesforce:records>
+								<![CDATA[#[vars.sfRecordsTyped]]]>
+							</salesforce:records>
+						</salesforce:upsert>
+					</otherwise>
+				</choice>
+			</when>
+			<otherwise>
+				<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (null-safe skipped-write log: correlationId may be null, parts coerced to String) -->
+				<logger level="INFO" message="#[(vars.correlationId default '') ++ ' certinia upsert skipped for ' ++ (vars.sfObject default '') ++ ' (dryRun=' ++ ((vars.writeDryRun default false) as String) ++ ', records=' ++ (sizeOf(vars.sfRecords default []) as String) ++ ')']" category="com.coalfire.certinia" doc:name="Log skipped write" /> <!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (null-safe skipped-write log: correlationId may be null, parts coerced to String) -->
+			</otherwise>
+		</choice>
+		<ee:transform doc:name="Normalize per-record results">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+import modules::CertiniaWrite
+output application/java
+---
+CertiniaWrite::results(vars.sfRecords, vars.upsertResult.items, vars.sfExternalId, vars.writeDryRun)]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (log failed upsert records, 2026-11-18) -->
+		<!-- Failed records are grouped by Salesforce error code and message (message clipped to 300 characters), with a count and
+		     the first record key. No record contents are logged. -->
+		<ee:transform doc:name="Summarize failed records">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="upsertFailures">
+					<![CDATA[%dw 2.0
+output application/java
+fun clip(s: String) = if (sizeOf(s) > 300) s[0 to 299] else s
+---
+(((payload default []) filter (not ($.successful default false)))
+	groupBy ((r) -> (r.errorCode default "UNKNOWN") ++ " " ++ clip((r.errorMessage default "") as String)))
+	pluck ((v, k) -> (k as String) ++ " (x" ++ (sizeOf(v) as String) ++ ", first key " ++ ((v[0].key default "") as String) ++ ")")
+	joinBy " | "]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Any failed records?">
+			<when expression="#[not isEmpty(vars.upsertFailures default '')]">
+				<logger level="WARN" message="#[(vars.correlationId default '') ++ ' certinia upsert FAILED for ' ++ (vars.sfObject default '') ++ ': ' ++ vars.upsertFailures]" category="com.coalfire.certinia" doc:name="Log failed upsert records" />
+			</when>
+		</choice>
+		<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (log failed upsert records, 2026-11-18) -->
+	</sub-flow>
+	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+
+</mule>

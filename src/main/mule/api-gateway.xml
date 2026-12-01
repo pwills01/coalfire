@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:apikit="http://www.mulesoft.org/schema/mule/mule-apikit"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/mule-apikit http://www.mulesoft.org/schema/mule/mule-apikit/current/mule-apikit.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
+
+	<!-- =====================================================================
+	     api-gateway-flow  (the only flow with an event source)
+	     One listener serves all four APIs: /{api}/api/v1/*
+	       /prc-invoice-to-ledger/api/v1/*   process API        (spec: api/prc-invoice-to-ledger.oas.yaml)
+	       /sys-certinia/api/v1/*            system API         (spec: api/sys-certinia-api.oas.yaml)
+	       /sys-netsuite/api/v1/*            system API         (spec: api/sys-netsuite-api.oas.yaml)
+	       /prc-workday-skills/api/v1/*      process API        (spec: api/prc-workday-skills.oas.yaml)
+	       /prc-fx-rates/api/v1/*            process API        (spec: api/prc-fx-rates.oas.yaml)
+	       /prc-payment-status/api/v1/*      process API        (spec: api/prc-payment-status.oas.yaml)
+	       /prc-revenue-journal/api/v1/*     process API        (spec: api/prc-revenue-journal.oas.yaml)
+	       /prc-project-sync/api/v1/*        process API        (spec: api/prc-project-sync.oas.yaml)
+	       /prc-expense-import/api/v1/*      process API        (spec: api/prc-expense-import.oas.yaml)  Emburse to Certinia expense import
+	       /sys-emburse/api/v1/*             system API         (spec: api/sys-emburse-gateway.oas.yaml)  read-only Emburse test route
+	     Before the routers: request init, correlation id, unknown api and sysRoutes switch (404),
+	     X-APIM-ID authentication (health excepted), id validation. Then one apikit:router per spec.
+	     Base path: the listener path is /{api}/api/v1/*, so the router strips four path segments and
+	     matches the rest (/invoice-exports, /sales-invoices/{id}, ...) against the spec paths. The specs'
+	     servers url carries the same prefix. {api} is read from attributes.uriParams before the router.
+	     APIkit generates one resource flow per operation (src/main/mule/api-resources.xml); they have no
+	     event source, so they do not count against the Integration Starter 50-flow licence limit
+	     (only flows with a listener or scheduler do). Each resource flow flow-refs the existing sub-flows.
+	     ===================================================================== -->
+	<apikit:config name="prc-invoice-to-ledger-config" api="api/prc-invoice-to-ledger.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-invoice-to-ledger" />
+	<apikit:config name="prc-workday-skills-config" api="api/prc-workday-skills.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-workday-skills" />
+	<apikit:config name="prc-fx-rates-config" api="api/prc-fx-rates.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-fx-rates" />
+	<apikit:config name="prc-payment-status-config" api="api/prc-payment-status.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-payment-status" />
+	<apikit:config name="prc-revenue-journal-config" api="api/prc-revenue-journal.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-revenue-journal" />
+	<apikit:config name="prc-project-sync-config" api="api/prc-project-sync.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-project-sync" />
+	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (APIkit configs for the two new APIs) -->
+	<apikit:config name="prc-expense-import-config" api="api/prc-expense-import.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-expense-import" />
+	<apikit:config name="sys-emburse-config" api="api/sys-emburse-gateway.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-emburse" />
+	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<apikit:config name="sys-certinia-config" api="api/sys-certinia-api.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-certinia" />
+	<apikit:config name="sys-netsuite-config" api="api/sys-netsuite-api.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-netsuite" />
+
+	<flow name="api-gateway-flow" doc:name="api-gateway-flow">
+		<http:listener config-ref="HTTP_Listener_config" path="/{api}/api/v1/*" allowedMethods="GET,POST,PUT,PATCH" doc:name="Listener">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'X-Correlation-ID': vars.correlationId default '' } ++ (if (vars.locationHeader != null) { 'Location': vars.locationHeader } else {})]]]></http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+			</http:error-response>
+		</http:listener>
+
+		<flow-ref name="common-init-request-subflow" doc:name="init request" />
+
+		<set-variable variableName="apiName" value="#[attributes.uriParams.api]" doc:name="apiName" />
+		<!-- id segment of /{api}/api/v1/{resource}/{id}: validated before routing, same check the gateway always did -->
+		<set-variable variableName="pathId" value="#[((attributes.requestPath splitBy '/') filter ($ != ''))[4]]" doc:name="pathId" />
+		<set-variable variableName="isHealth" value="#[(vars.apiName == 'prc-invoice-to-ledger') and (attributes.requestPath == '/prc-invoice-to-ledger/api/v1/health')]" doc:name="isHealth" />
+
+		<choice doc:name="Known API?">
+			<when expression="#[not (['prc-invoice-to-ledger', 'prc-workday-skills', 'prc-fx-rates', 'prc-payment-status', 'prc-revenue-journal', 'prc-project-sync', 'prc-expense-import', 'sys-certinia', 'sys-netsuite', 'sys-emburse'] contains vars.apiName)]">
+				<raise-error type="APP:NOT_FOUND" description="#['No route for ' ++ attributes.method ++ ' ' ++ attributes.requestPath ++ (if (attributes.requestPath contains ' ') ' (the path contains a space: check the URL for a trailing space)' else '')]" doc:name="Raise NOT_FOUND" />
+			</when>
+			<when expression="#[((vars.apiName == 'sys-certinia') or (vars.apiName == 'sys-netsuite') or (vars.apiName == 'sys-emburse')) and (p('gateway.sysRoutes.enabled') != 'true')]">
+				<!-- system API routes switched off on this deployment: same answer as an unknown route, before authentication -->
+				<raise-error type="APP:NOT_FOUND" description="#['No route for ' ++ attributes.method ++ ' ' ++ attributes.requestPath]" doc:name="Raise NOT_FOUND (system routes disabled)" />
+			</when>
+		</choice>
+
+		<choice doc:name="Authenticate?">
+			<when expression="#[not (vars.isHealth)]">
+				<flow-ref name="common-authenticate-subflow" doc:name="authenticate X-APIM-ID" />
+			</when>
+		</choice>
+
+		<!-- ids go into NetSuite and Salesforce paths and queries: letters, digits, underscore and hyphen only (rejects stray spaces such as %20) -->
+		<choice doc:name="Valid id?">
+			<when expression="#[vars.pathId != null and (not (vars.pathId matches /^[A-Za-z0-9_-]{1,80}$/))]">
+				<raise-error type="APP:BAD_REQUEST" description="The id in the URL may contain only letters, digits, hyphens and underscores (check for a trailing space)" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+
+		<choice doc:name="Route by API">
+			<when expression="#[vars.apiName == 'prc-invoice-to-ledger']">
+				<apikit:router config-ref="prc-invoice-to-ledger-config" />
+			</when>
+			<when expression="#[vars.apiName == 'sys-certinia']">
+				<apikit:router config-ref="sys-certinia-config" />
+			</when>
+			<when expression="#[vars.apiName == 'sys-netsuite']">
+				<apikit:router config-ref="sys-netsuite-config" />
+			</when>
+			<when expression="#[vars.apiName == 'prc-fx-rates']">
+				<apikit:router config-ref="prc-fx-rates-config" />
+			</when>
+			<when expression="#[vars.apiName == 'prc-payment-status']">
+				<apikit:router config-ref="prc-payment-status-config" />
+			</when>
+			<when expression="#[vars.apiName == 'prc-revenue-journal']">
+				<apikit:router config-ref="prc-revenue-journal-config" />
+			</when>
+			<when expression="#[vars.apiName == 'prc-project-sync']">
+				<apikit:router config-ref="prc-project-sync-config" />
+			</when>
+			<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+			<when expression="#[vars.apiName == 'prc-expense-import']">
+				<apikit:router config-ref="prc-expense-import-config" />
+			</when>
+			<when expression="#[vars.apiName == 'sys-emburse']">
+				<apikit:router config-ref="sys-emburse-config" />
+			</when>
+			<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+			<otherwise>
+				<apikit:router config-ref="prc-workday-skills-config" />
+			</otherwise>
+		</choice>
+
+		<choice doc:name="Serialize response">
+			<when expression="#[vars.httpStatus == 204]">
+				<set-payload value="#[null]" doc:name="No content" />
+			</when>
+			<otherwise>
+				<ee:transform doc:name="To JSON">
+					<ee:message>
+						<ee:set-payload><![CDATA[%dw 2.0
+output application/json skipNullOn="everywhere"
+---
+payload]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+			</otherwise>
+		</choice>
+		<logger level="INFO" message="#[vars.correlationId ++ ' ' ++ (vars.route.op default 'unrouted') ++ ' -> ' ++ vars.httpStatus]" category="com.coalfire.gateway" doc:name="Log response" />
+	</flow>
+
+	<!-- Shared request plumbing -->
+	<sub-flow name="common-init-request-subflow" doc:name="common-init-request-subflow">
+		<set-variable variableName="correlationId" value="#[attributes.headers['x-correlation-id'] default uuid()]" doc:name="correlationId" />
+		<set-variable variableName="httpStatus" value="#[200]" doc:name="httpStatus" />
+		<logger level="INFO" message="#[vars.correlationId ++ ' ' ++ attributes.method ++ ' ' ++ attributes.requestPath]" category="com.coalfire.gateway" doc:name="Log request" />
+	</sub-flow>
+
+	<!-- X-APIM-ID shared secret, same scheme as the existing fabricfetch app -->
+	<sub-flow name="common-authenticate-subflow" doc:name="common-authenticate-subflow">
+		<choice doc:name="Check X-APIM-ID">
+			<when expression="#[(attributes.headers['x-apim-id'] default '') != p('secure::apim.sharedSecret')]">
+				<raise-error type="APP:UNAUTHORIZED" description="Missing or invalid X-APIM-ID" doc:name="Raise UNAUTHORIZED" />
+			</when>
+		</choice>
+	</sub-flow>
+</mule>

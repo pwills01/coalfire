@@ -1,0 +1,291 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
+	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd">
+
+	<!-- =====================================================================
+	     prc-payment-status
+	     NetSuite payment state -> summary fields on the Certinia Sales Invoice (SDD "Option 2").
+	     Design: docs/payment-status-design.md. Contract: api/prc-payment-status.oas.yaml.
+
+	       1. candidates from Certinia: exported invoices (NetSuite id set) not yet Paid In Full, or changed in the last
+	          ps.sync.recheckDays; mode FULL takes every exported invoice; invoiceNames limits the run to named invoices
+	       2. read NetSuite per chunk: invoice status and amounts, the payment links (cash, credits, other), the applied documents
+	       3. plan in DataWeave: cash paid, credits applied, last cash payment, classify update / unchanged / review / error
+	       4. update only the changed invoices, in batches of 200, unless dryRun
+	       5. store and return the result (GET /syncs/{runId} reads it back)
+
+	     One flow with an event source: prc-payment-status-scheduler-flow (counts 1 against the licence).
+	     The POST /syncs resource flow (api-resources.xml) calls the same sub-flow, so manual and scheduled runs are identical.
+	     No watermark: the run compares NetSuite with Certinia and writes only differences, so it is idempotent and also
+	     catches deleted or unapplied payments.
+	     ===================================================================== -->
+
+	<flow name="prc-payment-status-scheduler-flow" initialState="${ps.sync.scheduler.initialState}" doc:name="prc-payment-status-scheduler-flow">
+		<scheduler doc:name="Hourly (cron)">
+			<scheduling-strategy>
+				<cron expression="${ps.sync.cron}" timeZone="${ps.sync.timeZone}" />
+			</scheduling-strategy>
+		</scheduler>
+		<set-variable variableName="correlationId" value="#[uuid()]" doc:name="correlationId" />
+		<set-variable variableName="psRun" value="#[{ trigger: 'SCHEDULER', dryRun: (p('ps.sync.scheduler.dryRun') == 'true'), mode: 'DELTA', invoiceNames: [] }]" doc:name="psRun" />
+		<flow-ref name="prc-payment-status-sync-subflow" doc:name="sync" />
+		<error-handler>
+			<on-error-continue type="ANY" logException="false" doc:name="Log and wait for next run">
+				<ee:transform doc:name="Build error body">
+					<ee:message>
+						<ee:set-payload resource="dwl/error-response.dwl" />
+					</ee:message>
+				</ee:transform>
+				<logger level="ERROR" message="#[output text/plain --- 'payment status sync failed ' ++ write(payload, 'application/json')]" category="com.coalfire.ps" doc:name="Log error" />
+			</on-error-continue>
+		</error-handler>
+	</flow>
+
+	<!-- POST /prc-payment-status/api/v1/syncs -> 200 result (synchronous) -->
+	<sub-flow name="prc-payment-status-start-subflow" doc:name="prc-payment-status-start-subflow">
+		<set-variable variableName="psRun" value="#[{ trigger: 'MANUAL', dryRun: ((payload.dryRun default true) as Boolean), mode: (payload.mode default 'DELTA'), invoiceNames: (payload.invoiceNames default []) }]" doc:name="psRun" />
+		<flow-ref name="prc-payment-status-sync-subflow" doc:name="sync" />
+	</sub-flow>
+
+	<!-- GET /prc-payment-status/api/v1/syncs/{runId} -> 200 the stored result, or 404 -->
+	<sub-flow name="prc-payment-status-get-subflow" doc:name="prc-payment-status-get-subflow">
+		<try doc:name="Retrieve if present">
+			<os:retrieve key="#['ps-' ++ vars.route.id]" objectStore="Run_State_Store" doc:name="Load sync result" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Key not found">
+					<set-payload value="#[null]" doc:name="Not found" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Found?">
+			<when expression="#[isEmpty(payload)]">
+				<raise-error type="APP:NOT_FOUND" description="#['No sync ' ++ vars.route.id]" doc:name="Raise NOT_FOUND" />
+			</when>
+			<otherwise>
+				<set-payload value="#[read(payload as String, 'application/json')]" doc:name="Parse result" />
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+	<sub-flow name="prc-payment-status-sync-subflow" doc:name="prc-payment-status-sync-subflow">
+		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
+		<set-variable variableName="psStartedAt" value="#[now() as String { format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot; }]" doc:name="startedAt" />
+		<choice doc:name="Valid mode?">
+			<when expression="#[not (['DELTA', 'FULL'] contains vars.psRun.mode)]">
+				<raise-error type="APP:BAD_REQUEST" description="mode must be DELTA or FULL" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<ee:transform doc:name="Load config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="psProps" resource="dwl/ps-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<ee:transform doc:name="Candidate query">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="psCandidateQuery" resource="dwl/ps-candidate-query.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 1. candidates from Certinia -->
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query candidate invoices">
+			<salesforce:salesforce-query><![CDATA[#[vars.psCandidateQuery]]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="Materialise candidates">
+			<ee:message />
+			<ee:variables>
+				<!-- materialise the query result: a connector result is a one-pass iterator and is read more than once below -->
+				<ee:set-variable variableName="psCandidates"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' payment status candidates=' ++ sizeOf(vars.psCandidates) ++ ' mode=' ++ vars.psRun.mode]" category="com.coalfire.ps" doc:name="Log candidates" />
+		<choice doc:name="Too many?">
+			<when expression="#[sizeOf(vars.psCandidates) > vars.psProps.maxInvoices]">
+				<raise-error type="APP:TOO_MANY_CANDIDATES" description="#['More than ' ++ vars.psProps.maxInvoices ++ ' candidate invoices: narrow the run with invoiceNames, or raise ps.sync.maxInvoices']" doc:name="Raise TOO_MANY_CANDIDATES" />
+			</when>
+		</choice>
+
+		<!-- 2. NetSuite state, in chunks -->
+		<set-variable variableName="psNsInvoices" value="#[[]]" doc:name="No NetSuite invoices yet" />
+		<set-variable variableName="psNsLinks" value="#[[]]" doc:name="No payment links yet" />
+		<set-variable variableName="psNsDocs" value="#[[]]" doc:name="No applied documents yet" />
+		<set-variable variableName="psTruncated" value="#[[]]" doc:name="No truncated chunks" />
+		<choice doc:name="Any candidates?">
+			<when expression="#[not isEmpty(vars.psCandidates)]">
+				<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+				<foreach collection="#[vars.psCandidates]" batchSize="${ps.sync.chunkSize}" doc:name="Chunks of invoices">
+					<flow-ref name="prc-payment-status-read-chunk-subflow" doc:name="read chunk" />
+				</foreach>
+			</when>
+		</choice>
+
+		<!-- 3. plan -->
+		<ee:transform doc:name="Plan: amounts, last payment, classify">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="psPlan" resource="dwl/ps-plan.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 4. write only the changed invoices -->
+		<choice doc:name="Write to Certinia?">
+			<when expression="#[(not vars.psRun.dryRun) and (not isEmpty(vars.psPlan.records))]">
+				<foreach collection="#[vars.psPlan.records]" batchSize="200" doc:name="Update in batches of 200">
+					<salesforce:update config-ref="Certinia_Salesforce_Config" type="#[vars.psProps.object]" target="batchResult" doc:name="Update invoices">
+						<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+					</salesforce:update>
+					<set-variable variableName="psUpdateItems" value="#[(vars.psUpdateItems default []) ++ (vars.batchResult.items default [])]" doc:name="Accumulate results" />
+				</foreach>
+			</when>
+		</choice>
+
+		<!-- 5. result -->
+		<ee:transform doc:name="Build result">
+			<ee:message>
+				<ee:set-payload resource="dwl/ps-result.dwl" />
+			</ee:message>
+		</ee:transform>
+		<ee:transform doc:name="Result JSON">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="psResultJson"><![CDATA[%dw 2.0
+output application/java
+---
+write(payload, "application/json")]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<os:store key="#['ps-' ++ vars.runId]" objectStore="Run_State_Store" doc:name="Save result">
+			<os:value>#[vars.psResultJson]</os:value>
+		</os:store>
+		<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' payment status sync ' ++ vars.runId ++ ' ' ++ vars.psRun.trigger ++ ' dryRun=' ++ vars.psRun.dryRun ++ ' ' ++ write(payload.summary, 'application/json') ++ ' written=' ++ write(payload.written, 'application/json')]" category="com.coalfire.ps" doc:name="Log summary" />
+		<choice doc:name="Any failed rows?">
+			<when expression="#[payload.written.failed > 0]">
+				<logger level="WARN" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' payment status sync ' ++ vars.runId ++ ' failed rows: ' ++ write(payload.written.errors, 'application/json')]" category="com.coalfire.ps" doc:name="Log failed rows" />
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- One chunk of candidates (payload): appends to vars.psNsInvoices, psNsLinks, psNsDocs, psTruncated. -->
+	<sub-flow name="prc-payment-status-read-chunk-subflow" doc:name="prc-payment-status-read-chunk-subflow">
+		<set-variable variableName="psIds" value="#[((payload map ((c) -> c[vars.psProps.f.nsId])) filter ((i) -> (i as String) matches /^[0-9]+$/)) joinBy ',']" doc:name="NetSuite ids in this chunk" />
+		<choice doc:name="Any numeric ids?">
+			<when expression="#[not isEmpty(vars.psIds)]">
+				<ee:transform doc:name="Invoices query">
+					<ee:message>
+						<ee:set-payload resource="dwl/ps-ns-invoices-query.dwl" />
+					</ee:message>
+				</ee:transform>
+				<flow-ref name="prc-payment-status-ns-query-subflow" doc:name="NetSuite invoices" />
+				<ee:transform doc:name="Accumulate invoices">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="psNsInvoices"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.psNsInvoices default []) ++ (payload.items default [])]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+
+				<ee:transform doc:name="Links query">
+					<ee:message>
+						<ee:set-payload resource="dwl/ps-ns-links-query.dwl" />
+					</ee:message>
+				</ee:transform>
+				<flow-ref name="prc-payment-status-ns-query-subflow" doc:name="NetSuite payment links" />
+				<ee:transform doc:name="Accumulate links">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="psNsLinks"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.psNsLinks default []) ++ (payload.items default [])]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<ee:transform doc:name="Mark a full page">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="psTruncated"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.psTruncated default []) ++ (if (payload.hasMore default false) (vars.psIds splitBy ",") else [])]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<set-variable variableName="psDocIds" value="#[(((payload.items default []) map ((l) -> l.docid)) distinctBy ((d) -> d)) joinBy ',']" doc:name="Applied document ids" />
+
+				<choice doc:name="Any applied documents?">
+					<when expression="#[not isEmpty(vars.psDocIds)]">
+						<ee:transform doc:name="Documents query">
+							<ee:message>
+								<ee:set-payload resource="dwl/ps-ns-docs-query.dwl" />
+							</ee:message>
+						</ee:transform>
+						<flow-ref name="prc-payment-status-ns-query-subflow" doc:name="NetSuite applied documents" />
+						<ee:transform doc:name="Accumulate documents">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="psNsDocs"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.psNsDocs default []) ++ (payload.items default [])]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+					</when>
+				</choice>
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- POST a SuiteQL query (payload) to NetSuite, up to 1000 rows; vars.nsToken from sys-netsuite-get-token-subflow.
+	     A 401 (stale cached token) gets one retry with a fresh token; the query body is kept for it. -->
+	<sub-flow name="prc-payment-status-ns-query-subflow" doc:name="prc-payment-status-ns-query-subflow">
+		<set-variable variableName="nsQueryBody" value="#[payload]" doc:name="Keep the query for a retry" />
+		<try doc:name="Query, retry once on 401">
+			<flow-ref name="prc-payment-status-ns-query-once-subflow" doc:name="query" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsQueryBody]" doc:name="Restore the query" />
+					<flow-ref name="prc-payment-status-ns-query-once-subflow" doc:name="query again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- One SuiteQL request (payload = the query body). -->
+	<sub-flow name="prc-payment-status-ns-query-once-subflow" doc:name="prc-payment-status-ns-query-once-subflow">
+		<http:request config-ref="NetSuite_REST_Request_config" method="POST" path="/services/rest/query/v1/suiteql" doc:name="NetSuite SuiteQL">
+			<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+			<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+			<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+			<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+			<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+			<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'Prefer': 'transient', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+			<http:query-params><![CDATA[#[{ limit: 1000 }]]]></http:query-params>
+		</http:request>
+	</sub-flow>
+</mule>

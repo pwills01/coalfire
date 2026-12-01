@@ -1,0 +1,405 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+
+	<!-- =====================================================================
+	     prc-invoice-to-ledger  (contract: src/main/resources/api/prc-invoice-to-ledger.oas.yaml)
+	     Orchestrates the system layer IN-PROCESS (flow-ref, not HTTP):
+	       sys-certinia-*  to read documents and write back status / tax
+	       sys-netsuite-*  to resolve the customer and upsert the invoice / credit memo
+	     Each system call is the same subflow the HTTP route runs, so the contracts stay
+	     identical and the process layer costs no extra flows, listeners or network hops.
+	     If the system layer is later split into its own app, replace each flow-ref with
+	     an http:request to the same path.
+
+	     Run state lives in Run_State_Store (persistent, 7 day TTL) as a JSON string.
+	     ===================================================================== -->
+
+	<!-- POST /invoice-exports -> 202 + Location -->
+	<sub-flow name="prc-start-export-subflow" doc:name="prc-start-export-subflow">
+		<ee:transform doc:name="Validate request">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="runReq" resource="dwl/prc-run-request.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid request?">
+			<when expression="#[vars.runReq.invalid != null]">
+				<raise-error type="APP:BAD_REQUEST" description="#[vars.runReq.invalid]" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+
+		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
+		<set-variable variableName="startedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="startedAt" />
+
+		<!-- 409 if any explicitly requested document is already being processed -->
+		<foreach collection="#[vars.runReq.documentIds]" doc:name="Check locks">
+			<os:contains key="#[payload]" objectStore="Document_Lock_Store" target="locked" doc:name="Locked?" />
+			<choice doc:name="Locked?">
+				<when expression="#[vars.locked]">
+					<raise-error type="APP:CONFLICT" description="#['A run is already processing ' ++ payload]" doc:name="Raise CONFLICT" />
+				</when>
+			</choice>
+		</foreach>
+		<foreach collection="#[vars.runReq.documentIds]" doc:name="Take locks">
+			<os:store key="#[payload]" objectStore="Document_Lock_Store" doc:name="Lock">
+				<os:value>#[vars.runId]</os:value>
+			</os:store>
+		</foreach>
+
+		<set-variable variableName="runStatus" value="QUEUED" doc:name="QUEUED" />
+		<flow-ref name="prc-save-run-state-subflow" doc:name="save run state" />
+
+		<async doc:name="Run in background">
+			<flow-ref name="prc-run-export-subflow" doc:name="run export" />
+		</async>
+
+		<set-variable variableName="locationHeader" value="#['/prc-invoice-to-ledger/api/v1/invoice-exports/' ++ vars.runId]" doc:name="Location" />
+		<set-variable variableName="httpStatus" value="#[202]" doc:name="202" />
+		<set-payload value="#[{ runId: vars.runId, status: 'QUEUED', acceptedAt: vars.startedAt }]" doc:name="RunAccepted" />
+	</sub-flow>
+
+	<!-- GET /invoice-exports/{runId} -->
+	<sub-flow name="prc-get-export-run-subflow" doc:name="prc-get-export-run-subflow">
+		<try doc:name="Retrieve if present">
+			<os:retrieve key="#[vars.route.id]" objectStore="Run_State_Store" doc:name="Load run" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Key not found">
+					<set-payload value="#[null]" doc:name="Not found" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Found?">
+			<when expression="#[isEmpty(payload)]">
+				<raise-error type="APP:NOT_FOUND" description="#['No run ' ++ vars.route.id]" doc:name="Raise NOT_FOUND" />
+			</when>
+			<otherwise>
+				<set-payload value="#[read(payload as String, 'application/json')]" doc:name="Parse run state" />
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+	<!-- Background worker. Never throws: any failure becomes run status FAILED. -->
+	<sub-flow name="prc-run-export-subflow" doc:name="prc-run-export-subflow">
+		<try doc:name="Run">
+			<set-variable variableName="runStatus" value="RUNNING" doc:name="RUNNING" />
+			<flow-ref name="prc-save-run-state-subflow" doc:name="save RUNNING" />
+
+			<flow-ref name="prc-fetch-documents-subflow" doc:name="fetch documents" />
+
+			<set-variable variableName="results" value="#[[]]" doc:name="results" />
+			<foreach collection="#[vars.documents]" doc:name="Each document">
+				<set-variable variableName="doc" value="#[payload]" doc:name="doc" />
+				<flow-ref name="prc-process-document-subflow" doc:name="process document" />
+				<set-variable variableName="results" value="#[vars.results ++ [vars.docResult]]" doc:name="append result" />
+			</foreach>
+
+			<set-variable variableName="runStatus" value="#[if (not isEmpty(vars.results filter ($.outcome == 'REJECTED' or $.totals.match == false))) 'COMPLETED_WITH_ERRORS' else 'COMPLETED']" doc:name="final status" />
+			<set-variable variableName="finishedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="finishedAt" />
+			<flow-ref name="prc-save-run-state-subflow" doc:name="save final state" />
+			<logger level="INFO" message="#[vars.correlationId ++ ' run ' ++ vars.runId ++ ' ' ++ vars.runStatus ++ ' docs=' ++ sizeOf(vars.documents)]" category="com.coalfire.prc" doc:name="Log run done" />
+
+			<error-handler>
+				<on-error-continue type="ANY" logException="true" doc:name="Run failed">
+					<ee:transform doc:name="runError">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="runError"><![CDATA[%dw 2.0
+import modules::ErrorMap
+output application/java
+---
+{ code: (error.errorType.identifier default 'ERROR'), message: ErrorMap::message(error, vars.correlationId) }]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<set-variable variableName="runStatus" value="FAILED" doc:name="FAILED" />
+					<set-variable variableName="finishedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="finishedAt" />
+					<flow-ref name="prc-save-run-state-subflow" doc:name="save FAILED" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- Persist vars.runStatus / results as JSON under the runId -->
+	<sub-flow name="prc-save-run-state-subflow" doc:name="prc-save-run-state-subflow">
+		<ee:transform doc:name="Build run state">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="runState" resource="dwl/prc-run-state.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save run state">
+			<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+		</os:store>
+	</sub-flow>
+
+	<!-- Resolve the documents for this run via sys-certinia (explicit ids, or an Approved / not-acknowledged sweep) -->
+	<sub-flow name="prc-fetch-documents-subflow" doc:name="prc-fetch-documents-subflow">
+		<set-variable variableName="documents" value="#[[]]" doc:name="documents" />
+		<foreach collection="#[if (vars.runReq.documentType == 'ALL') ['INVOICE', 'CREDIT_NOTE'] else [vars.runReq.documentType]]" doc:name="Each document type">
+			<ee:transform doc:name="Route + query for sys-certinia">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.list", kind: payload, id: null }]]></ee:set-variable>
+					<ee:set-variable variableName="queryParams" resource="dwl/prc-fetch-query.dwl" />
+				</ee:variables>
+			</ee:transform>
+			<flow-ref name="sys-certinia-read-documents-subflow" doc:name="sys-certinia read" />
+			<set-variable variableName="documents" value="#[vars.documents ++ payload.items]" doc:name="append" />
+		</foreach>
+		<set-variable variableName="documents" value="#[if (isEmpty(vars.runReq.documentIds) and sizeOf(vars.documents) > vars.runReq.maxDocuments) vars.documents[0 to (vars.runReq.maxDocuments - 1)] else vars.documents]" doc:name="apply maxDocuments" />
+	</sub-flow>
+
+	<!-- One document, end to end. Output: vars.docResult (a DocumentResult). Never throws. -->
+	<sub-flow name="prc-process-document-subflow" doc:name="prc-process-document-subflow">
+		<try doc:name="Retrieve if present">
+			<os:retrieve key="#[vars.doc.id]" objectStore="Document_Lock_Store" target="lockOwner" doc:name="Lock owner" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Key not found">
+					<set-variable variableName="lockOwner" value="#[null]" doc:name="Not found" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Locked by another run?">
+			<when expression="#[vars.lockOwner != null and vars.lockOwner != vars.runId]">
+				<set-variable variableName="skipReason" value="LOCKED" doc:name="LOCKED" />
+				<ee:transform doc:name="Skipped result">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="docResult" resource="dwl/prc-doc-result-skipped.dwl" />
+					</ee:variables>
+				</ee:transform>
+			</when>
+			<otherwise>
+				<os:store key="#[vars.doc.id]" objectStore="Document_Lock_Store" doc:name="Take lock">
+					<os:value>#[vars.runId]</os:value>
+				</os:store>
+				<try doc:name="Export one document">
+					<set-variable variableName="rejectCode" value="#[null]" doc:name="reset rejectCode" />
+
+					<!-- 1. customer must already be synced to NetSuite (Account sync is a prerequisite) -->
+					<try doc:name="Resolve customer">
+						<ee:transform doc:name="Route for customer lookup">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "netsuite.customer", kind: vars.doc.documentType, id: vars.doc.account.id }]]></ee:set-variable>
+								<!-- the customer must belong to the subsidiary mapped from the Certinia company (null = not mapped: no subsidiary filter) -->
+								<ee:set-variable variableName="customerSubsidiaryId"><![CDATA[%dw 2.0
+output application/java
+var map = readUrl("classpath://mappings/company-subsidiary.json", "application/json")
+---
+map[vars.doc.company]]]></ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<flow-ref name="sys-netsuite-get-customer-subflow" doc:name="sys-netsuite customer" />
+						<set-variable variableName="customer" value="#[payload]" doc:name="customer" />
+						<error-handler>
+							<on-error-propagate type="APP:NOT_FOUND" doc:name="Customer not synced">
+								<set-variable variableName="rejectCode" value="MISSING_CUSTOMER_MAPPING" doc:name="MISSING_CUSTOMER_MAPPING" />
+								<raise-error type="APP:NOT_FOUND" description="#['NetSuite customer not found for Salesforce Account ' ++ vars.doc.account.id ++ '. Run the account sync first.']" doc:name="Re-raise" />
+							</on-error-propagate>
+							<on-error-propagate type="APP:CONFLICT" doc:name="Customer ambiguous">
+								<set-variable variableName="rejectCode" value="AMBIGUOUS_CUSTOMER_MAPPING" doc:name="AMBIGUOUS_CUSTOMER_MAPPING" />
+							</on-error-propagate>
+						</error-handler>
+					</try>
+
+					<ee:transform doc:name="Resolve subsidiary + NetSuite input">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="subsidiaryId" resource="dwl/prc-subsidiary.dwl" />
+						</ee:variables>
+					</ee:transform>
+
+					<!-- Project rule: with netsuite.project.required=true a document whose project has no NetSuite id is rejected
+					     (dry run too, so the gap shows before a real run). Default false: the gap is only a warning in the result. -->
+					<choice doc:name="Project required?">
+						<when expression="#[p('netsuite.project.required') == 'true']">
+							<ee:transform doc:name="Projects without NetSuite id">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="missingProjects"><![CDATA[%dw 2.0
+import modules::LineWarnings
+output application/java
+---
+LineWarnings::missingProjects(vars.doc)]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<choice doc:name="All projects mapped?">
+								<when expression="#[not isEmpty(vars.missingProjects)]">
+									<raise-error type="APP:MISSING_PROJECT_MAPPING" description="#['No NetSuite project id for: ' ++ (vars.missingProjects joinBy '; ') ++ '. Set NetSuite_Project_ID__c on the Certinia project (or create the NetSuite project first).']" doc:name="Raise MISSING_PROJECT_MAPPING" />
+								</when>
+							</choice>
+						</when>
+					</choice>
+
+					<choice doc:name="Dry run?">
+						<when expression="#[vars.runReq.dryRun]">
+							<set-variable variableName="skipReason" value="DRY_RUN" doc:name="DRY_RUN" />
+							<ee:transform doc:name="Dry-run result">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="docResult" resource="dwl/prc-doc-result-skipped.dwl" />
+								</ee:variables>
+							</ee:transform>
+						</when>
+						<otherwise>
+							<!-- 2. SENT -->
+							<ee:transform doc:name="Route + body: SENT">
+								<ee:message>
+									<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+{ syncStatus: "SENT", lastSyncTime: now() }]]></ee:set-payload>
+								</ee:message>
+								<ee:variables>
+									<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.status", kind: vars.doc.documentType, id: vars.doc.id }]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<flow-ref name="sys-certinia-write-integration-status-subflow" doc:name="sys-certinia status SENT" />
+
+							<!-- 3. upsert in NetSuite (idempotent on externalId = Certinia Id) -->
+							<ee:transform doc:name="Route + body: upsert">
+								<ee:message>
+									<ee:set-payload resource="dwl/prc-to-netsuite.dwl" />
+								</ee:message>
+								<ee:variables>
+									<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "netsuite.upsert", kind: vars.doc.documentType, id: vars.doc.id }]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<flow-ref name="sys-netsuite-upsert-document-subflow" doc:name="sys-netsuite upsert" />
+							<set-variable variableName="nsDoc" value="#[payload]" doc:name="nsDoc" />
+							<set-variable variableName="created" value="#[vars.httpStatus == 201]" doc:name="created?" />
+
+							<!-- 4. tax back to Certinia -->
+							<ee:transform doc:name="Route + body: tax result">
+								<ee:message>
+									<ee:set-payload resource="dwl/prc-tax-body.dwl" />
+								</ee:message>
+								<ee:variables>
+									<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.tax", kind: vars.doc.documentType, id: vars.doc.id }]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<!-- Nothing is written when Avalara did not calculate, the lines do not match, or the line tax does not add up to NetSuite's tax total -->
+							<choice doc:name="Tax result valid?">
+								<when expression="#[not isEmpty(payload.problems)]">
+									<raise-error type="APP:TAX_RESULT_INVALID" description="#['Tax not applied to Certinia: ' ++ (payload.problems joinBy '; ')]" doc:name="Raise TAX_RESULT_INVALID" />
+								</when>
+							</choice>
+							<flow-ref name="sys-certinia-write-tax-result-subflow" doc:name="sys-certinia tax result" />
+
+							<!-- 5. totals parity gates posting in Certinia. Net must agree, and the Certinia total re-read after the tax write
+							     (net + tax, calculated by Certinia) must agree with the NetSuite total. -->
+							<ee:transform doc:name="Route: re-read Certinia totals">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.get", kind: vars.doc.documentType, id: vars.doc.id }]]></ee:set-variable>
+									<!-- clear the sweep filters left by the fetch step -->
+									<ee:set-variable variableName="queryParams"><![CDATA[%dw 2.0
+output application/java
+---
+{}]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<flow-ref name="sys-certinia-read-documents-subflow" doc:name="sys-certinia re-read" />
+							<set-variable variableName="certiniaAfter" value="#[payload]" doc:name="certiniaAfter" />
+							<set-variable variableName="netMatch" value="#[abs((vars.doc.netAmount default 0) - (vars.nsDoc.netTotal default 0)) &lt; 0.005]" doc:name="net total match?" />
+							<set-variable variableName="grossMatch" value="#[abs((vars.certiniaAfter.totalAmount default 0) - (vars.nsDoc.total default 0)) &lt; 0.005]" doc:name="gross total match?" />
+							<set-variable variableName="match" value="#[vars.netMatch and vars.grossMatch]" doc:name="totals match?" />
+							<ee:transform doc:name="Route + body: ACKNOWLEDGED / ERROR">
+								<ee:message>
+									<ee:set-payload resource="dwl/prc-status-body.dwl" />
+								</ee:message>
+								<ee:variables>
+									<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.status", kind: vars.doc.documentType, id: vars.doc.id }]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<flow-ref name="sys-certinia-write-integration-status-subflow" doc:name="sys-certinia status final" />
+
+							<ee:transform doc:name="Result">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="docResult" resource="dwl/prc-doc-result.dwl" />
+								</ee:variables>
+							</ee:transform>
+						</otherwise>
+					</choice>
+
+					<try doc:name="Release lock">
+						<os:remove key="#[vars.doc.id]" objectStore="Document_Lock_Store" doc:name="Remove lock" />
+						<error-handler>
+							<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Lock already gone" />
+						</error-handler>
+					</try>
+
+					<error-handler>
+						<on-error-continue type="ANY" logException="true" doc:name="Document rejected">
+							<ee:transform doc:name="Rejected result">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="docResult" resource="dwl/prc-doc-result-failure.dwl" />
+								</ee:variables>
+							</ee:transform>
+							<!-- best effort: tell Certinia, but never let this mask the original error -->
+							<try doc:name="Write ERROR status">
+								<choice doc:name="Dry run?">
+									<when expression="#[not vars.runReq.dryRun]">
+										<ee:transform doc:name="Route + body: ERROR">
+											<ee:message>
+												<ee:set-payload resource="dwl/prc-failure-status-body.dwl" />
+											</ee:message>
+											<ee:variables>
+												<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+output application/java
+---
+{ op: "certinia.status", kind: vars.doc.documentType, id: vars.doc.id }]]></ee:set-variable>
+											</ee:variables>
+										</ee:transform>
+										<flow-ref name="sys-certinia-write-integration-status-subflow" doc:name="sys-certinia status ERROR" />
+									</when>
+								</choice>
+								<error-handler>
+									<on-error-continue type="ANY" logException="true" doc:name="Ignore" />
+								</error-handler>
+							</try>
+							<try doc:name="Release lock">
+								<os:remove key="#[vars.doc.id]" objectStore="Document_Lock_Store" doc:name="Remove lock" />
+								<error-handler>
+									<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Lock already gone" />
+								</error-handler>
+							</try>
+						</on-error-continue>
+					</error-handler>
+				</try>
+			</otherwise>
+		</choice>
+	</sub-flow>
+</mule>

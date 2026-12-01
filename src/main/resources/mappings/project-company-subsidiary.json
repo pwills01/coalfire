@@ -1,0 +1,5 @@
+{
+  "_comment": "Certinia PSA company on the project (pse__Company__c, fferpcore__Company__c Id, prefix a3V) -> NetSuite subsidiary internal id. Different ids from mappings/company-subsidiary.json, which is keyed by the FFA company (aEB). Only the two staging companies with projects are known; a project with no company, or an unmapped one, uses the subsidiary of its NetSuite customer.",
+  "a3ViW0000001CNJUA2": "2",
+  "a3ViW0000001MPtUAM": "6"
+}

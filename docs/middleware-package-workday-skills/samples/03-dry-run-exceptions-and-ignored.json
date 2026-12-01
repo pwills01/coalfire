@@ -1,0 +1,62 @@
+{
+  "runId": "sample-03",
+  "dryRun": true,
+  "rows": [
+    {
+      "employeeId": "999999",
+      "category": "(PSA)Technical Skill",
+      "skillName": "AI Governance",
+      "level": 4,
+      "sourceKey": "S03-1"
+    },
+    {
+      "employeeId": "100671",
+      "category": "(PSA)Technical Skill",
+      "skillName": "Not A Real Skill",
+      "level": 4,
+      "sourceKey": "S03-2"
+    },
+    {
+      "employeeId": "100671",
+      "category": "(PSA)Technical Skill",
+      "skillName": "  ai governance  ",
+      "level": 4,
+      "sourceKey": "S03-3"
+    },
+    {
+      "employeeId": "100853",
+      "category": "(PSA)Language",
+      "skillName": "AI Risk Management",
+      "level": 4,
+      "sourceKey": "S03-4"
+    },
+    {
+      "employeeId": "100853",
+      "category": "Tech(Security) (Inactive)",
+      "skillName": "AI Risk Management",
+      "level": 5,
+      "sourceKey": "S03-5"
+    },
+    {
+      "employeeId": "100901",
+      "category": "(PSA)Technical Skill",
+      "skillName": "AIUC-1",
+      "level": 1,
+      "sourceKey": "S03-6"
+    },
+    {
+      "employeeId": "100917",
+      "category": "(PSA)Technical Skill",
+      "skillName": "Age Assurance Laws",
+      "level": 0,
+      "sourceKey": "S03-7"
+    },
+    {
+      "employeeId": "100917",
+      "category": "Product Experience",
+      "skillName": "AI - Pen Test",
+      "level": 4,
+      "sourceKey": "S03-8"
+    }
+  ]
+}

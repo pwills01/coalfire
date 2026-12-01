@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>HITRUST Control Re-Testing</label>
+    <protected>false</protected>
+    <values><field>Active__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>NetSuite_Item_Id__c</field><value xsi:type="xsd:string">517</value></values>
+    <values><field>Notes__c</field><value xsi:type="xsd:string">Component override carried over from product-item.json.</value></values>
+    <values><field>Offering_Component__c</field><value xsi:type="xsd:string">HITRUST Control Re-Testing</value></values>
+    <values><field>Product_Id__c</field><value xsi:nil="true"/></values>
+</CustomMetadata>

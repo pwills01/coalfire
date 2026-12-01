@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd">
+
+	<!-- =====================================================================
+	     prc-workday-skills
+	     Skill rows from the Coalfire middleware -> Certinia pse__Skill_Certification_Rating__c.
+	     Mule does not call Workday: the middleware reads Snowflake, applies its Workday-to-SPP skill
+	     mapping and POSTs the rows (contract: api/prc-workday-skills.oas.yaml).
+	       1. read dryRun/runId/batch and the rows       (APIkit has already checked the schema)
+	       2. load Certinia resources, skill catalog and existing ratings
+	       3. plan: filter, match, map rating, diff      (modules/WorkdaySkills.dwl)
+	       4. write creates (and updates if enabled) unless dryRun
+	       5. return the plan, write results and an exception report
+	     dryRun defaults to true everywhere: nothing is written unless a caller says dryRun=false.
+	     Skills only. Certifications are a separate operation (needs Employee ID and issuer in the data).
+	     ===================================================================== -->
+
+	<!-- POST /prc-workday-skills/api/v1/skill-loads -> 200 result (synchronous). Called from the resource flow in api-resources.xml. -->
+	<sub-flow name="prc-workday-skills-run-subflow" doc:name="prc-workday-skills-run-subflow">
+		<ee:transform doc:name="Read request">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="wdRun"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	dryRun: (payload.dryRun default true) as Boolean,
+	runId: payload.runId,
+	batch: payload.batch
+}]]></ee:set-variable>
+				<ee:set-variable variableName="wdRows"><![CDATA[%dw 2.0
+output application/java
+---
+payload.rows default []]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<flow-ref name="prc-workday-skills-sync-subflow" doc:name="sync" />
+	</sub-flow>
+
+	<sub-flow name="prc-workday-skills-sync-subflow" doc:name="prc-workday-skills-sync-subflow">
+		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
+		<ee:transform doc:name="Load config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="wdProps" resource="dwl/workday-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- Active PSA resources keyed by Workday ID (Paylocity ID). Unverified in prod: only 15 of 50 staging resources have it. -->
+		<salesforce:query config-ref="Certinia_Salesforce_Config" target="resources" doc:name="Query resources">
+			<salesforce:salesforce-query><![CDATA[SELECT Id, Employee_ID__c FROM Contact WHERE pse__Is_Resource__c = true AND pse__Is_Resource_Active__c = true AND Employee_ID__c != null]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" target="catalog" doc:name="Query skill catalog">
+			<salesforce:salesforce-query><![CDATA[SELECT Id, Name FROM pse__Skill__c WHERE RecordType.Name = 'Skill']]></salesforce:salesforce-query>
+		</salesforce:query>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" target="existing" doc:name="Query existing ratings">
+			<salesforce:salesforce-query><![CDATA[SELECT Id, pse__Resource__c, pse__Skill_Certification__c, pse__Rating__c FROM pse__Skill_Certification_Rating__c]]></salesforce:salesforce-query>
+		</salesforce:query>
+
+		<ee:transform doc:name="Plan: filter, match, diff">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="plan" resource="dwl/workday-skills-plan.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<choice doc:name="Write to Certinia?">
+			<when expression="#[not vars.wdRun.dryRun]">
+				<choice doc:name="Any creates?">
+					<when expression="#[not isEmpty(vars.plan.creates)]">
+						<foreach collection="#[vars.plan.creates]" batchSize="200" doc:name="Create in batches of 200">
+							<salesforce:create config-ref="Certinia_Salesforce_Config" type="pse__Skill_Certification_Rating__c" target="batchResult" doc:name="Create ratings">
+								<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+							</salesforce:create>
+							<set-variable variableName="createResult" value="#[{ items: (vars.createResult.items default []) ++ (vars.batchResult.items default []) }]" doc:name="Accumulate create results" />
+						</foreach>
+					</when>
+				</choice>
+				<choice doc:name="Updates enabled and any?">
+					<when expression="#[vars.wdProps.allowUpdate and not isEmpty(vars.plan.updates)]">
+						<foreach collection="#[vars.plan.updates]" batchSize="200" doc:name="Update in batches of 200">
+							<salesforce:update config-ref="Certinia_Salesforce_Config" type="pse__Skill_Certification_Rating__c" target="batchResult" doc:name="Update ratings">
+								<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+							</salesforce:update>
+							<set-variable variableName="updateResult" value="#[{ items: (vars.updateResult.items default []) ++ (vars.batchResult.items default []) }]" doc:name="Accumulate update results" />
+						</foreach>
+					</when>
+				</choice>
+			</when>
+		</choice>
+
+		<ee:transform doc:name="Build result">
+			<ee:message>
+				<ee:set-payload resource="dwl/workday-skills-result.dwl" />
+			</ee:message>
+		</ee:transform>
+		<logger level="INFO" message="#[vars.correlationId default vars.runId ++ ' workday skills load dryRun=' ++ vars.wdRun.dryRun ++ ' ' ++ write(vars.plan.summary, 'application/json')]" category="com.coalfire.workday" doc:name="Log summary" />
+	</sub-flow>
+</mule>

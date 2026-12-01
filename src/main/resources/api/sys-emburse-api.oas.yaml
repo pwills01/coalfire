@@ -1,0 +1,227 @@
+# start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file)
+# DRAFT contract (2026-11-13) written by the developer's assistant until the architect supplies the real
+# *.oas.yaml files (README: projectDocs/api-specs, not in this repo). Replace, do not extend, when it arrives.
+# Status: the operation is called IN-PROCESS by prc-expense-import through
+#   flow-ref sys-emburse-get-expense-reports-subflow. There is no public HTTP route for it (no new flow,
+# start - CRTN-234 - Sudarshan -  header: two paths documented
+#   no new listener). The two paths below document the two Emburse calls the sub-flow makes (report list, line items per report).
+# end - CRTN-234 - Sudarshan -  header: two paths documented
+openapi: 3.0.3
+info:
+  title: sys-emburse-api
+  # start - CRTN-234 - Sudarshan -  version bump (operations changed)
+  version: 0.2.0-draft
+  # end - CRTN-234 - Sudarshan -  version bump
+  description: >
+    System layer for Emburse Enterprise (Chrome River) expense data. READ ONLY (GET). Hides authentication
+    headers, paging limits and error mapping. Field names come from Emburse's Expense API Swagger
+    (emburse-certinia/samples/emburse_expenses_swagger.json) and two real QA responses; unverified fields are
+    marked x-verify.
+servers:
+  - url: https://qa-service.chromeriver.com
+    description: Emburse QA (dev.config.yaml emburse.baseUrl); production uses a different host and key
+paths:
+  /v3/expense-reports:
+    get:
+      operationId: getExpenseReports
+      # start - CRTN-234 - Sudarshan -  report list holds lineItemIds only
+      summary: One page of expense reports submitted on one day (ids of their line items only)
+      description: >
+        Sub-flow input: vars.emburseWindow = { submitDate, offset }. Offset is capped at 100 by Emburse
+        (emburse.maxOffset); callers narrow by date instead of deep paging. Retries transient errors
+        (emburse.retryMaxAttempts times, emburse.retryDelayMs apart). Auth and bad-request errors are not retried.
+      parameters:
+        - {
+            name: submitDate,
+            in: query,
+            required: true,
+            schema: { type: string, format: date },
+            description: "yyyy-MM-dd",
+          }
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer },
+            description: "emburse.pageSize (Emburse default is 10)",
+          }
+        - { name: offset, in: query, schema: { type: integer, maximum: 100 } }
+        # removed: includeCollections (verified in QA: even with LINE_ITEMS the list held no lines)
+        # end - CRTN-234 - Sudarshan -  report list holds lineItemIds only
+        - {
+            name: x-api-key,
+            in: header,
+            required: true,
+            schema: { type: string },
+            description: "secure::emburse.apiKey",
+          }
+        - {
+            name: customer-code,
+            in: header,
+            required: true,
+            schema: { type: string },
+            description: "secure::emburse.customerCode",
+          }
+        - {
+            name: chain-id,
+            in: header,
+            schema: { type: string },
+            description: "Mule correlation id",
+          }
+      responses:
+        "200":
+          description: Array of reports (possibly empty)
+          content:
+            application/json:
+              schema:
+                {
+                  type: array,
+                  items: { $ref: "#/components/schemas/EmburseReport" },
+                }
+        "400":
+          { description: "Mapped to APP:EMBURSE_REJECTED (422, not retryable)" }
+        "401":
+          { description: "Mapped to APP:EMBURSE_AUTH (500, not retryable)" }
+        "403":
+          { description: "Mapped to APP:EMBURSE_AUTH (500, not retryable)" }
+        "429":
+          {
+            description: "Retried, then APP:EMBURSE_UNAVAILABLE (503, retryable)",
+          }
+        "503":
+          {
+            description: "Retried, then APP:EMBURSE_UNAVAILABLE (503, retryable)",
+          }
+  # start - CRTN-234 - Sudarshan -  line-items operation added (implemented in sys-emburse.xml, line-items mode)
+  /v3/expense-reports/{reportId}/line-items:
+    get:
+      operationId: getExpenseReportLineItems
+      summary: Approved line items of one report
+      description: >
+        Sub-flow input: vars.emburseWindow = { reportId, offset }. Called by prc-expense-import for each report
+        that lists lineItemIds, one page of emburse.lineItemsLimit lines. Same retry and error mapping as the report list.
+      parameters:
+        - { name: reportId, in: path, required: true, schema: { type: string } }
+        - {
+            name: lineItemStatus,
+            in: query,
+            schema: { type: string },
+            description: "emburse.lineStatus (Approved)",
+          }
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer },
+            description: "emburse.lineItemsLimit (100)",
+          }
+        - { name: offset, in: query, schema: { type: integer } }
+        - {
+            name: x-api-key,
+            in: header,
+            required: true,
+            schema: { type: string },
+            description: "secure::emburse.apiKey",
+          }
+        - {
+            name: customer-code,
+            in: header,
+            required: true,
+            schema: { type: string },
+            description: "secure::emburse.customerCode",
+          }
+        - {
+            name: chain-id,
+            in: header,
+            schema: { type: string },
+            description: "Mule correlation id",
+          }
+      responses:
+        "200":
+          description: Array of line items (the response wrapper is unwrapped by the sub-flow)
+          content:
+            application/json:
+              schema:
+                {
+                  type: array,
+                  items: { $ref: "#/components/schemas/EmburseLine" },
+                }
+        "400":
+          { description: "Mapped to APP:EMBURSE_REJECTED (422, not retryable)" }
+        "401":
+          { description: "Mapped to APP:EMBURSE_AUTH (500, not retryable)" }
+        "403":
+          { description: "Mapped to APP:EMBURSE_AUTH (500, not retryable)" }
+        "429":
+          {
+            description: "Retried, then APP:EMBURSE_UNAVAILABLE (503, retryable)",
+          }
+# end - CRTN-234 - Sudarshan -  line-items operation added
+components:
+  schemas:
+    EmburseReport:
+      type: object
+      properties:
+        reportId: { type: string }
+        reportOwner:
+          type: object
+          properties:
+            # start - CRTN-234 - Sudarshan -  owner id corrected (personUniqueId is the approver's id)
+            uniquePersonId:
+              {
+                type: string,
+                description: "Employee id used to find the Certinia Resource (verified in QA)",
+              }
+            # end - CRTN-234 - Sudarshan -  owner id corrected
+        # start - CRTN-234 - Sudarshan -  report list holds ids only
+        lineItemIds:
+          {
+            type: array,
+            items: { type: string },
+            description: "Line ids; read the lines with the line-items operation",
+          }
+        # end - CRTN-234 - Sudarshan -  report list holds ids only
+    EmburseLine:
+      type: object
+      properties:
+        lineItemId: { type: string, description: "36 char GUID, line key" }
+        lineItemStatus:
+          {
+            type: string,
+            description: "Approved is imported. Null on parent (hotel) lines",
+          }
+        exportStatus:
+          {
+            type: string,
+            enum:
+              [In Export, Waiting for Export, Exported, Paid, Partially Paid],
+          }
+        transactionDate:
+          { type: string, description: "yyyy-MM-dd HH:mm:ss:SSS" }
+        expenseItemType: { type: string }
+        amountSpent: { type: number }
+        currencySpent: { type: string }
+        parent: { type: boolean }
+        firmPaid: { type: boolean }
+        personal: { type: boolean }
+        allocations:
+          type: array
+          items:
+            type: object
+            properties:
+              allocationId:
+                {
+                  type: string,
+                  description: "Certinia project key (developer assumption, emburse.allocationKeyField)",
+                }
+              number: { type: string }
+              clientNumber: { type: string }
+              amount: { type: number }
+              percent: { type: number }
+        udas:
+          type: array
+          items:
+            type: object
+            properties:
+              udaName: { type: string }
+              entityValue: { type: object }
+              stringValue: { type: string }
+# end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration

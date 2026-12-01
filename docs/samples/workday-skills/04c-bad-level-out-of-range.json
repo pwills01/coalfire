@@ -1,0 +1,12 @@
+{
+  "runId": "sample-04c",
+  "dryRun": true,
+  "rows": [
+    {
+      "employeeId": "100671",
+      "category": "(PSA)Technical Skill",
+      "skillName": "AI Governance",
+      "level": 7
+    }
+  ]
+}

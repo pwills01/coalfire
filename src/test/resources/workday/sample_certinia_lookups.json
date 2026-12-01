@@ -1,0 +1,13 @@
+{
+  "resources": [
+    { "Id": "003AA0000001", "Employee_ID__c": "134" },
+    { "Id": "003AA0000002", "Employee_ID__c": "1154" }
+  ],
+  "catalog": [
+    { "Id": "aIlAA0000001", "Name": "Cloud - Microsoft Azure" },
+    { "Id": "aIlAA0000002", "Name": "CMMC" },
+    { "Id": "aIlAA0000003", "Name": "Containerization" },
+    { "Id": "aIlAA0000004", "Name": "CCCS" },
+    { "Id": "aIlAA0000005", "Name": "Cloud Services" }
+  ]
+}

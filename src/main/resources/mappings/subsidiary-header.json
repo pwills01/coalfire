@@ -1,0 +1,4 @@
+{
+  "_comment": "NetSuite subsidiary internal id -> extra invoice header reference fields (field id: list or record id). \"@customer\" means the invoice's own NetSuite customer. Used only when netsuite.formBySubsidiary.enabled is true, and only on invoices. Controls form 132 requires End User and Order Type; production 2026: end user = the customer itself on 7,506 of 7,508 invoices, order type 1 (Contract - New) on 7,506. custbody_end_user_email_address (an invoices mailbox, not required) is not sent.",
+  "3": { "custbody_end_user": "@customer", "custbody_order_type": "1" }
+}

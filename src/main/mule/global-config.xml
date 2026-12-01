@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
+	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xmlns:secure-properties="http://www.mulesoft.org/schema/mule/secure-properties"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd
+		http://www.mulesoft.org/schema/mule/secure-properties http://www.mulesoft.org/schema/mule/secure-properties/current/mule-secure-properties.xsd">
+
+	<!-- =====================================================================
+	     GLOBAL CONFIG
+	     Everything environment-specific comes from one file, properties/${mule.env}.config.yaml.
+	     Plain values: ${key}. Encrypted ![ciphertext] values: ${secure::key}.
+	     Override the environment with -Dmule.env=qa|prod (CloudHub 2.0: app property).
+	     ===================================================================== -->
+	<global-property name="mule.env" value="dev" doc:name="Global Property - default environment" />
+
+	<!-- /sys-certinia/* and /sys-netsuite/* are internal: the process API reaches them in-process via flow-ref, never over HTTP.
+	     Default true so local runs behave as before; the CloudHub deployment sets it to false (pom profile uat-deploy)
+	     and the gateway then answers 404 for those routes. Override locally with -M-Dgateway.sysRoutes.enabled=false to test. -->
+	<global-property name="gateway.sysRoutes.enabled" value="true" doc:name="Global Property - expose system API routes" />
+
+	<configuration defaultErrorHandler-ref="globalErrorHandler" doc:name="Configuration" />
+
+	<configuration-properties file="properties/${mule.env}.config.yaml" doc:name="Configuration properties" />
+
+	<secure-properties:config name="Secure_Properties_Config"
+		doc:name="Secure Properties Config"
+		file="properties/${mule.env}.config.yaml" key="${secure.key}">
+		<secure-properties:encrypt algorithm="AES" mode="CBC" useRandomIVs="true" />
+	</secure-properties:config>
+
+	<!-- =====================================================================
+	     INBOUND: single listener for process + both system APIs
+	     (see api-gateway-flow). One listener flow instead of one per API/resource
+	     keeps us well inside the 50-flow Integration Starter limit.
+	     ===================================================================== -->
+	<http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener config">
+		<http:listener-connection host="${http.listener.host}" port="${http.listener.port}" />
+	</http:listener-config>
+
+	<!-- =====================================================================
+	     SALESFORCE / CERTINIA
+	     Connected App in the Certinia org, OAuth 2.0 Client Credentials flow.
+	       clientId     = Connected App "Consumer Key"
+	       clientSecret = Connected App "Consumer Secret"
+	       tokenUrl     = https://<mydomain>.my.salesforce.com/services/oauth2/token
+	     The Connected App needs "Enable Client Credentials Flow" and a "Run As" user
+	     with API access to c2g__* and ffpsai__* objects.
+	     ===================================================================== -->
+	<salesforce:sfdc-config name="Certinia_Salesforce_Config" doc:name="Salesforce Config - Certinia">
+		<salesforce:oauth-client-credentials-connection>
+			<salesforce:oauth-client-credentials
+				clientId="${certinia.oauth.clientId}"
+				clientSecret="${secure::certinia.oauth.clientSecret}"
+				tokenUrl="${certinia.oauth.tokenUrl}" />
+		</salesforce:oauth-client-credentials-connection>
+	</salesforce:sfdc-config>
+
+	<!-- =====================================================================
+	     NETSUITE (SuiteTalk REST)
+	     MuleSoft has no REST NetSuite connector, so this is plain HTTP.
+	     Integration record in NetSuite (Setup > Integration > Manage Integrations):
+	       OAuth 2.0 Client Credentials (M2M) grant, authenticated with a signed JWT:
+	       clientId      = Integration record Client ID
+	       certificateId = Certificate ID from the M2M setup page (JWT kid)
+	       privateKey    = private key of the uploaded certificate (PKCS#8 base64)
+	     Token handling lives in sys-netsuite-get-token-subflow. Both configs target
+	     the same account host: <accountId-with-dashes>.suitetalk.api.netsuite.com
+	     ===================================================================== -->
+	<http:request-config name="NetSuite_REST_Request_config" doc:name="HTTP Request config - NetSuite REST" responseTimeout="${netsuite.responseTimeoutMs}">
+		<http:request-connection protocol="HTTPS" host="${netsuite.host}" port="443" />
+	</http:request-config>
+
+	<http:request-config name="NetSuite_OAuth_Token_config" doc:name="HTTP Request config - NetSuite OAuth token" responseTimeout="30000">
+		<http:request-connection protocol="HTTPS" host="${netsuite.host}" port="443" />
+	</http:request-config>
+
+	<!-- =====================================================================
+	     OBJECT STORES
+	     ===================================================================== -->
+	<os:object-store name="NetSuite_Token_Store" doc:name="Object store - NetSuite access token"
+		persistent="false" entryTtl="50" entryTtlUnit="MINUTES" />
+
+	<os:object-store name="NetSuite_Item_Index_Store" doc:name="Object store - NetSuite item index"
+		persistent="false" entryTtl="60" entryTtlUnit="MINUTES" />
+
+	<!-- Salesforce Item_Mapping__mdt rows; short TTL so mapping edits go live without a redeploy -->
+	<os:object-store name="NetSuite_Item_Override_Store" doc:name="Object store - item override mappings (CMDT)"
+		persistent="false" entryTtl="10" entryTtlUnit="MINUTES" />
+
+	<os:object-store name="Run_State_Store" doc:name="Object store - export run state"
+		persistent="true" entryTtl="7" entryTtlUnit="DAYS" />
+
+	<!-- FX rate sync watermark (last NetSuite currencyrate id loaded). Persistent, no TTL: an expired watermark would reload the lookback window. -->
+	<os:object-store name="FX_Watermark_Store" doc:name="Object store - FX rate sync watermark"
+		persistent="true" />
+
+	<os:object-store name="Document_Lock_Store" doc:name="Object store - in-flight document locks"
+		persistent="false" entryTtl="${prc.documentLockMinutes}" entryTtlUnit="MINUTES" />
+
+	<!-- =====================================================================
+	     DEFAULT ERROR HANDLER
+	     Turns any unhandled error into the API Error schema with the right HTTP
+	     status. Mapping lives in modules/ErrorMap.dwl.
+	     ===================================================================== -->
+	<error-handler name="globalErrorHandler">
+		<on-error-continue enableNotifications="true" logException="true" type="ANY" doc:name="On Error Continue - ANY">
+			<ee:transform doc:name="Build error response">
+				<ee:message>
+					<ee:set-payload resource="dwl/error-response.dwl" />
+				</ee:message>
+				<ee:variables>
+					<ee:set-variable variableName="httpStatus" resource="dwl/error-status.dwl" />
+				</ee:variables>
+			</ee:transform>
+		</on-error-continue>
+	</error-handler>
+
+	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- =====================================================================
+	     EMBURSE (Chrome River / Emburse Enterprise REST API, read only)
+	     No prebuilt connector exists, so this is plain HTTP. The host is given on
+	     each request through url (emburse.baseUrl + path, see sys-emburse.xml),
+	     so this config only carries the protocol and the response timeout.
+	     Credentials are sent as headers x-api-key and customer-code.
+	     ===================================================================== -->
+	<http:request-config name="Emburse_REST_Request_config" doc:name="HTTP Request config - Emburse REST" responseTimeout="${emburse.timeoutMs}">
+		<http:request-connection protocol="HTTPS" />
+	</http:request-config>
+	<!-- Emburse import state (no expiry): key run-lock = the run in progress, key last-success = last run without FAILED lines -->
+	<os:object-store name="Expense_Import_State_Store" doc:name="Object store - expense import state" persistent="true" />
+	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+
+</mule>

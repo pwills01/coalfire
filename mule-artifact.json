@@ -1,0 +1,10 @@
+{
+  "minMuleVersion": "4.9.0",
+  "requiredProduct": "MULE_EE",
+  "secureProperties": [
+    "secure.key"
+  ],
+  "javaSpecificationVersions": [
+    "17"
+  ]
+}

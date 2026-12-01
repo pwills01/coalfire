@@ -1,0 +1,6 @@
+target/
+.mule/
+.classpath
+.project
+.settings/
+.DS_Store

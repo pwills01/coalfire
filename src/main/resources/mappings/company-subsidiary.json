@@ -1,0 +1,13 @@
+{
+  "_comment": "Certinia company Id (c2g__OwnerCompany__c) -> NetSuite subsidiary internal id. Ids differ per Salesforce org: add the prod ids alongside these before go-live. Subsidiary ids from the sandbox Avalara list on invoice 4478044; confirm with finance.",
+  "aEBiW000000009hWAA": "2",
+  "aEBiW00000000BJWAY": "3",
+  "aEBiW00000000CvWAI": "6",
+  "aEBiW00000000EXWAY": "24",
+  "_staging_names": {
+    "aEBiW000000009hWAA": "Coalfire Systems, Inc. -> NetSuite subsidiary 2",
+    "aEBiW00000000BJWAY": "Coalfire Controls, LLC -> NetSuite subsidiary 3 (Coalfire Controls LLC)",
+    "aEBiW00000000CvWAI": "Coalfire Systems Limited -> NetSuite subsidiary 6",
+    "aEBiW00000000EXWAY": "Coalfire Systems Argentina S.R.L. -> NetSuite subsidiary 24 (id 23 is the 'zz-do not use' duplicate)"
+  }
+}

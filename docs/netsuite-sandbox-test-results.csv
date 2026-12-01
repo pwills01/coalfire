@@ -1,0 +1,48 @@
+#,Area,What we tested,Status,Notes
+1,Platform,Gateway auth (X-APIM-ID shared secret),Pass,Failed first on a typo in the encrypted secret; re-encrypted.
+2,Platform,"Encrypted credentials (AES/CBC, random IV)",Pass,Needed useRandomIVs=true in the secure properties config.
+3,NetSuite,"OAuth token (client credentials, signed JWT)",Pass,"Java signer, PS256; token cached 50 minutes."
+4,NetSuite,Lookup of a missing invoice,Pass,Clean 404 NOT_FOUND through the app.
+5,Certinia,Read a credit note with its line via Salesforce client credentials,Pass,Fixed amounts coming back as text; now numbers.
+6,Customer,Lookup by Salesforce Account Id (custentity_oa_sfa_id),Pass,Found customer 4795; unknown id returns 404. External-id approach was wrong and replaced.
+7,Items,Product's own NetSuite external ID,Pass,Resolved to item 428.
+8,Items,Offering Component name equals item name,Pass,Resolved to item 617.
+9,Items,Coalfire override table (mappings/product-item.json),Pass,Resolved to item 517.
+10,Items,No match,Pass,422 MISSING_ITEM_MAPPING naming the product; nothing sent to NetSuite.
+11,Invoice,"Create in NetSuite (form 150, multi-ship)",Pass,"201; customer, item, class, location, tax code and Certinia line id verified on the record."
+12,Invoice,Update / re-send of the same document,Pass after fix,Lines doubled (total 200); fixed with replace=item; now replaced (total 100).
+13,Invoice,"3-line invoice, each line resolved by a different rule",Pass,All three items verified on the record.
+14,Credit memo,Create in NetSuite (form 128),Pass,201; form 128 not read back yet.
+15,Credit memo,Linked to an invoice (createdFrom),Created,Request accepted; link not read back yet.
+16,Export,"Dry run, customer found (RecordPoint SIN000008)",Pass,"Outcome SKIPPED, nothing written."
+17,Export,"Dry run, customer missing (Kong SIN000004)",Pass,REJECTED with MISSING_CUSTOMER_MAPPING.
+18,Export,Real export end to end (Certinia to NetSuite to write-back),Pass,"Staging SIN000008 (RecordPoint, 2,800) created as NetSuite invoice 4802362; totals matched; took about 104 seconds. Used a test-only item override."
+19,Export,Dry run checking items,Not tested,Today the dry run skips the item check.
+20,NetSuite,Per-line Avalara tax read-back and write-back,Pass,"Re-run 2026-11-17 after Avalara was working in the sandbox: NetSuite invoice 4802362 tax total 288.40, line tax 288.40, Avalara status Processed. Certinia avalaraTaxTotal__c 288.40 and lineTaxAmount__c 288.40 written back. taxReturned in the run report is hardcoded true and is not proof."
+21,Export,Approved / hourly sweep,Not tested,No approved invoices in staging.
+22,Platform,Id check rejecting stray spaces (400) and empty-body 400,Partly,Trailing-space id returns 400 (APIkit retest step 7). Bad body and wrong method also return our error shape. Empty-body 400 on the process route not confirmed separately.
+23,Environment,Production data and access,Not tested,Waiting on production access.
+24,Export,"Write-back to Certinia (status, NetSuite id/number/total, tax)",Pass,"Read back from SIN000008: syncStatus ACKNOWLEDGED, NetSuite id 4802362, number SIN000008, total 2800, avalaraTaxTotal 0, lastError blank."
+25,Export,"Run status polling, counts and result shape",Pass,"COMPLETED, created 1, rejected 0, totals match true."
+26,Export,Update path: re-run the same export for an existing invoice,Pass,"COMPLETED, updated 1, same NetSuite id 4802362, totals match (2,800) so lines were replaced, not appended. Took about 31 seconds; the create took about 104."
+27,Platform,Health check without X-APIM-ID (APIkit gateway),Pass,"200 UP with X-Correlation-ID. 2026-11-16 retest, steps 1-2 including 202 dry-run start and run polling."
+28,Platform,Bad body (trigger not in enum),Pass,"400 BAD_REQUEST in our error shape: ""/trigger X is not a valid enum value""."
+29,Platform,Wrong method (PUT /invoice-exports),Pass,405 METHOD_NOT_ALLOWED in our error shape.
+30,Platform,Missing X-APIM-ID,Pass,401 UNAUTHORIZED.
+31,Customer,GET /sys-netsuite/api/v1/customers/{account id} through APIkit,Pass,"netsuiteCustomerId 4795, subsidiary 2."
+32,Platform,Unknown path under a valid api,Pass,404 NOT_FOUND in our shape (message is APIkit's).
+33,Platform,System routes switched off (gateway.sysRoutes.enabled=false),Pass,"/sys-* returns 404 ""No route for ..."" before authentication. A local run still carrying this VM argument gets the same 404 (seen 2026-11-17)."
+34,Platform,Trailing slash on a path,Known regression,"400 ""Unable to resolve valid URI parameter values"". The old hand-routed gateway tolerated it. Not fixed."
+35,Export,Dry run of a credit note (staging SCR000000),Pass,"SKIPPED, syncStatus PENDING, certinia total 2800; credit note read with its lines, customer and subsidiary resolved."
+36,Export,Real export re-run of SIN000008 with Avalara tax (2026-11-17),Pass,"COMPLETED, UPDATED, same NetSuite id 4802362, totals match (2800), about 28 seconds; tax total 288.40 written to Certinia."
+37,Environment,CloudHub UAT: health and dry-run export of SIN000008,Pass,"Health UP; dry run COMPLETED in about 18 seconds (secrets decrypt, Certinia, NetSuite token, customer and subsidiary work). Tested before the APIkit version; the APIkit build is being deployed."
+38,Export,Real export of a credit note,Not tested,Credit memo create is verified through the sys API only.
+39,Certinia,PATCH integration-status 204 and list queries through APIkit,Not tested,Optional step 10 of the APIkit retest was not run.
+40,Items,Metadata override no-match and live-edit checks,Not tested,Two override rows verified; no-match 422 and edit-within-10-minutes not run.
+41,NetSuite customer lookup,"18-character Account Id matches a customer storing the 15-character id (customer 2525, subsidiary 2)",Passed,GET /customers/00130000001iaKbAAI?subsidiaryId=2 returned 2525.
+42,NetSuite customer lookup,"Subsidiary filter: Controls customer found for subsidiary 3, not found for subsidiary 2",Passed,97981 returned for subsidiaryId=3; 404 NOT_FOUND naming the subsidiary for subsidiaryId=2.
+43,NetSuite customer lookup,Unknown Account Id,Passed,404 NOT_FOUND.
+44,Invoice form by subsidiary,Controls (subsidiary 3) USD invoice uses form 132 and sends End User and Order Type,Passed,"Invoice 4802862 (CERTTEST0005) on form 132, end user = customer, order type 1. First attempts failed: wrong env config (uat had formBySubsidiary off), then form 132 required End User and Order Type, then a DataWeave '$' interpolation slip. Item 428 is Inc-only; Controls uses item 82."
+45,Invoice form by subsidiary,Controls GBP invoice uses form 149,Passed,"Invoice 4802863 (CERTTEST0006) on form 149, customer 308966 (GBP). Customer 97981 is USD-only, which gave an invalid currency error."
+46,NetSuite invoice,Blank optional line fields (custcol_spp_po) and renamed service order field on an Inc invoice,Passed,"Invoice 4802962 (CERTTEST0007) on form 150, line carries custcol_certinia_line_id and no purchase order, service order SO-TEST-0007 saved in custbodycustbody_inv_sonum. First attempt did not save it: serviceOrder was set in the wrong config block (Mule::p returned null, field silently skipped). custbody_cfs_sosrvordernum exists in neither sandbox nor production. The repeat send (update path, 200) was not confirmed."
+47,Invoice items,Item must be available to the invoice subsidiary (ITEM_SUBSIDIARY_MISMATCH),Passed,Controls + item 428 -> 422 naming item and line; Controls + item 82 -> 201 (invoice 4803063); Inc + item 428 -> created (4803062); two-line Controls invoice -> 422 naming only line CERTTEST-L2. Subsidiary tree walk (items flagged include-children) not exercised by these tests.

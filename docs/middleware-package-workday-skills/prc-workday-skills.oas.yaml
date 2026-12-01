@@ -1,0 +1,236 @@
+openapi: 3.0.3
+info:
+  title: prc-workday-skills
+  version: 1.0.0
+  description: |
+    Process API. Receives Workday skill ratings from the Coalfire middleware (the Python job that reads
+    Snowflake and does the Workday to SPP mappings today), maps them to Certinia values, and creates or
+    updates `pse__Skill_Certification_Rating__c`. Mule does not call Workday.
+
+    **What the middleware sends.** One row per worker and skill, taken from the same rows it builds for SPP
+    (the `WORKDAY_SKILLS` view): the Workday Employee ID, the category, the skill name after the middleware's
+    Workday-to-SPP skill mapping (`SPP_SKILL_NAME`), and the raw Workday level (2 to 5). It does not send
+    SPP or OpenAir ids (`USER_ID`, `SPP_ID`, `DERIVED_ATTRIBUTE_ID`, `RESOURCE_PROFILE_ID`) or `API_METHOD`:
+    those describe OpenAir state and mean nothing in Certinia.
+
+    **What Mule does.** Strips leading zeros from `employeeId` and matches `Contact.Employee_ID__c` on active
+    Resources; matches `skillName` (trimmed, case-insensitive) to `pse__Skill__c.Name` (record type Skill);
+    maps `level` to the Certinia rating picklist (`workday.skills.rating.*` properties); compares with the
+    existing `pse__Skill_Certification_Rating__c` rows and reports each pair as create, update or unchanged.
+    Rows that cannot be matched are returned in `exceptions` and are not written. Ignored without error:
+    categories that do not start with `(PSA`, or contain `Inactive` or `Language`, and levels below 2.
+
+    **Full snapshot, in batches.** Send every eligible row, split into calls of at most 1000 rows. Send the
+    batches one at a time (not in parallel): each call reads Certinia and writes the difference. Removals are not
+    handled: a rating missing from a snapshot is left alone.
+
+    **Idempotency.** Writes are keyed on resource plus skill. Replaying a batch creates nothing the first call
+    already created. A worker and skill pair repeated within a call keeps the highest level.
+    `runId` and `batch` are echoed for the caller's own reconciliation and logging.
+
+    **Dry run.** `dryRun` defaults to true. A dry run reads Certinia, returns the full plan and writes nothing.
+
+    **Updates.** Existing ratings are only overwritten when the `workday.skills.allowUpdate` property is
+    `true` on the target environment. Otherwise they are listed in `updatePreview` with `updatesEnabled: false`.
+
+    **Auth.** Every operation requires the `X-APIM-ID` header.
+servers:
+  - url: https://{host}/prc-workday-skills/api/v1
+    variables:
+      host:
+        default: coalfire-certinia-integration-dev.example.com
+security:
+  - apimId: []
+tags:
+  - name: Skill loads
+paths:
+  /skill-loads:
+    post:
+      tags: [Skill loads]
+      operationId: loadSkillRatings
+      summary: Load one batch of Workday skill ratings into Certinia
+      description: |
+        Synchronous. Returns 200 with the plan and, when `dryRun` is false, the write results.
+        A 200 does not mean every row was written: check `summary.exceptions` and `written.*.failed`.
+
+        400 also covers: a row missing `employeeId`, `category`, `skillName` or `level`, `level` outside
+        0 to 5, an empty `rows` array, more than 1000 rows, and a body that is not JSON.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillLoadRequest'
+            example:
+              runId: snowflake-2026-11-17T06:00
+              dryRun: true
+              batch: { number: 1, of: 1 }
+              rows:
+                - { employeeId: '000134', category: '(PSA)Technical Skill', skillName: 'Cloud - Microsoft Azure', workdaySkillName: 'Cloud - Microsoft Azure', level: 4, sourceKey: 'REMOTE_SKILL-1-1001' }
+                - { employeeId: '1154', category: '(PSA)Framework - Service - Line', skillName: 'CMMC', level: 5 }
+      responses:
+        '200':
+          description: Batch processed.
+          headers:
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillLoadResult'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+components:
+  securitySchemes:
+    apimId:
+      type: apiKey
+      in: header
+      name: X-APIM-ID
+      description: Shared secret. Must match the `apim.sharedSecret` property of the target environment.
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Propagated to logs. Generated if absent.
+      schema: { type: string }
+  headers:
+    CorrelationId:
+      schema: { type: string }
+  schemas:
+    SkillLoadRequest:
+      type: object
+      required: [rows]
+      properties:
+        runId:
+          type: string
+          maxLength: 100
+          description: The middleware's id for the whole snapshot. Echoed in the response and logs; not used for matching.
+        dryRun:
+          type: boolean
+          default: true
+          description: Defaults to true. Only an explicit false writes to Certinia.
+        batch:
+          type: object
+          description: Position of this call within the snapshot. Echoed only.
+          properties:
+            number: { type: integer, minimum: 1 }
+            of: { type: integer, minimum: 1 }
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/SkillRow'
+    SkillRow:
+      type: object
+      required: [employeeId, category, skillName, level]
+      properties:
+        employeeId:
+          type: string
+          minLength: 1
+          description: Workday Employee ID as a string. Leading zeros are allowed and are stripped before matching `Contact.Employee_ID__c`.
+          example: '000134'
+        category:
+          type: string
+          minLength: 1
+          description: Workday skill category (`WORKDAY_SKILL_CATEGORY`), for example `(PSA)Technical Skill`.
+        skillName:
+          type: string
+          minLength: 1
+          description: Skill name after the middleware's Workday-to-SPP mapping (`SPP_SKILL_NAME`). Matched to `pse__Skill__c.Name`.
+        workdaySkillName:
+          type: string
+          description: Optional. The raw Workday `SKILL_ITEM`. Only echoed in exceptions.
+        level:
+          type: number
+          minimum: 0
+          maximum: 5
+          description: Raw Workday self-assessment level (`SKILL_LEVEL`). 4 or 4.0. Levels below 2 are ignored.
+        sourceKey:
+          type: string
+          description: Optional. The caller's own row key, echoed in exceptions and update previews.
+    SkillLoadResult:
+      type: object
+      required: [dryRun, summary, written, exceptions]
+      properties:
+        runId: { type: string, description: 'The caller''s runId when supplied, otherwise the id Mule generated.' }
+        batch:
+          type: object
+          properties:
+            number: { type: integer }
+            of: { type: integer }
+        dryRun: { type: boolean }
+        updatesEnabled: { type: boolean, description: 'Whether this environment overwrites existing ratings.' }
+        summary:
+          type: object
+          properties:
+            rowsReceived: { type: integer }
+            ignored: { type: integer, description: 'Rows outside the category or level rules.' }
+            eligible: { type: integer }
+            distinctWorkerSkillPairs: { type: integer }
+            toCreate: { type: integer }
+            toUpdate: { type: integer }
+            unchanged: { type: integer }
+            exceptions: { type: integer }
+        written:
+          type: object
+          properties:
+            creates: { $ref: '#/components/schemas/WriteCounts' }
+            updates: { $ref: '#/components/schemas/WriteCounts' }
+        updatePreview:
+          type: array
+          items:
+            type: object
+            properties:
+              ratingId: { type: string }
+              from: { type: string }
+              to: { type: string }
+              sourceKey: { type: string }
+        exceptions:
+          type: array
+          items:
+            type: object
+            properties:
+              employeeId: { type: string }
+              skillName: { type: string }
+              workdaySkillName: { type: string }
+              category: { type: string }
+              sourceKey: { type: string }
+              reason:
+                type: string
+                description: 'No active Certinia resource for this Employee ID; Skill not in Certinia catalog; No Certinia rating mapped for Workday rating N.'
+    WriteCounts:
+      type: object
+      properties:
+        attempted: { type: integer }
+        succeeded: { type: integer }
+        failed: { type: integer }
+        errors:
+          type: array
+          items: { type: string }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'BAD_REQUEST, UNAUTHORIZED, NOT_FOUND, CERTINIA_UNAVAILABLE (retryable), INTERNAL_ERROR. Router errors: METHOD_NOT_ALLOWED (405), NOT_ACCEPTABLE (406), UNSUPPORTED_MEDIA_TYPE (415), NOT_IMPLEMENTED (501).' }
+        message: { type: string }
+        retryable: { type: boolean }
+        correlationId: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing or invalid X-APIM-ID.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ServerError:
+      description: Unexpected error.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unavailable:
+      description: Certinia (Salesforce) unreachable or timed out. Retryable.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

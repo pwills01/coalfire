@@ -1,0 +1,322 @@
+openapi: 3.0.3
+info:
+  title: prc-invoice-to-ledger
+  version: 1.8.0
+  description: |
+    Process API. Exports approved Certinia Sales Invoices and Sales Credit Notes to NetSuite,
+    returns NetSuite IDs and Avalara tax results to Certinia, and reports totals parity so
+    Certinia can gate posting. Orchestrates sys-certinia-api and sys-netsuite-api only.
+
+    **Trigger.** Called over HTTP (Salesforce Flow/Apex callout on the Approved checkbox, the
+    hourly fallback, or manually). May later be replaced by a Platform Event subscriber; the
+    run model below is trigger-agnostic.
+
+    **Idempotency.** NetSuite writes upsert on the Certinia record Id (external ID), so a retry
+    or replay never creates a duplicate.
+
+    **Auth.** Every operation except `/health` requires the `X-APIM-ID` header.
+
+    **Deployment.** One Mule app serves this API and the two system APIs behind a single listener, so
+    the full paths are `/prc-invoice-to-ledger/api/v1/...` (the `servers` URL below includes the prefix). A run takes about 15 to 105 seconds per invoice
+    (NetSuite saves are slow because of the Avalara and SuiteProjects Pro scripts), so always poll.
+
+    **Dry run.** `dryRun: true` reads the documents from Certinia, resolves the NetSuite customer and
+    the subsidiary, and reports each document as `SKIPPED` with `syncStatus: PENDING`. It does not
+    resolve items (an unmapped product is only found on a real run) and writes nothing.
+
+    **Item mapping.** A real run rejects a document with `MISSING_ITEM_MAPPING` when a line has no
+    NetSuite item. Fix it by adding an active `Item_Mapping__mdt` row in Salesforce (live within 10
+    minutes) or by giving the NetSuite item the Salesforce product Id as its external ID. Rerun the
+    same documents afterwards; the upsert is idempotent.
+
+    **Project.** The header project comes from the Certinia header `Project__c` (its `NetSuite_Project_ID__c`), else from the lines when
+    they all share one NetSuite project; each line sends its own project once `netsuite.field.lineProject` names the NetSuite column.
+    A missing NetSuite project never blocks by default: the document is exported without it and a warning is returned (also on a dry run).
+    With `netsuite.project.required=true` the document is rejected with `MISSING_PROJECT_MAPPING` (also on a dry run, before anything is written).
+
+    **Ship-to.** Each line carries the PO ship-to address from the Certinia line (`Address__*`, copied there from the Billing Event Item and the Milestone; a credit note line uses the address of the invoice line it credits). A complete address (street, city, state, postal code, country) is sent in the NetSuite line columns `netsuite.field.lineShip*`, so the Avalara call on save taxes that address. A missing or incomplete address is never sent: the line uses the customer's default shipping address in NetSuite and a `SHIP_TO_MISSING` or `SHIP_TO_INCOMPLETE` warning is returned (also on a dry run). It never blocks the export. Design: `docs/ship-to-address-design.md`.
+
+    **Tax.** NetSuite saves the invoice once and Avalara calculates the tax on that save; the process
+    then reads the record back and writes the tax to the Certinia lines (the tax value, and the tax
+    code when one is configured). Nothing is written, and the document is rejected with
+    `TAX_RESULT_INVALID`, when the NetSuite Avalara status is not the configured OK value
+    (`Processed`), when the NetSuite lines cannot be matched one to one to the Certinia lines, or
+    when the line tax does not add up to the NetSuite tax total. The document is `ACKNOWLEDGED` only
+    when the net totals agree and the Certinia total re-read after the tax write (net plus tax) equals
+    the NetSuite total; `totals` reports both sides.
+servers:
+  - url: https://{host}/prc-invoice-to-ledger/api/v1
+    variables:
+      host:
+        default: coalfire-prc-invoice-to-ledger-dev.example.com
+security:
+  - apimId: []
+tags:
+  - name: Invoice export
+  - name: Operations
+paths:
+  /invoice-exports:
+    post:
+      tags: [Invoice export]
+      operationId: startInvoiceExport
+      summary: Start an export run
+      description: |
+        Starts a run that exports the given documents to NetSuite, returns tax and IDs to
+        Certinia and evaluates the totals match. Returns 202 immediately; poll the run resource
+        for the report.
+
+        If `documentIds` is omitted the run sweeps all Approved documents whose sync status is
+        not `ACKNOWLEDGED` (the hourly fallback). `maxDocuments` bounds a sweep. A sweep needs the
+        Certinia sync status field configured (`certinia.field.syncStatus`); otherwise the call is
+        a 400.
+
+        400 also covers: an unknown `trigger` or `documentType`, `documentType: ALL` together with
+        `documentIds`, more than 200 `documentIds`, and `maxDocuments` outside 1 to 200.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartExportRequest'
+            examples:
+              onApproval:
+                summary: Triggered by the Approved checkbox
+                value:
+                  trigger: APPROVAL
+                  documentType: INVOICE
+                  documentIds: ['a1B5e000001AbCdEAK']
+              hourlyFallback:
+                summary: Fallback sweep
+                value:
+                  trigger: FALLBACK
+                  documentType: ALL
+                  maxDocuments: 200
+      responses:
+        '202':
+          description: Run accepted.
+          headers:
+            Location:
+              description: URL of the run resource.
+              schema: { type: string }
+            X-Correlation-ID:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunAccepted'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /invoice-exports/{runId}:
+    get:
+      tags: [Invoice export]
+      operationId: getInvoiceExportRun
+      summary: Get run status and reconciliation report
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Run report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunReport'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /health:
+    get:
+      tags: [Operations]
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        '200':
+          description: Application is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: UP }
+components:
+  securitySchemes:
+    apimId:
+      type: apiKey
+      in: header
+      name: X-APIM-ID
+      description: Shared secret. Must match the `apim.sharedSecret` property of the target environment.
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Propagated to logs and downstream calls. Generated if absent.
+      schema: { type: string }
+    RunId:
+      name: runId
+      in: path
+      required: true
+      schema: { type: string }
+  headers:
+    CorrelationId:
+      schema: { type: string }
+  schemas:
+    StartExportRequest:
+      type: object
+      required: [trigger, documentType]
+      properties:
+        trigger:
+          type: string
+          enum: [APPROVAL, FALLBACK, MANUAL]
+        documentType:
+          type: string
+          enum: [INVOICE, CREDIT_NOTE, ALL]
+          description: "`ALL` is valid for sweeps only."
+        documentIds:
+          type: array
+          description: Certinia record Ids. Omit to sweep.
+          items: { type: string }
+          maxItems: 200
+        maxDocuments:
+          type: integer
+          minimum: 1
+          maximum: 200
+          nullable: true
+          description: Cap on a sweep. Ignored when documentIds is supplied.
+        dryRun:
+          type: boolean
+          nullable: true
+          default: false
+          description: Read Certinia and resolve the customer and subsidiary only. No item resolution, no NetSuite or Certinia writes.
+    RunAccepted:
+      type: object
+      required: [runId, status]
+      properties:
+        runId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        acceptedAt: { type: string, format: date-time }
+    RunStatus:
+      type: string
+      enum: [QUEUED, RUNNING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED]
+    RunReport:
+      type: object
+      required: [runId, status, counts, results]
+      properties:
+        runId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        trigger: { type: string, enum: [APPROVAL, FALLBACK, MANUAL] }
+        dryRun: { type: boolean }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        counts:
+          type: object
+          properties:
+            received: { type: integer }
+            created: { type: integer }
+            updated: { type: integer }
+            rejected: { type: integer }
+            totalsMismatch: { type: integer }
+          description: '`SKIPPED` documents (dry run, or locked by another run) count only in `received`.'
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/DocumentResult' }
+        error:
+          description: Present when the run itself failed (status FAILED).
+          allOf:
+            - $ref: '#/components/schemas/ErrorDetail'
+    DocumentResult:
+      type: object
+      required: [certiniaId, documentType, outcome]
+      properties:
+        certiniaId: { type: string }
+        documentNumber: { type: string }
+        documentType: { type: string, enum: [INVOICE, CREDIT_NOTE] }
+        outcome:
+          type: string
+          enum: [CREATED, UPDATED, REJECTED, SKIPPED]
+          description: '`SKIPPED` is a dry run (`syncStatus` PENDING) or a document locked by another run (`error.code` LOCKED, retryable).'
+        syncStatus:
+          type: string
+          enum: [PENDING, SENT, ACKNOWLEDGED, ERROR]
+        netsuiteId: { type: string }
+        netsuiteNumber: { type: string }
+        taxReturned: { type: boolean }
+        shipTo:
+          type: array
+          description: 'Dry run only: the ship-to address of each line as read from Certinia and whether it would be sent to NetSuite (only a complete address is). Absent when line addresses are not read (certinia.field.lineAddressPrefix blank).'
+          items:
+            type: object
+            properties:
+              lineId: { type: string }
+              lineNumber: { type: integer, nullable: true }
+              address: { type: object, properties: { line1: { type: string, nullable: true }, line2: { type: string, nullable: true }, city: { type: string, nullable: true }, state: { type: string, nullable: true }, postalCode: { type: string, nullable: true }, country: { type: string, nullable: true } } }
+              willSend: { type: boolean }
+        warnings:
+          type: array
+          description: 'Present when a line went (or, on a dry run, would go) to NetSuite without its class, project or ship-to address. Never blocks the export. Class comes from the line project Practice class id, project from the project NetSuite id. SHIP_TO_MISSING: the line has no ship-to address. SHIP_TO_INCOMPLETE: some parts but not all of street, city, state, postal code and country, so none is sent. In both cases NetSuite uses the customer default shipping address for tax.'
+          items:
+            type: object
+            properties:
+              code: { type: string, enum: [PROJECT_MISSING, CLASS_MISSING, NS_PROJECT_MISSING, HEADER_PROJECT_NOT_IN_NETSUITE, NO_PROJECT, SHIP_TO_MISSING, SHIP_TO_INCOMPLETE] }
+              lineId: { type: string, nullable: true, description: 'Null for the header-level warnings HEADER_PROJECT_NOT_IN_NETSUITE and NO_PROJECT.' }
+              lineNumber: { type: integer, nullable: true }
+              message: { type: string }
+        totals:
+          type: object
+          properties:
+            certinia: { type: number, format: double }
+            netsuite: { type: number, format: double }
+            certiniaTax: { type: number, format: double, nullable: true, description: 'Certinia tax total after the tax write.' }
+            netsuiteTax: { type: number, format: double, nullable: true }
+            certiniaTotal: { type: number, format: double, nullable: true, description: 'Certinia total including tax, re-read after the tax write.' }
+            netsuiteTotal: { type: number, format: double, nullable: true, description: 'NetSuite total including tax.' }
+            match: { type: boolean, description: 'Drives the Certinia posting gate. True only when the net totals and the totals including tax both agree.' }
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            Per-document codes: `MISSING_ITEM_MAPPING` (a line has no NetSuite item), `MISSING_PROJECT_MAPPING` (only when `netsuite.project.required` is true: the header or a line project has no NetSuite project id; 422, not retryable, written to Last Sync Error), `ITEM_SUBSIDIARY_MISMATCH` (the item is not available to the invoice's subsidiary), `NETSUITE_REJECTED`
+            (NetSuite refused the record, not retryable), `NETSUITE_UNAVAILABLE` (retryable),
+            `NETSUITE_AUTH_FAILED`, `MISSING_CUSTOMER_MAPPING` (no NetSuite customer for the Account in the mapped subsidiary), `AMBIGUOUS_CUSTOMER_MAPPING` (more than one),
+            `TAX_RESULT_INVALID` (Avalara status not OK, lines not matched, or line tax not equal to the NetSuite tax total; nothing written, not retryable), `LOCKED` (retryable),
+            `CERTINIA_UNAVAILABLE` (retryable), `INTERNAL_ERROR`.
+          example: MISSING_ITEM_MAPPING
+        message:
+          type: string
+          description: Readable text, also written to Last Sync Error in Certinia. For `INTERNAL_ERROR` it is a generic text that quotes the correlation id; the technical detail is only in the application log.
+        retryable: { type: boolean }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'BAD_REQUEST, UNAUTHORIZED, NOT_FOUND, CONFLICT, INTERNAL_ERROR. Router errors: METHOD_NOT_ALLOWED (405), NOT_ACCEPTABLE (406), UNSUPPORTED_MEDIA_TYPE (415), NOT_IMPLEMENTED (501).' }
+        message:
+          type: string
+          description: Readable text. For `INTERNAL_ERROR` it is generic and the technical detail is only in the application log, found by `correlationId`.
+        correlationId: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing or invalid X-APIM-ID.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Resource not found.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: A run is already processing one of the supplied documents.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ServerError:
+      description: Unexpected error.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

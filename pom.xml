@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<!-- Exchange (maven facade v3) requires the groupId to be the business group ID; needed to publish and deploy to CloudHub 2.0 -->
+	<groupId>7440b457-5b69-4049-a3b9-f660d8f57744</groupId>
+	<artifactId>coalfire-certinia-netsuite-integration</artifactId>
+	<version>1.0.0-SNAPSHOT</version>
+	<packaging>mule-application</packaging>
+	<name>coalfire-certinia-integration</name>
+	<description>Consolidated Mule app: prc-invoice-to-ledger + prc-expense-import (Emburse to Certinia expense and expense report import, CRTN-234) + sys-certinia-api + sys-netsuite-api + sys-emburse-api (one deployable to stay inside the Integration Starter 50-flow limit)</description>
+	<properties>
+		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+		<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+		<app.runtime>4.9.0</app.runtime>
+		<mule.maven.plugin.version>4.10.1</mule.maven.plugin.version>
+		<munit.version>3.6.1</munit.version>
+	</properties>
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-clean-plugin</artifactId>
+				<version>3.2.0</version>
+			</plugin>
+			<plugin>
+				<groupId>org.mule.tools.maven</groupId>
+				<artifactId>mule-maven-plugin</artifactId>
+				<version>${mule.maven.plugin.version}</version>
+				<extensions>true</extensions>
+				<configuration>
+					<classifier>mule-application</classifier>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>com.mulesoft.munit.tools</groupId>
+				<artifactId>munit-maven-plugin</artifactId>
+				<version>${munit.version}</version>
+				<executions>
+					<execution>
+						<id>test</id>
+						<phase>test</phase>
+						<goals>
+							<goal>test</goal>
+							<goal>coverage-report</goal>
+						</goals>
+					</execution>
+				</executions>
+				<configuration>
+					<coverage>
+						<runCoverage>true</runCoverage>
+						<formats>
+							<format>html</format>
+						</formats>
+					</coverage>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<version>3.10.1</version>
+				<configuration>
+					<compilerArgs>
+						<args>-parameters</args>
+					</compilerArgs>
+					<target>1.8</target>
+				</configuration>
+			</plugin>
+		</plugins>
+	</build>
+	<dependencies>
+		<dependency>
+			<groupId>org.mule.connectors</groupId>
+			<artifactId>mule-http-connector</artifactId>
+			<version>1.11.0</version>
+			<classifier>mule-plugin</classifier>
+		</dependency>
+		<dependency>
+			<groupId>org.mule.modules</groupId>
+			<artifactId>mule-apikit-module</artifactId>
+			<version>1.11.17</version>
+			<classifier>mule-plugin</classifier>
+		</dependency>
+		<dependency>
+			<groupId>org.mule.connectors</groupId>
+			<artifactId>mule-sockets-connector</artifactId>
+			<version>1.2.7</version>
+			<classifier>mule-plugin</classifier>
+		</dependency>
+		<dependency>
+			<groupId>com.mulesoft.connectors</groupId>
+			<artifactId>mule-salesforce-connector</artifactId>
+			<version>11.3.0</version>
+			<classifier>mule-plugin</classifier>
+		</dependency>
+		<dependency>
+			<groupId>org.mule.connectors</groupId>
+			<artifactId>mule-objectstore-connector</artifactId>
+			<version>1.2.4</version>
+			<classifier>mule-plugin</classifier>
+		</dependency>
+		<dependency>
+			<groupId>org.mule.module</groupId>
+			<artifactId>mule-java-module</artifactId>
+			<version>1.2.13</version>
+			<classifier>mule-plugin</classifier>
+		</dependency>
+		<dependency>
+			<groupId>com.mulesoft.modules</groupId>
+			<artifactId>mule-secure-configuration-property-module</artifactId>
+			<version>1.3.0</version>
+			<classifier>mule-plugin</classifier>
+		</dependency>
+
+		<!-- MUnit -->
+		<dependency>
+			<groupId>com.mulesoft.munit</groupId>
+			<artifactId>munit-runner</artifactId>
+			<version>${munit.version}</version>
+			<classifier>mule-plugin</classifier>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.mulesoft.munit</groupId>
+			<artifactId>munit-tools</artifactId>
+			<version>${munit.version}</version>
+			<classifier>mule-plugin</classifier>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<profiles>
+		<!-- Deploys to CloudHub 2.0 UAT. Never active by default: a plain `mvn package` cannot deploy.
+		     Run (after `source tools/anypoint/uat.sh`, which exports the Connected App id/secret and COALFIRE_SECURE_KEY):
+		       mvn -B clean deploy -DmuleDeploy -Puat-deploy -DskipTests
+		     Nothing secret is in this file: values come from environment variables. -->
+		<profile>
+			<id>uat-deploy</id>
+			<!-- `mvn deploy` publishes the app to Coalfire's Exchange first (the plugin then deploys that asset to CloudHub 2.0).
+			     Needs a settings.xml server with id coalfire-exchange, see docs/cloudhub-uat-deployment-plan.md section 10. -->
+			<distributionManagement>
+				<repository>
+					<id>coalfire-exchange</id>
+					<name>Coalfire Anypoint Exchange</name>
+					<url>https://maven.anypoint.mulesoft.com/api/v3/organizations/7440b457-5b69-4049-a3b9-f660d8f57744/maven</url>
+					<layout>default</layout>
+				</repository>
+			</distributionManagement>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.mule.tools.maven</groupId>
+						<artifactId>mule-maven-plugin</artifactId>
+						<version>${mule.maven.plugin.version}</version>
+						<configuration>
+							<cloudhub2Deployment>
+								<uri>https://anypoint.mulesoft.com</uri>
+								<provider>MC</provider>
+								<environment>UAT</environment>
+								<target>coalfire-mulesoft-ps</target>
+								<businessGroupId>7440b457-5b69-4049-a3b9-f660d8f57744</businessGroupId>
+								<connectedAppClientId>${env.ANYPOINT_CLIENT_ID}</connectedAppClientId>
+								<connectedAppClientSecret>${env.ANYPOINT_CLIENT_SECRET}</connectedAppClientSecret>
+								<connectedAppGrantType>client_credentials</connectedAppGrantType>
+								<applicationName>coalfire-certinia-netsuite-uat</applicationName>
+								<muleVersion>4.9.0</muleVersion>
+								<javaVersion>17</javaVersion>
+								<replicas>1</replicas>
+								<vCores>0.2</vCores>
+								<deploymentSettings>
+									<autoscaling>
+										<enabled>false</enabled>
+									</autoscaling>
+									<updateStrategy>recreate</updateStrategy>
+									<enforceDeployingReplicasAcrossNodes>false</enforceDeployingReplicasAcrossNodes>
+								</deploymentSettings>
+								<integrations>
+									<services>
+										<objectStoreV2>
+											<enabled>true</enabled>
+										</objectStoreV2>
+									</services>
+								</integrations>
+								<!-- With properties/secureProperties present CloudHub 2.0 uses ONLY these (no merge with Runtime Manager).
+								     mule.env must be uat or the app would load dev.config.yaml. -->
+								<properties>
+									<mule.env>uat</mule.env>
+									<gateway.sysRoutes.enabled>false</gateway.sysRoutes.enabled>
+								</properties>
+								<secureProperties>
+									<secure.key>${env.COALFIRE_SECURE_KEY}</secure.key>
+								</secureProperties>
+							</cloudhub2Deployment>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
+
+	<repositories>
+		<repository>
+			<id>anypoint-exchange-v3</id>
+			<name>Anypoint Exchange</name>
+			<url>https://maven.anypoint.mulesoft.com/api/v3/maven</url>
+			<layout>default</layout>
+		</repository>
+		<repository>
+			<id>mulesoft-releases</id>
+			<name>MuleSoft Releases Repository</name>
+			<url>https://repository.mulesoft.org/releases/</url>
+			<layout>default</layout>
+		</repository>
+	</repositories>
+	<pluginRepositories>
+		<pluginRepository>
+			<id>mulesoft-releases</id>
+			<name>MuleSoft Releases Repository</name>
+			<url>https://repository.mulesoft.org/releases/</url>
+			<layout>default</layout>
+			<snapshots>
+				<enabled>false</enabled>
+			</snapshots>
+		</pluginRepository>
+	</pluginRepositories>
+</project>

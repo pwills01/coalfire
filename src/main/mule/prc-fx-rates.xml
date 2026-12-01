@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
+	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd">
+
+	<!-- =====================================================================
+	     prc-fx-rates
+	     NetSuite currency rates (SuiteQL table currencyrate, loaded by Xignite) -> Certinia c2g__codaExchangeRate__c.
+	     Design: docs/fx-rate-sync-design.md. Contract: api/prc-fx-rates.oas.yaml.
+
+	       1. read the company accounting currencies from Certinia; each non-home currency is a target
+	          (NetSuite base = the company's home currency, transaction = that currency)
+	       2. read currencyrate rows newer than the watermark (last NetSuite rate id; first run: lookback days)
+	       3. read the existing Certinia rates for those dates
+	       4. plan: invert and round, build c2g__ExternalId__c, classify create / update / unchanged
+	       5. upsert in batches of 200 on c2g__ExternalId__c unless dryRun, then move the watermark if nothing failed
+	       6. store and return the result (GET /syncs/{runId} reads it back)
+
+	     One flow with an event source: prc-fx-rates-scheduler-flow (counts 1 against the licence).
+	     The POST /syncs resource flow (api-resources.xml) calls the same sub-flow, so manual and scheduled runs are identical.
+	     ===================================================================== -->
+
+	<flow name="prc-fx-rates-scheduler-flow" initialState="${fx.sync.scheduler.initialState}" doc:name="prc-fx-rates-scheduler-flow">
+		<scheduler doc:name="Daily (cron)">
+			<scheduling-strategy>
+				<cron expression="${fx.sync.cron}" timeZone="${fx.sync.timeZone}" />
+			</scheduling-strategy>
+		</scheduler>
+		<set-variable variableName="correlationId" value="#[uuid()]" doc:name="correlationId" />
+		<set-variable variableName="fxRun" value="#[{ trigger: 'SCHEDULER', dryRun: (p('fx.sync.scheduler.dryRun') == 'true'), sinceId: null, sinceDate: null }]" doc:name="fxRun" />
+		<flow-ref name="prc-fx-rates-sync-subflow" doc:name="sync" />
+		<error-handler>
+			<on-error-continue type="ANY" logException="false" doc:name="Log and wait for next run">
+				<ee:transform doc:name="Build error body">
+					<ee:message>
+						<ee:set-payload resource="dwl/error-response.dwl" />
+					</ee:message>
+				</ee:transform>
+				<logger level="ERROR" message="#[output text/plain --- 'fx rate sync failed ' ++ write(payload, 'application/json')]" category="com.coalfire.fx" doc:name="Log error" />
+			</on-error-continue>
+		</error-handler>
+	</flow>
+
+	<!-- POST /prc-fx-rates/api/v1/syncs -> 200 result (synchronous) -->
+	<sub-flow name="prc-fx-rates-start-subflow" doc:name="prc-fx-rates-start-subflow">
+		<set-variable variableName="fxRun" value="#[{ trigger: 'MANUAL', dryRun: ((payload.dryRun default true) as Boolean), sinceId: payload.sinceId, sinceDate: payload.sinceDate }]" doc:name="fxRun" />
+		<flow-ref name="prc-fx-rates-sync-subflow" doc:name="sync" />
+	</sub-flow>
+
+	<!-- GET /prc-fx-rates/api/v1/syncs/{runId} -> 200 the stored result, or 404 -->
+	<sub-flow name="prc-fx-rates-get-subflow" doc:name="prc-fx-rates-get-subflow">
+		<try doc:name="Retrieve if present">
+			<os:retrieve key="#['fx-' ++ vars.route.id]" objectStore="Run_State_Store" doc:name="Load sync result" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Key not found">
+					<set-payload value="#[null]" doc:name="Not found" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Found?">
+			<when expression="#[isEmpty(payload)]">
+				<raise-error type="APP:NOT_FOUND" description="#['No sync ' ++ vars.route.id]" doc:name="Raise NOT_FOUND" />
+			</when>
+			<otherwise>
+				<set-payload value="#[read(payload as String, 'application/json')]" doc:name="Parse result" />
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+	<sub-flow name="prc-fx-rates-sync-subflow" doc:name="prc-fx-rates-sync-subflow">
+		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
+		<set-variable variableName="fxStartedAt" value="#[now() as String { format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot; }]" doc:name="startedAt" />
+		<ee:transform doc:name="Load config">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="fxProps" resource="dwl/fx-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 1. targets from the Certinia accounting currencies -->
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query accounting currencies">
+			<salesforce:salesforce-query><![CDATA[#[vars.fxProps.currencyQuery]]]></salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="Materialise currencies">
+			<ee:message />
+			<ee:variables>
+				<!-- materialise the query result: a connector result is a one-pass iterator and is read more than once below -->
+				<ee:set-variable variableName="accCurrencies"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+
+		<ee:transform doc:name="Targets">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="fxTargets" resource="dwl/fx-targets.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' fx rate sync accounting currencies read=' ++ sizeOf(vars.accCurrencies) ++ ' targets=' ++ sizeOf(vars.fxTargets.targets)]" category="com.coalfire.fx" doc:name="Log targets" />
+
+		<!-- 2 and 3. NetSuite rates and the Certinia rates they would touch -->
+		<set-variable variableName="nsItems" value="#[[]]" doc:name="No NetSuite rows yet" />
+		<set-variable variableName="existing" value="#[[]]" doc:name="No Certinia rates yet" />
+		<choice doc:name="Any targets?">
+			<when expression="#[not isEmpty(vars.fxTargets.targets)]">
+				<flow-ref name="prc-fx-rates-read-netsuite-subflow" doc:name="read NetSuite rates" />
+				<choice doc:name="Any new NetSuite rows?">
+					<when expression="#[not isEmpty(vars.nsItems)]">
+						<flow-ref name="prc-fx-rates-read-certinia-subflow" doc:name="read Certinia rates" />
+					</when>
+				</choice>
+			</when>
+		</choice>
+
+		<!-- 4. plan -->
+		<ee:transform doc:name="Plan: invert, key, classify">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="plan" resource="dwl/fx-plan.dwl" />
+			</ee:variables>
+		</ee:transform>
+
+		<!-- 5. write -->
+		<choice doc:name="Write to Certinia?">
+			<when expression="#[(not vars.fxRun.dryRun) and (not isEmpty(vars.plan.records))]">
+				<foreach collection="#[vars.plan.records]" batchSize="200" doc:name="Upsert in batches of 200">
+					<salesforce:upsert config-ref="Certinia_Salesforce_Config" objectType="#[vars.fxProps.rateObject]" externalIdFieldName="#[vars.fxProps.externalIdField]" target="batchResult" doc:name="Upsert exchange rates">
+						<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+					</salesforce:upsert>
+					<set-variable variableName="upsertItems" value="#[(vars.upsertItems default []) ++ (vars.batchResult.items default [])]" doc:name="Accumulate results" />
+				</foreach>
+			</when>
+		</choice>
+
+		<!-- watermark moves only for a real, unrestricted run with no failed row; a failed row is retried next run (the upsert is idempotent) -->
+		<ee:transform doc:name="Next watermark">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="fxWatermarkNext" resource="dwl/fx-watermark.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Move watermark?">
+			<when expression="#[vars.fxWatermarkNext.moved]">
+				<os:store key="lastRateId" objectStore="FX_Watermark_Store" doc:name="Save watermark">
+					<os:value>#[vars.fxWatermarkNext.value]</os:value>
+				</os:store>
+			</when>
+		</choice>
+		<set-variable variableName="fxWatermarkNew" value="#[vars.fxWatermarkNext.value]" doc:name="fxWatermarkNew" />
+		<set-variable variableName="fxWatermarkMoved" value="#[vars.fxWatermarkNext.moved]" doc:name="fxWatermarkMoved" />
+
+		<!-- 6. result -->
+		<ee:transform doc:name="Build result">
+			<ee:message>
+				<ee:set-payload resource="dwl/fx-result.dwl" />
+			</ee:message>
+		</ee:transform>
+		<os:store key="#['fx-' ++ vars.runId]" objectStore="Run_State_Store" doc:name="Save result">
+			<os:value>#[write(payload, 'application/json') as String]</os:value>
+		</os:store>
+		<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' fx rate sync ' ++ vars.runId ++ ' ' ++ vars.fxRun.trigger ++ ' dryRun=' ++ vars.fxRun.dryRun ++ ' ' ++ write(payload.summary, 'application/json') ++ ' written=' ++ write(payload.written, 'application/json')]" category="com.coalfire.fx" doc:name="Log summary" />
+		<choice doc:name="Any failed rows?">
+			<when expression="#[payload.written.failed > 0]">
+				<logger level="WARN" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' fx rate sync ' ++ vars.runId ++ ' failed rows: ' ++ write(payload.written.errors, 'application/json')]" category="com.coalfire.fx" doc:name="Log failed rows" />
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- Sets vars.nsItems (currencyrate rows newer than the watermark, lowest NetSuite id first) and vars.fxFrom. -->
+	<sub-flow name="prc-fx-rates-read-netsuite-subflow" doc:name="prc-fx-rates-read-netsuite-subflow">
+		<!-- Read the NetSuite exchange rates: one retry after a 401 (stale cached token) with a fresh token. The call is repeated from its start with the
+		     payload it was given; a second 401 is a real authentication failure and propagates. -->
+		<set-variable variableName="nsRetryFx" value="#[payload]" doc:name="Keep the payload for a retry" />
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="prc-fx-rates-read-netsuite-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsRetryFx]" doc:name="Restore the payload" />
+					<flow-ref name="prc-fx-rates-read-netsuite-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- The call itself: prc-fx-rates-read-netsuite-subflow runs this once per attempt. -->
+	<sub-flow name="prc-fx-rates-read-netsuite-once-subflow" doc:name="prc-fx-rates-read-netsuite-once-subflow">
+		<try doc:name="Retrieve if present">
+			<os:retrieve key="lastRateId" objectStore="FX_Watermark_Store" target="fxWatermark" doc:name="Watermark" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Key not found">
+					<set-variable variableName="fxWatermark" value="#[null]" doc:name="No watermark yet" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<ee:transform doc:name="Where to start">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="fxFrom" resource="dwl/fx-from.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+		<ee:transform doc:name="Rates query">
+			<ee:message>
+				<ee:set-payload resource="dwl/fx-ns-query.dwl" />
+			</ee:message>
+		</ee:transform>
+		<http:request config-ref="NetSuite_REST_Request_config" method="POST" path="/services/rest/query/v1/suiteql" doc:name="NetSuite currencyrate">
+			<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+			<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+			<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+			<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+			<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+			<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+			<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'Prefer': 'transient', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+			<http:query-params><![CDATA[#[{ limit: vars.fxProps.maxRows }]]]></http:query-params>
+		</http:request>
+		<set-variable variableName="nsItems" value="#[payload.items default []]" doc:name="nsItems" />
+		<choice doc:name="More than one page?">
+			<when expression="#[payload.hasMore default false]">
+				<logger level="WARN" message="NetSuite returned a full page of currency rates; the rest is taken in the next run" category="com.coalfire.fx" doc:name="Warn: paged" />
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- Sets vars.existing: Certinia rates we loaded before (external id starts with the prefix) from the oldest NetSuite date on. -->
+	<sub-flow name="prc-fx-rates-read-certinia-subflow" doc:name="prc-fx-rates-read-certinia-subflow">
+		<ee:transform doc:name="Existing rates query">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="existingQuery"><![CDATA[%dw 2.0
+output application/java
+var cfg = vars.fxProps
+var minDate = (vars.nsItems orderBy ((r) -> r.effdate))[0].effdate
+---
+'SELECT Id, ' ++ cfg.externalIdField ++ ', ' ++ cfg.rateField ++ ' FROM ' ++ cfg.rateObject ++ ' WHERE ' ++ cfg.externalIdField ++ " LIKE '" ++ cfg.prefix ++ "-%' AND " ++ cfg.dateField ++ ' >= ' ++ minDate]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" target="existing" doc:name="Query existing rates">
+			<salesforce:salesforce-query><![CDATA[#[vars.existingQuery]]]></salesforce:salesforce-query>
+		</salesforce:query>
+	</sub-flow>
+</mule>

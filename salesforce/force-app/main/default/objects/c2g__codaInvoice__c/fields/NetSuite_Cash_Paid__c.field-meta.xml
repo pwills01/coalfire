@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>NetSuite_Cash_Paid__c</fullName>
+    <label>NetSuite Cash Paid</label>
+    <description>Cash applied to the invoice in NetSuite (customer payments only; credit memos are excluded). Written by the integration.</description>
+    <externalId>false</externalId>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Currency</type>
+    <precision>16</precision>
+    <scale>2</scale>
+</CustomField>
