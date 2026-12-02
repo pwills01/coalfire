@@ -1,5 +1,5 @@
 {
-  "minMuleVersion": "4.9.0",
+  "minMuleVersion": "4.13.0",
   "requiredProduct": "MULE_EE",
   "secureProperties": [
     "secure.key"

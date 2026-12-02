@@ -1,6 +1,6 @@
 # coalfire-certinia-netsuite-integration
 
-One Mule 4.9 app that implements all three layers for the Certinia → NetSuite invoice export:
+One Mule 4.13 app that implements all three layers for the Certinia → NetSuite invoice export:
 
 | Layer | Contract (`src/main/resources/api`) | Base path |
 |---|---|---|
