@@ -361,7 +361,8 @@ emburse:
   # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
   # Report date filters, one scan pass each: submitDate (whole look-back window) and exportDate (only exportDateLookbackDays, catches a report submitted long ago and exported recently).
   # A report found by both passes is read once. Use "submitDate" alone to switch the exportDate pass off. Prove exportDate in QA (probe script) before the real run.
-  reportDateFilters: "submitDate,exportDate"
+  # Latest decision 2026-12-02: submitDate only (the exportDate pass is off). Was "submitDate,exportDate".
+  reportDateFilters: "submitDate"
   # Days each pass looks back. The run's lookbackDays (Salesforce setting Lookback Days, 90) is the ceiling for both. Blank = submitDate uses the run's lookbackDays, exportDate uses 7.
   submitDateLookbackDays: "90"
   exportDateLookbackDays: "7"
@@ -384,8 +385,8 @@ emburse:
   # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
   # Importable lineItemStatus values (comma separated). Trent Reese email 2026-11-05, filter F-01. Overrides importLineStatus when not blank.
   # Confirm with Coalfire whether a line that is only Approved (not yet exported) may ever be eligible (workbook Q F-01).
-  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Approved lines only, 2026-11-24; was "Exported,Paid,Partially Paid")
-  importLineStatuses: "Approved"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Approved, Exported, Paid and Partially Paid, latest decision 2026-12-02; was "Approved" only since 2026-11-24)
+  importLineStatuses: "Approved,Exported,Paid,Partially Paid"
   # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line statuses per run, 2026-11-26)
   # Statuses a MANUAL run imports (console, import by report id, report quick action). Blank = same as importLineStatuses. The Salesforce setting
   # Emburse Import Setting (Manual Line Statuses) is sent with every request and overrides this. Example for a test: "Approved,Paid".
@@ -406,7 +407,8 @@ emburse:
   #   Returned 7 / 15, Approved 2 / 9. These are the only values seen; "Pending" does not occur. The list reads 41 reports / 287 line ids instead of 589 / 4,987.
   # Left out on purpose: Draft, New, Deleted, Returned (no approved lines), Exported, Paid, Partially Paid (past Approved). If the client also wants Exported or Paid lines
   # imported (Q-52), add Exported, Paid and Partially Paid here AND to the line statuses. Matching ignores case. Confirm the real values with the probe: node probe-emburse-qa.mjs census 30.
-  reportStatuses: "Approved,Multiple Statuses,Pending Approval"
+  # Latest decision 2026-12-02: no report status filter (blank = every report of the window is read; the line statuses above decide what is imported). Was "Approved,Multiple Statuses,Pending Approval".
+  reportStatuses: ""
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report statuses that can hold Approved lines, 2026-11-27)
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status blank = all reports, 2026-11-27)
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Approved lines only, 2026-11-24)
