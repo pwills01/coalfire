@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245 2026-12-02: importable line statuses = Approved, Exported, Paid, Partially Paid. Settings record Default (replaced: diff against the org first) and the Apex fallback of the same list. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>Emburse_Import_Setting.Default</members>
+        <name>CustomMetadata</name>
+    </types>
+    <types>
+        <members>EmburseImportService</members>
+        <members>EmburseImportServiceTest</members>
+        <name>ApexClass</name>
+    </types>
+    <version>68.0</version>
+</Package>

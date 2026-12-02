@@ -26,7 +26,7 @@ flow or the reverse. It checks method and path only, not fields. Say in the fina
 Integration Starter licence is usage-based: 50 flows across prod and non-prod, and a flow counts if it has an
 event source (listener, scheduler) **or routes an APIkit request**. So the APIkit resource flows in
 `api-resources.xml` count; sub-flows do not. Today: 1 listener flow (`api-gateway-flow`) + FX rate scheduler
-+ payment status scheduler + 13 resource flows = 16 per deployment. Every new route (spec path plus resource
++ payment status scheduler + 15 resource flows = 18 per deployment. Every new route (spec path plus resource
 flow) costs one licensed flow in every deployment: add routes only when a caller needs them, put logic in
 sub-flows, and never add new listeners or schedulers or `sys-*` HTTP routes (call sub-flows with `flow-ref`). See README.
 

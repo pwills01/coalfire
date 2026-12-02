@@ -37,9 +37,13 @@
 	<apikit:config name="prc-payment-status-config" api="api/prc-payment-status.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-payment-status" />
 	<apikit:config name="prc-revenue-journal-config" api="api/prc-revenue-journal.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-revenue-journal" />
 	<apikit:config name="prc-project-sync-config" api="api/prc-project-sync.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-project-sync" />
-	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (APIkit config for the new API) -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (APIkit config for the new API) -->
 	<apikit:config name="prc-expense-import-config" api="api/prc-expense-import.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-expense-import" />
-	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
+
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (APIkit config) -->
+	<apikit:config name="prc-project-feed-config" api="api/prc-project-feed.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-project-feed" />
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 
 	<flow name="api-gateway-flow" doc:name="api-gateway-flow">
 		<http:listener config-ref="HTTP_Listener_config" path="/{api}/api/v1/*" allowedMethods="GET,POST,PUT,PATCH" doc:name="Listener">
@@ -63,7 +67,7 @@
 		<set-variable variableName="isHealth" value="#[(vars.apiName == 'prc-invoice-to-ledger') and (attributes.requestPath == '/prc-invoice-to-ledger/api/v1/health')]" doc:name="isHealth" />
 
 		<choice doc:name="Known API?">
-			<when expression="#[not (['prc-invoice-to-ledger', 'prc-workday-skills', 'prc-fx-rates', 'prc-payment-status', 'prc-revenue-journal', 'prc-project-sync', 'prc-expense-import'] contains vars.apiName)]">
+			<when expression="#[not (['prc-invoice-to-ledger', 'prc-workday-skills', 'prc-fx-rates', 'prc-payment-status', 'prc-revenue-journal', 'prc-project-sync', 'prc-expense-import', 'prc-project-feed'] contains vars.apiName)]"> <!-- CRTN-265/246 2026-12-02: prc-project-feed added to the list -->
 				<raise-error type="APP:NOT_FOUND" description="#['No route for ' ++ attributes.method ++ ' ' ++ attributes.requestPath ++ (if (attributes.requestPath contains ' ') ' (the path contains a space: check the URL for a trailing space)' else '')]" doc:name="Raise NOT_FOUND" />
 			</when>
 		</choice>
@@ -97,11 +101,16 @@
 			<when expression="#[vars.apiName == 'prc-project-sync']">
 				<apikit:router config-ref="prc-project-sync-config" />
 			</when>
-			<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+			<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 			<when expression="#[vars.apiName == 'prc-expense-import']">
 				<apikit:router config-ref="prc-expense-import-config" />
 			</when>
-			<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+			<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
+			<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
+			<when expression="#[vars.apiName == 'prc-project-feed']">
+				<apikit:router config-ref="prc-project-feed-config" />
+			</when>
+			<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 			<otherwise>
 				<apikit:router config-ref="prc-workday-skills-config" />
 			</otherwise>

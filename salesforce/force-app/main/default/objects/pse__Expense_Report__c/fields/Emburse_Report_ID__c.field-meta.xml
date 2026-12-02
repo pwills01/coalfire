@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Emburse_Report_ID__c</fullName>
+    <label>Emburse Report ID</label>
+    <description>Unique external ID of the Emburse expense report this report mirrors, written by the Mulesoft Emburse import (CRTN-234/245). Value: the Emburse report id, for example PR0053897312. One Certinia expense report per Emburse report, holding one Project and one Milestone. If an Emburse report has lines on more than one Milestone (or Project), the first keeps the plain id and the others get &lt;report id&gt;-&lt;allocationId&gt;, for example PR0053897312-65556_2. Do not edit.</description>
+    <inlineHelpText>Set by the Emburse integration. Do not edit. The Emburse report id (for example PR0053897312) of the report imported here. A second milestone of the same Emburse report adds a hyphen and its allocation id (PR0053897312-65556_2).</inlineHelpText>
+    <type>Text</type>
+    <length>80</length>
+    <required>false</required>
+    <externalId>true</externalId>
+    <unique>true</unique>
+    <caseSensitive>false</caseSensitive>
+    <trackTrending>false</trackTrending>
+</CustomField>

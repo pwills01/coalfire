@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<QuickAction xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Imports the Emburse expenses of this expense report into Certinia again (all lines of the Emburse report that match the configured line statuses). For users with the Emburse Import permission.</description>
+    <label>Import Expenses from Emburse</label>
+    <lightningWebComponent>emburseImportReportAction</lightningWebComponent>
+    <optionsCreateFeedItem>false</optionsCreateFeedItem>
+    <type>LightningWebComponent</type>
+</QuickAction>

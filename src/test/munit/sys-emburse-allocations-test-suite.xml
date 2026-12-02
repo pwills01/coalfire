@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     Tests for sys-emburse-upsert-allocations-subflow (the only Emburse write). Synthetic data only.
+	     The HTTP request is mocked: no real call is ever made from a test.
+	     ===================================================================== -->
+	<munit:config name="sys-emburse-allocations-test-suite.xml" />
+
+	<munit:test name="SEA-01-write-not-active-sends-nothing" doc:name="SEA-01 write not active">
+		<munit:behavior>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="feedWriteActive" value="#[false]" doc:name="feedWriteActive false" />
+			<set-variable variableName="feedAllocations" value="#[[{ allocationNumber: '91924', clientNumber: '4140', allocationName: 'Synthetic' }, { allocationNumber: '91925', clientNumber: '4140', allocationName: 'Synthetic 2' }]]" doc:name="two allocations" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-upsert-allocations-subflow" doc:name="Upsert allocations" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(2)]" doc:name="one answer per allocation" />
+			<munit-tools:assert-that expression="#[payload[0].result]" is="#[MunitTools::equalTo('DRY_RUN')]" doc:name="DRY_RUN" />
+			<munit-tools:assert-that expression="#[payload[0].allocationId]" is="#[MunitTools::equalTo('91924_4140')]" doc:name="allocationId = number_client" />
+			<munit-tools:verify-call processor="http:request" times="0" doc:name="Emburse never called" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SEA-02-active-write-posts-once-and-returns-per-allocation-results" doc:name="SEA-02 active write, mocked HTTP">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse bulk upsert (207)">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="POST allocations (bulk upsert)" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ allocationId: '91924_4140', result: 'SUCCESS' }, { allocationId: '91925_4140', result: 'FAIL', errorMessage: 'Invalid entity1 specified.' }]]" mediaType="application/java" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="feedWriteActive" value="#[true]" doc:name="feedWriteActive true" />
+			<set-variable variableName="feedAllocations" value="#[[{ allocationNumber: '91924', clientNumber: '4140', allocationName: 'Synthetic' }, { allocationNumber: '91925', clientNumber: '4140', allocationName: 'Synthetic 2' }]]" doc:name="two allocations" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-upsert-allocations-subflow" doc:name="Upsert allocations" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(2)]" doc:name="two results" />
+			<munit-tools:assert-that expression="#[payload[0].result]" is="#[MunitTools::equalTo('SUCCESS')]" doc:name="first SUCCESS" />
+			<munit-tools:assert-that expression="#[payload[1].result]" is="#[MunitTools::equalTo('FAIL')]" doc:name="second FAIL" />
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="one POST for the batch">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="POST allocations (bulk upsert)" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SEA-03-empty-batch-sends-nothing" doc:name="SEA-03 empty batch">
+		<munit:behavior>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="feedWriteActive" value="#[true]" doc:name="feedWriteActive true" />
+			<set-variable variableName="feedAllocations" value="#[[]]" doc:name="no allocations" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-upsert-allocations-subflow" doc:name="Upsert allocations" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(0)]" doc:name="nothing answered" />
+			<munit-tools:verify-call processor="http:request" times="0" doc:name="Emburse never called" />
+		</munit:validation>
+	</munit:test>
+</mule> <!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->

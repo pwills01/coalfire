@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Mode__c</fullName>
+    <label>Mode</label>
+    <description>Plain-words version of the Dry Run checkbox, for list views and the record page: a dry run only reads and reports, a real import writes expenses to Certinia. CRTN-234/245.</description>
+    <inlineHelpText>Whether this run wrote to Certinia.</inlineHelpText>
+    <type>Text</type>
+    <formula>IF(Dry_Run__c, "Dry run (nothing written)", "Real import")</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+</CustomField>

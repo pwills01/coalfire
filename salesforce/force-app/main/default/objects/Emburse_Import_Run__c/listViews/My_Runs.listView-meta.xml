@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ListView xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>My_Runs</fullName>
+    <columns>NAME</columns>
+    <columns>Status__c</columns>
+    <columns>Mode__c</columns>
+    <columns>Trigger__c</columns>
+    <columns>Started_At__c</columns>
+    <columns>Duration_Seconds__c</columns>
+    <columns>Received__c</columns>
+    <columns>Imported_Lines__c</columns>
+    <columns>Skipped_Duplicate__c</columns>
+    <columns>Excluded__c</columns>
+    <columns>Rejected__c</columns>
+    <columns>Failed__c</columns>
+    <columns>Requested_By__c</columns>
+    <filterScope>Mine</filterScope>
+    <label>My Runs</label>
+</ListView>

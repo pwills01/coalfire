@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Failed_Days__c</fullName>
+    <label>Failed Days</label>
+    <description>The days Emburse did not answer for, one per line, as filter:date (for example submitDate:2026-09-11, or ownerUniqueId:201016:MORE_REPORTS_THAN_PAGING_CAP). Copied from the Mule run report field failedDays. Empty when none. CRTN-234/245.</description>
+    <inlineHelpText>Days the run skipped because Emburse did not answer. Run again to read them.</inlineHelpText>
+    <type>LongTextArea</type>
+    <length>5000</length>
+    <visibleLines>4</visibleLines>
+</CustomField>

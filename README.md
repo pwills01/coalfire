@@ -14,10 +14,10 @@ Auth on every route except `GET /prc-invoice-to-ledger/api/v1/health`: `X-APIM-I
 
 ## Flow budget (Integration Starter, 50 flows across prod + non-prod)
 
-Usage-based licence: a flow counts if it has a Mule event source (HTTP listener, scheduler) **or routes an APIkit request**, so the resource flows APIkit generates count too. Sub-flows do not. Counted per deployment: 3 event-source flows + 13 APIkit resource flows = **16** (34 before the `sys-*` HTTP routes were removed). Design:
+Usage-based licence: a flow counts if it has a Mule event source (HTTP listener, scheduler) **or routes an APIkit request**, so the resource flows APIkit generates count too. Sub-flows do not. Counted per deployment: 3 event-source flows + 15 APIkit resource flows = **18** (36 before the `sys-*` HTTP routes were removed). Design:
 
 - **One deployable, one HTTP listener.** `api-gateway-flow` listens on `/{api}/api/v1/*` and, after request init, authentication and id validation, hands each API to its `apikit:router` (one `apikit:config` per spec). The two schedulers (FX rates, payment status) are the only other flows with an event source.
-- **APIkit resource flows** (`src/main/mule/api-resources.xml`, 13 of them, named like `post:\invoice-exports:application\json:prc-invoice-to-ledger-config`) have no event source but count against the licence as APIkit-routed flows. There are none for the `sys-*` layers: they were removed to save 18 flows per deployment. Each sets `vars.route` and `flow-ref`s the existing sub-flow, so the business logic is unchanged.
+- **APIkit resource flows** (`src/main/mule/api-resources.xml`, 15 of them, named like `post:\invoice-exports:application\json:prc-invoice-to-ledger-config`) have no event source but count against the licence as APIkit-routed flows. There are none for the `sys-*` layers: they were removed to save 18 flows per deployment. Each sets `vars.route` and `flow-ref`s the existing sub-flow, so the business logic is unchanged.
 - **Process calls system in-process** via `flow-ref`, so it needs no listeners, HTTP hops or extra flows.
 - **Invoice and credit note share every subflow.** `vars.route.kind` selects the object/record type (`modules/CertiniaModel.dwl`, `modules/NetSuiteModel.dwl`).
 - **Run worker is a sub-flow in an `async` scope**, not a message-source flow. No scheduler for the export: the hourly fallback is the existing Salesforce callout (spec trigger `FALLBACK`).

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Received__c</fullName>
+    <label>Received</label>
+    <description>Count of Emburse lines received by the run (Mule counts.received). Invariant in Mule: received = created + updated + skippedDuplicate + adjusted + excluded + rejected + failed.</description>
+    <inlineHelpText>Lines received.</inlineHelpText>
+    <type>Number</type>
+    <precision>6</precision>
+    <scale>0</scale>
+    <required>false</required>
+</CustomField>

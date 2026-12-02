@@ -1,15 +1,15 @@
-# start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file)
+# start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file)
 # DRAFT contract (2026-11-15) written by the developer's assistant with ASSUMPTIONS, because the architect's
 # contracts are not in this repo (README: projectDocs/api-specs; Q-03). Every field marked x-assumed is a guess
 # that must be checked against the real contract. Replace, do not extend, when the architect's file arrives.
 # Behaviour is taken from the built code: prc-expense-import.xml, route.dwl, dwl/prc-expense-import-run-state.dwl.
-# end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+# end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
 openapi: 3.0.3
 info:
   title: prc-expense-import-api
-  # start - CRTN-234 - Sudarshan -  version
+  # start - CRTN-234/245 - Sudarshan -  version
   version: 0.1.0-draft
-  # end - CRTN-234 - Sudarshan -  version
+  # end - CRTN-234/245 - Sudarshan -  version
   description: >
     Process API: imports APPROVED Emburse expenses into Certinia as approved Expenses (project actuals and billing).
     The POST starts a background run and answers 202 at once. Poll GET for the run report. Writes go to a Certinia
@@ -35,10 +35,10 @@ paths:
         Salesforce scheduler (10:00 AM Eastern) and by the Salesforce console (manual run).
       parameters:
         - $ref: "#/components/parameters/correlationId"
-      # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (APIkit merge 2026-11-24: was required: false; the APIkit resource flow is matched by media type, so callers send a JSON body, {} for all defaults)
+      # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (APIkit merge 2026-11-24: was required: false; the APIkit resource flow is matched by media type, so callers send a JSON body, {} for all defaults)
       requestBody:
         required: true
-      # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+      # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
         content:
           application/json:
             schema:
@@ -131,11 +131,11 @@ components:
           type: integer
           minimum: 0
           maximum: 120
-          # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (90-day look-back, 2026-11-24)
+          # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (90-day look-back, 2026-11-24)
           default: 90
           description: "x-assumed maximum 120 (code comment). Default from import.lookbackDays (90 since 2026-11-24, assumption A-33). Ignored when reportIds are given."
-          # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (90-day look-back, 2026-11-24)
-        # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (fields sent by the Salesforce console and scheduler, 2026-11-24)
+          # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (90-day look-back, 2026-11-24)
+        # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (fields sent by the Salesforce console and scheduler, 2026-11-24)
         trigger:
           type: string
           enum: [SCHEDULED, MANUAL_STANDARD, MANUAL_BY_REPORT]
@@ -144,13 +144,13 @@ components:
           type: string
           pattern: "^[A-Za-z0-9]{0,18}$"
           description: "Salesforce user id of the person or job that started the run. An id only, never a name or e-mail (no PII)."
-        # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (hyphens allowed in report ids, G6, 2026-11-27)
+        # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (hyphens allowed in report ids, G6, 2026-11-27)
         reportIds:
           type: array
           maxItems: 20
           items: { type: string, pattern: "^[A-Za-z0-9-]{1,40}$" }
           description: "Emburse report ids (for example PR0053897312 or PR-0053897312). Not empty = run by report: no date window and no report status filter; the line status filter (Approved) still applies. Hyphens are removed, then the id is trimmed and upper-cased by the service (contract change 2026-11-27, G6)."
-        # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (hyphens allowed in report ids, G6, 2026-11-27)
+        # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (hyphens allowed in report ids, G6, 2026-11-27)
         employeeIds:
           type: array
           maxItems: 50
@@ -165,13 +165,13 @@ components:
           type: array
           maxItems: 10
           items: { type: string, pattern: "^[A-Za-z][A-Za-z -]{0,29}$" }
-          description: "Emburse line statuses to import in this run (for example Approved, Paid, Partially Paid). Overrides emburse.importLineStatuses (scheduled default) and emburse.manualImportLineStatuses (manual default). Blank = use the configured default. Added 2026-11-26 (CRTN-234)."
+          description: "Emburse line statuses to import in this run (for example Approved, Paid, Partially Paid). Overrides emburse.importLineStatuses (scheduled default) and emburse.manualImportLineStatuses (manual default). Blank = use the configured default. Added 2026-11-26 (CRTN-234/245)."
         milestoneKeys:
           type: array
           maxItems: 50
           items: { type: string, pattern: "^[A-Za-z0-9._-]{1,40}$" }
-          description: "Narrow the run to these milestone ids (allocations[].allocationId, for example 65556_1). Other lines are counted EXCLUDED MILESTONE_FILTER. Added 2026-11-26 (CRTN-234)."
-        # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (fields sent by the Salesforce console and scheduler, 2026-11-24)
+          description: "Narrow the run to these milestone ids (allocations[].allocationId, for example 65556_1). Other lines are counted EXCLUDED MILESTONE_FILTER. Added 2026-11-26 (CRTN-234/245)."
+        # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (fields sent by the Salesforce console and scheduler, 2026-11-24)
     RunAccepted:
       type: object
       properties:
@@ -190,14 +190,14 @@ components:
           x-assumed: "QUEUED, RUNNING, COMPLETED and COMPLETED_WITH_ERRORS are in the code. FAILED assumed for the failure branch."
         dryRun: { type: boolean }
         lookbackDays: { type: integer }
-        # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (request echo, 2026-11-24)
+        # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (request echo, 2026-11-24)
         trigger: { type: string, enum: [SCHEDULED, MANUAL_STANDARD, MANUAL_BY_REPORT] }
         reportIds: { type: array, items: { type: string } }
         employeeIds: { type: array, items: { type: string } }
         projectKeys: { type: array, items: { type: string } }
         milestoneKeys: { type: array, items: { type: string } }
         lineStatuses: { type: array, items: { type: string } }
-        # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (request echo, 2026-11-24)
+        # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (request echo, 2026-11-24)
         startedAt: { type: string, format: date-time }
         finishedAt: { type: string, format: date-time, nullable: true }
         daysScanned: { type: integer }
@@ -205,23 +205,23 @@ components:
           type: array
           items: { type: string, format: date }
           description: Days where Emburse offset paging was capped (offset max 100). Those days need a narrower run.
-        # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (failed days, 2026-11-27; approved by the developer)
+        # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (failed days, 2026-11-27; approved by the developer)
         failedDays:
           type: array
           items: { type: string }
           description: "Days Emburse did not answer for after the retries, as <dateFilter>:<yyyy-MM-dd> (for example submitDate:2026-10-14). The run skipped them and went on; its status is then COMPLETED_WITH_ERRORS. Run again to read them. An owner scan that hit the paging cap shows as ownerUniqueId:<employee id>:MORE_REPORTS_THAN_PAGING_CAP. Absent when empty. Since 2026-11-30 an entry can end with :<reason> (why Emburse did not answer, one line, 200 characters at most), and a day larger than the paging cap is listed too as submitDate:<yyyy-MM-dd>:MORE_REPORTS_THAN_PAGING_CAP."
-        # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (failed days, 2026-11-27)
+        # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (failed days, 2026-11-27)
         counts:
           $ref: "#/components/schemas/Counts"
         reasons:
           type: object
           additionalProperties: { type: integer }
           description: "Count per reason code for REJECTED, EXCLUDED and FAILED lines (see as-built section 4)."
-        # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30; approved by the developer)
+        # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30; approved by the developer)
         exceptionsTotal:
           type: integer
           description: "Number of REJECTED and FAILED lines. When it is larger than the length of exceptions, the list was capped at 1000."
-        # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30)
+        # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30)
         exceptions:
           type: array
           maxItems: 1000
@@ -245,19 +245,19 @@ components:
       properties:
         lineKey:
           type: string
-          # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (key description, 2026-11-17)
+          # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (key description, 2026-11-17)
           description: "<lineItemId>-<allocationId> (ExpenseKeys, emburse.lineKeyField), for example <36-character GUID>-65556_1. Stored in Emburse_Line_ID__c (Text 80, External ID, Unique; created in the staging sandbox 2026-11-17)."
-          # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (key description, 2026-11-17)
+          # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (key description, 2026-11-17)
         outcome:
           type: string
-          enum: [CREATED, UPDATED, ADJUSTED, SKIPPED_DUPLICATE, EXCLUDED, REJECTED, FAILED] # ADJUSTED added 2026-11-24 (CRTN-234)
+          enum: [CREATED, UPDATED, ADJUSTED, SKIPPED_DUPLICATE, EXCLUDED, REJECTED, FAILED] # ADJUSTED added 2026-11-24 (CRTN-234/245)
         reason: { type: string, nullable: true }
-        # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (error detail, 2026-11-30; approved by the developer)
+        # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (error detail, 2026-11-30; approved by the developer)
         detail:
           type: string
           maxLength: 300
           description: "The Certinia error message of a REJECTED or FAILED write, clipped to 300 characters. Absent otherwise. It can contain field values: it is stored in the run report and the Salesforce run record only, never logged or e-mailed."
-        # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (error detail, 2026-11-30)
+        # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (error detail, 2026-11-30)
     Error:
       type: object
       description: Error body from ErrorMap.dwl and error-response.dwl (existing contract).

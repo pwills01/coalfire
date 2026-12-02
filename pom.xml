@@ -7,7 +7,7 @@
 	<version>1.0.0-SNAPSHOT</version>
 	<packaging>mule-application</packaging>
 	<name>coalfire-certinia-integration</name>
-	<description>Consolidated Mule app: prc-invoice-to-ledger + prc-expense-import (Emburse to Certinia expense and expense report import, CRTN-234) + in-process sys-certinia, sys-netsuite and sys-emburse sub-flows with no HTTP route (one deployable to stay inside the Integration Starter 50-flow limit)</description>
+	<description>Consolidated Mule app: prc-invoice-to-ledger + prc-expense-import (Emburse to Certinia expense and expense report import, CRTN-234/245) + in-process sys-certinia, sys-netsuite and sys-emburse sub-flows with no HTTP route (one deployable to stay inside the Integration Starter 50-flow limit)</description>
 	<properties>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>

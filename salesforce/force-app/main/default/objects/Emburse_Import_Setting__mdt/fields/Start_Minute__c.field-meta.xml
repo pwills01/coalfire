@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Start_Minute__c</fullName>
+    <label>Start Minute</label>
+    <description>Minute (0 to 59) of the scheduled run. Informational default for the Admin tab; the real fire time is the cron of the scheduled job.</description>
+    <inlineHelpText>Minute (0-59).</inlineHelpText>
+    <type>Number</type>
+    <precision>2</precision>
+    <scale>0</scale>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

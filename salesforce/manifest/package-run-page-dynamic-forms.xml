@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245 2026-11-30: audit-log record page as Dynamic Forms (fields read-only on the page, so the System Administrator edit permission cannot show a pencil). -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>Emburse_Import_Run_Record_Page</members>
+        <name>FlexiPage</name>
+    </types>
+    <version>68.0</version>
+</Package>

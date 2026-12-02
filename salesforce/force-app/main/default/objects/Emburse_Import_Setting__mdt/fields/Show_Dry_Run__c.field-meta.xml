@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Show_Dry_Run__c</fullName>
+    <label>Show Dry Run Button</label>
+    <description>Shows the Dry run button and the Dry run option in the Emburse Import console. Off by default: business users do not need it. The developer turns it on for testing (Setup, Custom Metadata Types, Emburse Import Setting, Manage Records, Default). When it is off the console also refuses a dry run request. CRTN-234/245.</description>
+    <inlineHelpText>Developer testing only. Leave unchecked for business users.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

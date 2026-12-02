@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Summary__c</fullName>
+    <label>Summary</label>
+    <description>One line with the main counts of the run, for the compact layout and list views. CRTN-234/245.</description>
+    <inlineHelpText>Main counts of the run in one line.</inlineHelpText>
+    <type>Text</type>
+    <formula>"Received " &amp; TEXT(BLANKVALUE(Received__c, 0)) &amp; " | Imported " &amp; TEXT(Imported_Lines__c) &amp; " | Skipped " &amp; TEXT(BLANKVALUE(Skipped_Duplicate__c, 0)) &amp; " | Excluded " &amp; TEXT(BLANKVALUE(Excluded__c, 0)) &amp; " | Rejected " &amp; TEXT(BLANKVALUE(Rejected__c, 0)) &amp; " | Failed " &amp; TEXT(BLANKVALUE(Failed__c, 0))</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+</CustomField>

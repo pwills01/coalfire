@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <!-- CRTN-234/245 default record. Enabled is false until the developer enables the schedule.
+         Days of week: all seven days is a TBD placeholder, weekends are not yet decided with the client.
+         Notify_Email__c is left blank on purpose (no real address in source control). -->
+    <label>Default</label>
+    <protected>false</protected>
+    <values>
+        <field>Days_Of_Week__c</field>
+        <value xsi:type="xsd:string">MON,TUE,WED,THU,FRI,SAT,SUN</value>
+    </values>
+    <values>
+        <field>Default_Dry_Run__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Enabled__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Lookback_Days__c</field>
+        <value xsi:type="xsd:double">90.0</value>
+    </values>
+    <values>
+        <field>Max_Poll_Attempts__c</field>
+        <value xsi:type="xsd:double">30.0</value>
+    </values>
+    <values>
+        <field>Mule_Path__c</field>
+        <value xsi:type="xsd:string">/prc-expense-import/api/v1/expense-imports</value>
+    </values>
+    <values>
+        <field>Notify_Email__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Start_Hour__c</field>
+        <value xsi:type="xsd:double">10.0</value>
+    </values>
+    <values>
+        <field>Start_Minute__c</field>
+        <value xsi:type="xsd:double">0.0</value>
+    </values>
+    <values>
+        <field>Manual_Line_Statuses__c</field>
+        <value xsi:type="xsd:string">Approved,Exported,Paid,Partially Paid</value>
+    </values>
+    <values>
+        <field>Scheduled_Line_Statuses__c</field>
+        <value xsi:type="xsd:string">Approved,Exported,Paid,Partially Paid</value>
+    </values>
+    <values>
+        <field>Show_Dry_Run__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+</CustomMetadata>

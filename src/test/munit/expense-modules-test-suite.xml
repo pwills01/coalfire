@@ -1,0 +1,1378 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     DataWeave module tests for the Emburse -> Certinia expense import.
+	     Synthetic data only (no real names, ids or amounts). Catalog IDs:
+	     DW-KEY-*, DW-SPLIT-*, FL-*, DW-MAP-*, DW-OUT-*.
+	     The fake crosswalk below is for tests only; production starts empty.
+	     ===================================================================== -->
+	<munit:config name="expense-modules-test-suite.xml" />
+
+	<!-- section DW-KEY -->
+	<munit:test name="DW-KEY-01-line-key-is-line-id-plus-allocation-key" doc:name="DW-KEY-01 line key">
+		<munit:execution>
+			<ee:transform doc:name="Key">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseKeys
+output application/java
+---
+ExpenseKeys::lineKey({ lineItemId: "L-1" }, { allocationId: "P100_1" }, { allocationKeyField: "allocationId" })]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload]" is="#[MunitTools::equalTo('L-1-P100_1')]" doc:name="Key is L-1-P100_1" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-KEY-02-report-key-open-ended-vs-monthly" doc:name="DW-KEY-02 report key">
+		<munit:execution>
+			<ee:transform doc:name="Keys">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseKeys
+output application/java
+---
+{
+	open: ExpenseKeys::reportKey("E1", "P100_1", "2026-10-19 00:00:00:000", "USD", { reportModel: "OPEN_ENDED" }),
+	monthly: ExpenseKeys::reportKey("E1", "P100_1", "2026-10-19 00:00:00:000", "USD", { reportModel: "MONTHLY" }),
+	withCcy: ExpenseKeys::reportKey("E1", "P100_1", "2026-10-19 00:00:00:000", "USD", { reportModel: "OPEN_ENDED", includeCurrencyInKey: true })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.open]" is="#[MunitTools::equalTo('EMB-E1-P100_1')]" doc:name="open-ended" />
+			<munit-tools:assert-that expression="#[payload.monthly]" is="#[MunitTools::equalTo('EMB-E1-P100_1-2026-10')]" doc:name="monthly" />
+			<munit-tools:assert-that expression="#[payload.withCcy]" is="#[MunitTools::equalTo('EMB-E1-P100_1-USD')]" doc:name="with currency" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- section DW-SPLIT -->
+	<munit:test name="DW-SPLIT-01-valid-and-invalid-split" doc:name="DW-SPLIT-01 split validity">
+		<munit:execution>
+			<ee:transform doc:name="Split">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseSplit
+output application/java
+var good = { amountSpent: 100.00, allocations: [{ amount: 60.00 }, { amount: 40.00 }] }
+var bad = { amountSpent: 100.00, allocations: [{ amount: 60.00 }, { amount: 30.00 }] }
+---
+{
+	good: ExpenseSplit::splitIsValid(good),
+	bad: ExpenseSplit::splitIsValid(bad),
+	goodParts: sizeOf(ExpenseSplit::splitLine(good))
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.good]" is="#[MunitTools::equalTo(true)]" doc:name="good split valid" />
+			<munit-tools:assert-that expression="#[payload.bad]" is="#[MunitTools::equalTo(false)]" doc:name="bad split invalid" />
+			<munit-tools:assert-that expression="#[payload.goodParts]" is="#[MunitTools::equalTo(2)]" doc:name="two parts" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- section FL -->
+	<munit:test name="FL-01-eligibility-reasons" doc:name="FL-01 eligibility reasons">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseFilters
+output application/java
+var cfg = { importLineStatus: "Approved", currencies: ["GBP", "EUR", "USD"], holdFirmPaidPersonal: true }
+var ok = { lineItemStatus: "Approved", transactionDate: "2026-10-19 00:00:00:000", amountSpent: 10, currencySpent: "USD", allocations: [{ amount: 10 }] }
+---
+{
+	ok: ExpenseFilters::evaluate(ok, cfg),
+	parent: ExpenseFilters::evaluate(ok mergeWith { parent: true }, cfg).reason,
+	notApproved: ExpenseFilters::evaluate(ok mergeWith { lineItemStatus: "Pending Approval" }, cfg).reason,
+	noAlloc: ExpenseFilters::evaluate(ok mergeWith { allocations: [] }, cfg).reason,
+	badSplit: ExpenseFilters::evaluate(ok mergeWith { allocations: [{ amount: 3 }] }, cfg).reason,
+	badCcy: ExpenseFilters::evaluate(ok mergeWith { currencySpent: "JPY" }, cfg).reason,
+	firmPaid: ExpenseFilters::evaluate(ok mergeWith { firmPaid: true }, cfg).reason,
+	zero: ExpenseFilters::evaluate(ok mergeWith { amountSpent: 0, allocations: [{ amount: 0 }] }, cfg).reason,
+	badDate: ExpenseFilters::evaluate(ok mergeWith { transactionDate: "" }, cfg).reason
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.ok]" is="#[MunitTools::nullValue()]" doc:name="ok passes" />
+			<munit-tools:assert-that expression="#[payload.parent]" is="#[MunitTools::equalTo('PARENT_LINE')]" doc:name="parent" />
+			<munit-tools:assert-that expression="#[payload.notApproved]" is="#[MunitTools::equalTo('NOT_APPROVED')]" doc:name="not approved" />
+			<munit-tools:assert-that expression="#[payload.noAlloc]" is="#[MunitTools::equalTo('NO_PROJECT_ALLOCATION')]" doc:name="no allocation" />
+			<munit-tools:assert-that expression="#[payload.badSplit]" is="#[MunitTools::equalTo('SPLIT_INVALID')]" doc:name="bad split" />
+			<munit-tools:assert-that expression="#[payload.badCcy]" is="#[MunitTools::equalTo('CURRENCY_UNSUPPORTED')]" doc:name="currency" />
+			<munit-tools:assert-that expression="#[payload.firmPaid]" is="#[MunitTools::equalTo('FILTER_UNDECIDED')]" doc:name="firm paid holds" />
+			<munit-tools:assert-that expression="#[payload.zero]" is="#[MunitTools::equalTo('AMOUNT_INVALID')]" doc:name="zero amount" />
+			<munit-tools:assert-that expression="#[payload.badDate]" is="#[MunitTools::equalTo('DATE_INVALID')]" doc:name="missing date" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="FL-02-optional-export-status-filter" doc:name="FL-02 export status filter">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseFilters
+output application/java
+var base = { importLineStatus: "Approved", currencies: ["USD"], holdFirmPaidPersonal: true }
+var line = { lineItemStatus: "Approved", exportStatus: "Exported", transactionDate: "2026-10-19 00:00:00:000", amountSpent: 10, currencySpent: "USD", allocations: [{ amount: 10 }] }
+---
+{
+	noFilter: ExpenseFilters::evaluate(line, base),
+	filteredOut: ExpenseFilters::evaluate(line, base mergeWith { exportStatuses: ["Waiting for Export"] }).reason,
+	filteredIn: ExpenseFilters::evaluate(line mergeWith { exportStatus: "Waiting for Export" }, base mergeWith { exportStatuses: ["Waiting for Export"] })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.noFilter]" is="#[MunitTools::nullValue()]" doc:name="no filter by default" />
+			<munit-tools:assert-that expression="#[payload.filteredOut]" is="#[MunitTools::equalTo('EXPORT_STATUS_NOT_ELIGIBLE')]" doc:name="excluded when not listed" />
+			<munit-tools:assert-that expression="#[payload.filteredIn]" is="#[MunitTools::nullValue()]" doc:name="passes when listed" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- section DW-MAP -->
+	<munit:test name="DW-MAP-01-maps-line-to-candidate" doc:name="DW-MAP-01 happy path mapping">
+		<munit:execution>
+			<ee:transform doc:name="Map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseMap
+output application/java
+var cfg = {
+	importLineStatus: "Approved", currencies: ["GBP", "EUR", "USD"], holdFirmPaidPersonal: true,
+	allocationKeyField: "allocationId", lineExternalIdField: "Emburse_Line_ID__c", reportModel: "OPEN_ENDED"
+}
+var fakeCrosswalk = { "PARKING": "FAKE_TYPE" }
+var line = {
+	lineItemId: "L-1", lineItemStatus: "Approved", expenseItemType: "PARKING",
+	transactionDate: "2026-10-19 00:00:00:000", amountSpent: 25.48, currencySpent: "USD",
+	description: "Test parking", businessPurpose: "Test office", parent: false, firmPaid: false, personal: false,
+	allocations: [{ allocationId: "P100_1", number: "P100", amount: 25.48, percent: 100 }],
+	udas: [{ udaName: "billables", entityValue: { code: "No", name: "No" } }]
+}
+---
+ExpenseMap::process(line, "E1", cfg, fakeCrosswalk)]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.hold]" is="#[MunitTools::nullValue()]" doc:name="not held" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.candidates)]" is="#[MunitTools::equalTo(1)]" doc:name="one candidate" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].lineKey]" is="#[MunitTools::equalTo('L-1-P100_1')]" doc:name="line key" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].reportKey]" is="#[MunitTools::equalTo('EMB-E1-P100_1')]" doc:name="report key" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].record.Emburse_Line_ID__c]" is="#[MunitTools::equalTo('L-1-P100_1')]" doc:name="external id field" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].record.pse__Amount__c]" is="#[MunitTools::equalTo(25.48)]" doc:name="amount as incurred" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].record.CurrencyIsoCode]" is="#[MunitTools::equalTo('USD')]" doc:name="currency as incurred" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].record.pse__Expense_Date__c]" is="#[MunitTools::equalTo('2026-10-19')]" doc:name="date" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].record.pse__Billable__c]" is="#[MunitTools::equalTo(false)]" doc:name="billable No" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].record.pse__Type__c]" is="#[MunitTools::equalTo('FAKE_TYPE')]" doc:name="type from fake crosswalk" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].record.pse__Description__c]" is="#[MunitTools::equalTo('Test office')]" doc:name="description is the business purpose (changed 2026-11-17, Trent Reese)" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-MAP-02-holds-unmapped-type-and-missing-owner" doc:name="DW-MAP-02 holds">
+		<munit:execution>
+			<ee:transform doc:name="Map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseMap
+output application/java
+var cfg = { importLineStatus: "Approved", currencies: ["USD"], holdFirmPaidPersonal: true, allocationKeyField: "allocationId", reportModel: "OPEN_ENDED" }
+var line = {
+	lineItemId: "L-2", lineItemStatus: "Approved", expenseItemType: "UNKNOWN_CATEGORY",
+	transactionDate: "2026-10-19 00:00:00:000", amountSpent: 5, currencySpent: "USD",
+	allocations: [{ allocationId: "P100_1", amount: 5 }]
+}
+---
+{
+	emptyCrosswalk: ExpenseMap::process(line, "E1", cfg, {}),
+	noOwner: ExpenseMap::process(line, null, cfg, { "UNKNOWN_CATEGORY": "FAKE_TYPE" })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.emptyCrosswalk.hold.reason]" is="#[MunitTools::equalTo('TYPE_UNMAPPED')]" doc:name="type unmapped" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.emptyCrosswalk.candidates)]" is="#[MunitTools::equalTo(0)]" doc:name="no candidates when held" />
+			<munit-tools:assert-that expression="#[payload.noOwner.hold.reason]" is="#[MunitTools::equalTo('RESOURCE_NOT_FOUND')]" doc:name="owner missing" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-MAP-03-split-line-two-allocations" doc:name="DW-MAP-03 two allocations">
+		<munit:execution>
+			<ee:transform doc:name="Map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseMap
+output application/java
+var cfg = { importLineStatus: "Approved", currencies: ["USD"], holdFirmPaidPersonal: true, allocationKeyField: "allocationId", reportModel: "OPEN_ENDED" }
+var line = {
+	lineItemId: "L-3", lineItemStatus: "Approved", expenseItemType: "X",
+	transactionDate: "2026-10-19 00:00:00:000", amountSpent: 100.00, currencySpent: "USD",
+	allocations: [{ allocationId: "A_1", amount: 70.00 }, { allocationId: "B_1", amount: 30.00 }]
+}
+---
+ExpenseMap::process(line, "E1", cfg, { "X": "FAKE_TYPE" })]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.candidates)]" is="#[MunitTools::equalTo(2)]" doc:name="two candidates" />
+			<munit-tools:assert-that expression="#[payload.candidates[0].lineKey]" is="#[MunitTools::equalTo('L-3-A_1')]" doc:name="first key" />
+			<munit-tools:assert-that expression="#[payload.candidates[1].lineKey]" is="#[MunitTools::equalTo('L-3-B_1')]" doc:name="second key" />
+			<munit-tools:assert-that expression="#[payload.candidates[1].record.pse__Amount__c]" is="#[MunitTools::equalTo(30.00)]" doc:name="second amount" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-MAP-04-crosswalk-values-must-be-allowed-types" doc:name="DW-MAP-04 allowed types">
+		<munit:execution>
+			<ee:transform doc:name="Map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseMap
+import mergeWith from dw::core::Objects
+output application/java
+var cfg = {
+	importLineStatus: "Approved", currencies: ["USD"], holdFirmPaidPersonal: true,
+	allocationKeyField: "allocationId", reportModel: "OPEN_ENDED",
+	allowedTypes: ["Airfare", "Miscellaneous"]
+}
+var line = {
+	lineItemId: "L-9", lineItemStatus: "Approved", expenseItemType: "PARKING",
+	transactionDate: "2026-10-19 00:00:00:000", amountSpent: 10, currencySpent: "USD",
+	allocations: [{ allocationId: "P1_1", amount: 10 }]
+}
+---
+{
+	allowed: ExpenseMap::process(line, "E1", cfg, { "PARKING": "Miscellaneous" }).hold,
+	notAllowed: ExpenseMap::process(line, "E1", cfg, { "PARKING": "Parking Lot" }).hold.reason,
+	notAllowedCandidates: sizeOf(ExpenseMap::process(line, "E1", cfg, { "PARKING": "Parking Lot" }).candidates),
+	unmappedFirst: ExpenseMap::process(line, "E1", cfg, {}).hold.reason,
+	checkOff: ExpenseMap::process(line, "E1", cfg mergeWith { allowedTypes: [] }, { "PARKING": "Parking Lot" }).hold
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.allowed]" is="#[MunitTools::nullValue()]" doc:name="allowed type passes" />
+			<munit-tools:assert-that expression="#[payload.notAllowed]" is="#[MunitTools::equalTo('TYPE_NOT_ALLOWED')]" doc:name="value outside the 17 types is held" />
+			<munit-tools:assert-that expression="#[payload.notAllowedCandidates]" is="#[MunitTools::equalTo(0)]" doc:name="never written" />
+			<munit-tools:assert-that expression="#[payload.unmappedFirst]" is="#[MunitTools::equalTo('TYPE_UNMAPPED')]" doc:name="no mapping is still TYPE_UNMAPPED" />
+			<munit-tools:assert-that expression="#[payload.checkOff]" is="#[MunitTools::nullValue()]" doc:name="empty list switches the check off" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- section DW-OUT -->
+	<munit:test name="DW-OUT-01-counts-invariant-and-watermark" doc:name="DW-OUT-01 counts invariant">
+		<munit:execution>
+			<ee:transform doc:name="Counts">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseOutcomes
+output application/java
+var outcomes = [
+	{ lineKey: "a", outcome: "CREATED" }, { lineKey: "b", outcome: "UPDATED" },
+	{ lineKey: "c", outcome: "SKIPPED_DUPLICATE" }, { lineKey: "d", outcome: "EXCLUDED", reason: "NOT_APPROVED" },
+	{ lineKey: "e", outcome: "REJECTED", reason: "TYPE_UNMAPPED" }, { lineKey: "f", outcome: "REJECTED", reason: "TYPE_UNMAPPED" },
+	{ lineKey: "g", outcome: "FAILED", reason: "CERTINIA_UNAVAILABLE" }
+]
+---
+{
+	counts: ExpenseOutcomes::counts(outcomes),
+	reasons: ExpenseOutcomes::byReason(outcomes),
+	advanceWithFailed: ExpenseOutcomes::mayAdvanceWatermark(outcomes),
+	advanceClean: ExpenseOutcomes::mayAdvanceWatermark(outcomes filter ($.outcome != "FAILED"))
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.counts.received]" is="#[MunitTools::equalTo(7)]" doc:name="received 7" />
+			<munit-tools:assert-that expression="#[payload.counts.rejected]" is="#[MunitTools::equalTo(2)]" doc:name="rejected 2" />
+			<munit-tools:assert-that expression="#[payload.counts.invariantHolds]" is="#[MunitTools::equalTo(true)]" doc:name="invariant holds" />
+			<munit-tools:assert-that expression="#[payload.reasons.TYPE_UNMAPPED]" is="#[MunitTools::equalTo(2)]" doc:name="reason count" />
+			<munit-tools:assert-that expression="#[payload.advanceWithFailed]" is="#[MunitTools::equalTo(false)]" doc:name="no advance with FAILED" />
+			<munit-tools:assert-that expression="#[payload.advanceClean]" is="#[MunitTools::equalTo(true)]" doc:name="advance when clean" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (tests for the 2026-11-17 confirmations: FL-03, FL-04, DW-MAP-05, DW-MAP-06) -->
+	<munit:test name="FL-03-status-list-sentinel-and-personal-rules" doc:name="FL-03 Trent status list, not-exported sentinel, personal">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseFilters
+output application/java
+var cfg = { importLineStatuses: ["Exported", "Paid", "Partially Paid"], currencyMode: "REIMBURSEMENT", currencies: ["GBP", "EUR", "USD"], holdFirmPaidPersonal: false, requireExported: true, excludePersonal: true } // CRTN-234/245 2026-11-24: exclusions are switches, switched on here to keep testing them
+var ok = {
+	lineItemStatus: "Paid", exportDate: "2026-10-23 10:01:13:000", transactionDate: "2026-10-19 00:00:00:000",
+	amountApproved: 10, amountSpentConverted: 10, currencySpentConverted: "USD",
+	allocations: [{ amountSpentApproved: 10 }]
+}
+---
+{
+	ok: ExpenseFilters::evaluate(ok, cfg),
+	exported: ExpenseFilters::evaluate(ok mergeWith { lineItemStatus: "Exported" }, cfg),
+	partiallyPaid: ExpenseFilters::evaluate(ok mergeWith { lineItemStatus: "Partially Paid" }, cfg),
+	approvedOnly: ExpenseFilters::evaluate(ok mergeWith { lineItemStatus: "Approved" }, cfg).reason,
+	pending: ExpenseFilters::evaluate(ok mergeWith { lineItemStatus: "Pending Approval" }, cfg).reason,
+	notExported: ExpenseFilters::evaluate(ok mergeWith { exportDate: "1900-01-01 00:00:00:000" }, cfg).reason,
+	personal: ExpenseFilters::evaluate(ok mergeWith { personal: true }, cfg).reason,
+	personalHeld: ExpenseFilters::evaluate(ok mergeWith { personal: true }, cfg mergeWith { holdFirmPaidPersonal: true }).reason,
+	firmPaidImports: ExpenseFilters::evaluate(ok mergeWith { firmPaid: true }, cfg),
+	reimbCurrency: ExpenseFilters::evaluate(ok mergeWith { currencySpentConverted: "JPY" }, cfg).reason,
+	badSplit: ExpenseFilters::evaluate(ok mergeWith { allocations: [{ amountSpentApproved: 7 }] }, cfg).reason,
+	creditRejected: ExpenseFilters::evaluate(ok mergeWith { amountApproved: -5, amountSpentConverted: -5, allocations: [{ amountSpentApproved: -5 }] }, cfg).reason
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.ok]" is="#[MunitTools::nullValue()]" doc:name="Paid passes" />
+			<munit-tools:assert-that expression="#[payload.exported]" is="#[MunitTools::nullValue()]" doc:name="Exported passes" />
+			<munit-tools:assert-that expression="#[payload.partiallyPaid]" is="#[MunitTools::nullValue()]" doc:name="Partially Paid passes" />
+			<munit-tools:assert-that expression="#[payload.approvedOnly]" is="#[MunitTools::equalTo('NOT_APPROVED')]" doc:name="Approved only is not importable" />
+			<munit-tools:assert-that expression="#[payload.pending]" is="#[MunitTools::equalTo('NOT_APPROVED')]" doc:name="pending is not importable" />
+			<munit-tools:assert-that expression="#[payload.notExported]" is="#[MunitTools::equalTo('NOT_EXPORTED')]" doc:name="1900 sentinel" />
+			<munit-tools:assert-that expression="#[payload.personal]" is="#[MunitTools::equalTo('PERSONAL')]" doc:name="personal excluded" />
+			<munit-tools:assert-that expression="#[payload.personalHeld]" is="#[MunitTools::equalTo('FILTER_UNDECIDED')]" doc:name="personal held when the hold is on" />
+			<munit-tools:assert-that expression="#[payload.firmPaidImports]" is="#[MunitTools::nullValue()]" doc:name="firm paid imports" />
+			<munit-tools:assert-that expression="#[payload.reimbCurrency]" is="#[MunitTools::equalTo('CURRENCY_UNSUPPORTED')]" doc:name="reimbursement currency checked" />
+			<munit-tools:assert-that expression="#[payload.badSplit]" is="#[MunitTools::equalTo('SPLIT_INVALID')]" doc:name="split checked against amountApproved" />
+			<munit-tools:assert-that expression="#[payload.creditRejected]" is="#[MunitTools::equalTo('AMOUNT_INVALID')]" doc:name="credit lines held, not guessed" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="FL-04-allocation-exclusions-zero-personal-internal-card" doc:name="FL-04 allocation exclusions">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseFilters
+output application/java
+var cfg = { currencyMode: "REIMBURSEMENT", internalClientNumber: "1", eltPersonIds: ["1036", "102074"], excludeZeroAmount: true, excludePersonal: true, excludeInternalCard: true } // CRTN-234/245 2026-11-24: switches on
+var card = { firmPaid: true }
+---
+{
+	zero: ExpenseFilters::evaluateAllocation(card, { amountSpentApproved: 0, clientNumber: "6664" }, "E1", cfg).reason,
+	personal: ExpenseFilters::evaluateAllocation(card, { amountSpentApproved: 5, isPersonal: true, clientNumber: "6664" }, "E1", cfg).reason,
+	internalCard: ExpenseFilters::evaluateAllocation(card, { amountSpentApproved: 5, clientNumber: "1" }, "E1", cfg).reason,
+	internalCardElt: ExpenseFilters::evaluateAllocation(card, { amountSpentApproved: 5, clientNumber: "1" }, "1036", cfg),
+	internalNotCard: ExpenseFilters::evaluateAllocation({ firmPaid: false }, { amountSpentApproved: 5, clientNumber: "1" }, "E1", cfg),
+	clientCard: ExpenseFilters::evaluateAllocation(card, { amountSpentApproved: 5, clientNumber: "6664" }, "E1", cfg),
+	numberClientNumber: ExpenseFilters::evaluateAllocation(card, { amountSpentApproved: 5, clientNumber: 1 }, "E1", cfg).reason,
+	rulesOffWithoutInternalNumber: ExpenseFilters::evaluateAllocation(card, { amountSpentApproved: 5, clientNumber: "1" }, "E1", { currencyMode: "REIMBURSEMENT" })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.zero]" is="#[MunitTools::equalTo('ZERO_AMOUNT')]" doc:name="zero amount" />
+			<munit-tools:assert-that expression="#[payload.personal]" is="#[MunitTools::equalTo('PERSONAL')]" doc:name="personal allocation" />
+			<munit-tools:assert-that expression="#[payload.internalCard]" is="#[MunitTools::equalTo('INTERNAL_CARD_SPEND')]" doc:name="internal firm-paid excluded" />
+			<munit-tools:assert-that expression="#[payload.internalCardElt]" is="#[MunitTools::nullValue()]" doc:name="ELT exception imports" />
+			<munit-tools:assert-that expression="#[payload.internalNotCard]" is="#[MunitTools::nullValue()]" doc:name="internal out-of-pocket imports" />
+			<munit-tools:assert-that expression="#[payload.clientCard]" is="#[MunitTools::nullValue()]" doc:name="client card spend imports" />
+			<munit-tools:assert-that expression="#[payload.numberClientNumber]" is="#[MunitTools::equalTo('INTERNAL_CARD_SPEND')]" doc:name="clientNumber compared as text" />
+			<munit-tools:assert-that expression="#[payload.rulesOffWithoutInternalNumber]" is="#[MunitTools::nullValue()]" doc:name="rule off when no internal number" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status filter and eligibility switches, 2026-11-24) -->
+	<munit:test name="FL-05-report-status-filter-in-dataweave" doc:name="FL-05 report status list, on, blank, missing">
+		<munit:execution>
+			<ee:transform doc:name="Filter">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { reportStatuses: ["Approved", "Multiple Statuses"] }
+var reports = [
+	{ reportId: "R1", reportStatus: "Approved", lineItemIds: ["a"] },
+	{ reportId: "R2", reportStatus: "Multiple Statuses", lineItemIds: ["b"] },
+	{ reportId: "R3", reportStatus: "Paid", lineItemIds: ["c"] },
+	{ reportId: "R4", reportStatus: "Pending Approval", lineItemIds: ["d"] },
+	{ reportId: "R5", reportStatus: "approved", lineItemIds: ["e"] },
+	{ reportId: "R6", reportStatus: "Approved", lineItemIds: [] }
+]
+---
+{
+	ids: (ExpenseImport::reportsToRead(reports, cfg) map $.reportId) joinBy ",",
+	skipped: ExpenseImport::reportsSkippedByStatus(reports, cfg),
+	blankIds: (ExpenseImport::reportsToRead(reports, { reportStatuses: [] }) map $.reportId) joinBy ",",
+	missingKeyIds: (ExpenseImport::reportsToRead(reports, {}) map $.reportId) joinBy ",",
+	edited: (ExpenseImport::reportsToRead(reports, { reportStatuses: ["Paid"] }) map $.reportId) joinBy ","
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.ids]" is="#[MunitTools::equalTo('R1,R2,R5')]" doc:name="Approved and Multiple Statuses kept, case ignored, no line ids dropped" />
+			<munit-tools:assert-that expression="#[payload.skipped]" is="#[MunitTools::equalTo(2)]" doc:name="Paid and Pending Approval skipped by status" />
+			<munit-tools:assert-that expression="#[payload.blankIds]" is="#[MunitTools::equalTo('R1,R2,R3,R4,R5')]" doc:name="blank list = no status filter" />
+			<munit-tools:assert-that expression="#[payload.missingKeyIds]" is="#[MunitTools::equalTo('R1,R2,R3,R4,R5')]" doc:name="missing list = no status filter" />
+			<munit-tools:assert-that expression="#[payload.edited]" is="#[MunitTools::equalTo('R3')]" doc:name="list can be edited" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="FL-06-exclusion-switches-default-off-and-not-exported-test" doc:name="FL-06 switches off by default, NOT_EXPORTED test">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseFilters
+output application/java
+var cfg = { importLineStatuses: ["Approved"], currencyMode: "REIMBURSEMENT", currencies: ["USD"], holdFirmPaidPersonal: false, internalClientNumber: "1", eltPersonIds: [] }
+var ok = {
+	lineItemStatus: "Approved", exportDate: "", transactionDate: "2026-10-19 00:00:00:000",
+	amountApproved: 10, amountSpentConverted: 10, currencySpentConverted: "USD",
+	allocations: [{ amountSpentApproved: 10 }]
+}
+var noExportKey = ok - "exportDate"
+---
+{
+	approvedNotExported: ExpenseFilters::evaluate(ok, cfg),
+	missingExportDate: ExpenseFilters::evaluate(noExportKey, cfg),
+	gateEmpty: ExpenseFilters::evaluate(ok, cfg mergeWith { requireExported: true }).reason,
+	gateMissing: ExpenseFilters::evaluate(noExportKey, cfg mergeWith { requireExported: true }).reason,
+	gate1900: ExpenseFilters::evaluate(ok mergeWith { exportDate: "1900-01-01 00:00:00:000" }, cfg mergeWith { requireExported: true }).reason,
+	gateExported: ExpenseFilters::evaluate(ok mergeWith { exportDate: "2026-10-23 10:01:13:000" }, cfg mergeWith { requireExported: true }),
+	personalImports: ExpenseFilters::evaluate(ok mergeWith { personal: true }, cfg),
+	personalSwitchOn: ExpenseFilters::evaluate(ok mergeWith { personal: true }, cfg mergeWith { excludePersonal: true }).reason,
+	zeroImports: ExpenseFilters::evaluateAllocation({ firmPaid: false }, { amountSpentApproved: 0, clientNumber: "6664" }, "E1", cfg),
+	zeroSwitchOn: ExpenseFilters::evaluateAllocation({ firmPaid: false }, { amountSpentApproved: 0, clientNumber: "6664" }, "E1", cfg mergeWith { excludeZeroAmount: true }).reason,
+	personalAllocImports: ExpenseFilters::evaluateAllocation({ firmPaid: false }, { amountSpentApproved: 5, isPersonal: true, clientNumber: "6664" }, "E1", cfg),
+	internalCardImports: ExpenseFilters::evaluateAllocation({ firmPaid: true }, { amountSpentApproved: 5, clientNumber: "1" }, "E1", cfg),
+	internalCardSwitchOn: ExpenseFilters::evaluateAllocation({ firmPaid: true }, { amountSpentApproved: 5, clientNumber: "1" }, "E1", cfg mergeWith { excludeInternalCard: true }).reason
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.approvedNotExported]" is="#[MunitTools::nullValue()]" doc:name="Approved line with empty export date imports" />
+			<munit-tools:assert-that expression="#[payload.missingExportDate]" is="#[MunitTools::nullValue()]" doc:name="Approved line without export date key imports" />
+			<munit-tools:assert-that expression="#[payload.gateEmpty]" is="#[MunitTools::equalTo('NOT_EXPORTED')]" doc:name="gate on: empty export date is NOT_EXPORTED" />
+			<munit-tools:assert-that expression="#[payload.gateMissing]" is="#[MunitTools::equalTo('NOT_EXPORTED')]" doc:name="gate on: missing export date is NOT_EXPORTED" />
+			<munit-tools:assert-that expression="#[payload.gate1900]" is="#[MunitTools::equalTo('NOT_EXPORTED')]" doc:name="gate on: 1900 placeholder is NOT_EXPORTED" />
+			<munit-tools:assert-that expression="#[payload.gateExported]" is="#[MunitTools::nullValue()]" doc:name="gate on: exported line passes" />
+			<munit-tools:assert-that expression="#[payload.personalImports]" is="#[MunitTools::nullValue()]" doc:name="personal line imports by default" />
+			<munit-tools:assert-that expression="#[payload.personalSwitchOn]" is="#[MunitTools::equalTo('PERSONAL')]" doc:name="personal excluded when the switch is on" />
+			<munit-tools:assert-that expression="#[payload.zeroImports]" is="#[MunitTools::nullValue()]" doc:name="zero allocation imports by default" />
+			<munit-tools:assert-that expression="#[payload.zeroSwitchOn]" is="#[MunitTools::equalTo('ZERO_AMOUNT')]" doc:name="zero excluded when the switch is on" />
+			<munit-tools:assert-that expression="#[payload.personalAllocImports]" is="#[MunitTools::nullValue()]" doc:name="personal allocation imports by default" />
+			<munit-tools:assert-that expression="#[payload.internalCardImports]" is="#[MunitTools::nullValue()]" doc:name="internal card spend imports by default" />
+			<munit-tools:assert-that expression="#[payload.internalCardSwitchOn]" is="#[MunitTools::equalTo('INTERNAL_CARD_SPEND')]" doc:name="internal card excluded when the switch is on" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status filter and eligibility switches, 2026-11-24) -->
+
+	<munit:test name="DW-MAP-05-reimbursement-mode-flags-and-display-name-crosswalk" doc:name="DW-MAP-05 Trent mapping">
+		<munit:execution>
+			<ee:transform doc:name="Map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseMap
+output application/java
+var cfg = {
+	importLineStatuses: ["Exported", "Paid", "Partially Paid"], currencies: ["GBP", "EUR", "USD"], holdFirmPaidPersonal: false, requireExported: true, excludePersonal: true, excludeZeroAmount: true, excludeInternalCard: true,
+	currencyMode: "REIMBURSEMENT", internalClientNumber: "1", eltPersonIds: [], holdMissingBillable: true, mapNonReimbursable: true,
+	allocationKeyField: "number", lineExternalIdField: "Emburse_Line_ID__c", reportModel: "OPEN_ENDED"
+}
+var crosswalk = { "Hotel - Lodging": "FAKE_LODGING" }
+var billableYes = [{ udaName: "billables", entityValue: { code: "Yes", name: "Yes" } }]
+var line = {
+	lineItemId: "L-7", lineItemStatus: "Paid", exportDate: "2026-10-23 10:01:13:000", expenseItemType: "HTLLODGE", expenseItemTypeDisplayName: "Hotel - Lodging",
+	transactionDate: "2026-10-19 00:00:00:000", amountSpent: 100, currencySpent: "GBP",
+	amountApproved: 130, amountSpentConverted: 130, currencySpentConverted: "USD",
+	businessPurpose: "  Client   onsite  ", description: "System text", firmPaid: true, personal: false,
+	allocations: [{ allocationId: "91028_6664", number: "91028", clientNumber: "6664", amount: 100, amountSpentApproved: 130 }],
+	udas: billableYes
+}
+var internalLine = line mergeWith { lineItemId: "L-8", allocations: [{ allocationId: "7_1", number: "7", clientNumber: "1", amount: 100, amountSpentApproved: 130 }], firmPaid: false }
+var noUda = line mergeWith { lineItemId: "L-9", udas: [] }
+---
+{
+	client: ExpenseMap::process(line, "100147", cfg, crosswalk),
+	internal: ExpenseMap::process(internalLine, "100147", cfg, crosswalk),
+	missingBillable: ExpenseMap::process(noUda, "100147", cfg, crosswalk),
+	byCode: ExpenseMap::process(line mergeWith { expenseItemTypeDisplayName: null }, "100147", cfg, { "HTLLODGE": "FAKE_BY_CODE" })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.client.hold]" is="#[MunitTools::nullValue()]" doc:name="client line not held" />
+			<munit-tools:assert-that expression="#[payload.client.candidates[0].lineKey]" is="#[MunitTools::equalTo('L-7-91028')]" doc:name="line key uses the SPP project number" />
+			<munit-tools:assert-that expression="#[payload.client.candidates[0].record.pse__Amount__c]" is="#[MunitTools::equalTo(130)]" doc:name="amount = amountSpentApproved" />
+			<munit-tools:assert-that expression="#[payload.client.candidates[0].record.CurrencyIsoCode]" is="#[MunitTools::equalTo('USD')]" doc:name="currency = currencySpentConverted" />
+			<munit-tools:assert-that expression="#[payload.client.candidates[0].record.pse__Billable__c]" is="#[MunitTools::equalTo(true)]" doc:name="client + Yes = billable" />
+			<munit-tools:assert-that expression="#[payload.client.candidates[0].record.pse__Non_Reimbursible__c]" is="#[MunitTools::equalTo(true)]" doc:name="firmPaid = non-reimbursable" />
+			<munit-tools:assert-that expression="#[payload.client.candidates[0].record.pse__Type__c]" is="#[MunitTools::equalTo('FAKE_LODGING')]" doc:name="type by display name" />
+			<munit-tools:assert-that expression="#[payload.client.candidates[0].record.pse__Description__c]" is="#[MunitTools::equalTo('Client onsite')]" doc:name="description cleaned" />
+			<munit-tools:assert-that expression="#[payload.internal.candidates[0].record.pse__Billable__c]" is="#[MunitTools::equalTo(false)]" doc:name="internal is never billable" />
+			<munit-tools:assert-that expression="#[payload.internal.candidates[0].record.pse__Non_Reimbursible__c]" is="#[MunitTools::equalTo(false)]" doc:name="non-reimbursable false is written" />
+			<munit-tools:assert-that expression="#[payload.missingBillable.hold.reason]" is="#[MunitTools::equalTo('BILLABLE_FLAG_MISSING')]" doc:name="client line without billables UDA is held" />
+			<munit-tools:assert-that expression="#[payload.byCode.candidates[0].record.pse__Type__c]" is="#[MunitTools::equalTo('FAKE_BY_CODE')]" doc:name="falls back to the type code" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-MAP-06-allocation-holds-reach-the-run-counts" doc:name="DW-MAP-06 allocation exclusions counted">
+		<munit:execution>
+			<ee:transform doc:name="Prepare">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+import modules::ExpenseOutcomes
+output application/java
+var cfg = {
+	importLineStatuses: ["Paid"], currencies: ["USD"], holdFirmPaidPersonal: false, currencyMode: "REIMBURSEMENT", requireExported: true, excludePersonal: true, excludeZeroAmount: true, excludeInternalCard: true,
+	internalClientNumber: "1", eltPersonIds: [], holdMissingBillable: false, allocationKeyField: "number", reportModel: "OPEN_ENDED", lineExternalIdField: "Emburse_Line_ID__c"
+}
+var report = {
+	reportId: "R1", reportOwner: { uniquePersonId: "E1" },
+	lineItems: [{
+		lineItemId: "S1", lineItemStatus: "Paid", exportDate: "2026-10-23 10:01:13:000", expenseItemTypeDisplayName: "Parking", transactionDate: "2026-10-19 00:00:00:000",
+		amountApproved: 30, amountSpentConverted: 30, currencySpentConverted: "USD", firmPaid: false,
+		allocations: [
+			{ number: "100", clientNumber: "6664", amountSpentApproved: 30 },
+			{ number: "200", clientNumber: "6664", amountSpentApproved: 0 }
+		]
+	}]
+}
+var prepared = ExpenseImport::prepare([report], cfg, { "Parking": "FAKE" })
+---
+{
+	holds: prepared.holds,
+	candidates: sizeOf(prepared.candidates),
+	counts: ExpenseOutcomes::counts(prepared.holds ++ (prepared.candidates map (c) -> { lineKey: c.lineKey, outcome: "CREATED", reason: null }))
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.holds)]" is="#[MunitTools::equalTo(1)]" doc:name="one allocation excluded" />
+			<munit-tools:assert-that expression="#[payload.holds[0].reason]" is="#[MunitTools::equalTo('ZERO_AMOUNT')]" doc:name="zero amount reason" />
+			<munit-tools:assert-that expression="#[payload.holds[0].lineKey]" is="#[MunitTools::equalTo('S1-200')]" doc:name="excluded allocation key" />
+			<munit-tools:assert-that expression="#[payload.candidates]" is="#[MunitTools::equalTo(1)]" doc:name="other allocation continues" />
+			<munit-tools:assert-that expression="#[payload.counts.invariantHolds]" is="#[MunitTools::equalTo(true)]" doc:name="invariant holds" />
+			<munit-tools:assert-that expression="#[payload.counts.excluded]" is="#[MunitTools::equalTo(1)]" doc:name="excluded counted" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (tests for the 2026-11-17 confirmations) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (test DW-MAP-07, report number, 2026-11-17) -->
+	<munit:test name="DW-MAP-07-report-number-reaches-the-report-record" doc:name="DW-MAP-07 Emburse report number on the Certinia report">
+		<munit:execution>
+			<ee:transform doc:name="Map and build report records">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseImport
+output application/java
+var cfg = {
+	importLineStatuses: ["Paid"], currencies: ["USD"], holdFirmPaidPersonal: false, currencyMode: "REIMBURSEMENT", requireExported: true, excludePersonal: true, excludeZeroAmount: true, excludeInternalCard: true,
+	internalClientNumber: "1", eltPersonIds: [], holdMissingBillable: false, allocationKeyField: "number", reportModel: "OPEN_ENDED",
+	lineExternalIdField: "Emburse_Line_ID__c", reportExternalIdField: "Emburse_Report_ID__c", reportNumberField: "Emburse_Report_Number__c", recipe: "DRAFT"
+}
+fun lineOf(id) = {
+	lineItemId: id, lineItemStatus: "Paid", exportDate: "2026-10-23 10:01:13:000", expenseItemTypeDisplayName: "Parking", transactionDate: "2026-10-19 00:00:00:000",
+	amountApproved: 30, amountSpentConverted: 30, currencySpentConverted: "USD", firmPaid: false,
+	allocations: [{ number: "100", clientNumber: "6664", amountSpentApproved: 30 }]
+}
+var reports = [
+	{ reportId: "PR0000002", reportOwner: { uniquePersonId: "E1" }, lineItems: [lineOf("L1")] },
+	{ reportId: "PR0000001", reportOwner: { uniquePersonId: "E1" }, lineItems: [lineOf("L2"), lineOf("L3")] }
+]
+var prepared = ExpenseImport::prepare(reports, cfg, { "Parking": "Miscellaneous" })
+var ready = prepared.candidates map (c) -> { lineKey: c.lineKey, reportKey: c.reportKey, reportNumber: c.reportNumber, record: c.record, resourceId: "RES", projectId: "PRJ", assignmentId: null }
+---
+{
+	candidateNumbers: prepared.candidates map $.reportNumber,
+	withField: ExpenseImport::reportRecords(ready, cfg),
+	withoutField: ExpenseImport::reportRecords(ready, cfg - "reportNumberField"),
+	blankField: ExpenseImport::reportRecords(ready, cfg mergeWith { reportNumberField: "" })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.candidateNumbers)]" is="#[MunitTools::equalTo(3)]" doc:name="three candidates" />
+			<munit-tools:assert-that expression="#[payload.candidateNumbers[0]]" is="#[MunitTools::equalTo('PR0000002')]" doc:name="candidate carries its Emburse report number" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.withField)]" is="#[MunitTools::equalTo(1)]" doc:name="one Certinia report for owner and project" />
+			<munit-tools:assert-that expression="#[payload.withField[0].Emburse_Report_Number__c]" is="#[MunitTools::equalTo('PR0000001, PR0000002')]" doc:name="distinct sorted report numbers" />
+			<munit-tools:assert-that expression="#[payload.withField[0].Emburse_Report_ID__c]" is="#[MunitTools::equalTo('EMB-E1-100')]" doc:name="report key unchanged" />
+			<munit-tools:assert-that expression="#[payload.withoutField[0].Emburse_Report_Number__c]" is="#[MunitTools::nullValue()]" doc:name="field not configured, not written" />
+			<munit-tools:assert-that expression="#[payload.blankField[0].Emburse_Report_Number__c]" is="#[MunitTools::nullValue()]" doc:name="blank field name, not written" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (test DW-MAP-07, report number, 2026-11-17) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2: report key, report name, targeted run, request fields, 2026-11-24) -->
+	<munit:test name="DW-MAP-08-one-certinia-report-per-emburse-report" doc:name="DW-MAP-08 report key = Emburse report id, Name = reportName">
+		<munit:execution>
+			<ee:transform doc:name="Map and build report records">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseImport
+output application/java
+var base = {
+	importLineStatuses: ["Approved"], currencies: ["USD"], holdFirmPaidPersonal: false, currencyMode: "REIMBURSEMENT",
+	internalClientNumber: "1", eltPersonIds: [], holdMissingBillable: false, allocationKeyField: "number",
+	lineExternalIdField: "Emburse_Line_ID__c", reportExternalIdField: "Emburse_Report_ID__c", reportNumberField: "", recipe: "DRAFT"
+}
+var cfgNew = base mergeWith { reportModel: "PER_EMBURSE_REPORT" }
+var cfgOld = base mergeWith { reportModel: "OPEN_ENDED" }
+fun lineOf(id, project) = {
+	lineItemId: id, lineItemStatus: "Approved", exportDate: "", expenseItemTypeDisplayName: "Parking", transactionDate: "2026-10-19 00:00:00:000",
+	amountApproved: 30, amountSpentConverted: 30, currencySpentConverted: "USD", firmPaid: false,
+	allocations: [{ number: project, clientNumber: "6664", amountSpentApproved: 30 }]
+}
+var reports = [
+	{ reportId: "PR0053897312", reportName: "Bellevue Office - October 2026", reportOwner: { uniquePersonId: "E1" }, lineItems: [lineOf("L1", "100"), lineOf("L2", "200")] },
+	{ reportId: "PR0053897313", reportName: "  Trip   to St. Louis ", reportOwner: { uniquePersonId: "E1" }, lineItems: [lineOf("L3", "100")] },
+	{ reportId: "PR0053897314", reportOwner: { uniquePersonId: "E1" }, lineItems: [lineOf("L4", "100")] }
+]
+fun readyOf(cfg) = do {
+	var prepared = ExpenseImport::prepare(reports, cfg, { "Parking": "Miscellaneous" })
+	---
+	prepared.candidates map (c) -> { lineKey: c.lineKey, reportKey: c.reportKey, reportName: c.reportName, reportNumber: c.reportNumber, record: c.record, resourceId: "RES", projectId: "PRJ", assignmentId: "ASG" }
+}
+---
+{
+	newKeys: (readyOf(cfgNew) map ((r) -> r.reportKey as String)) joinBy ",",
+	newRecords: ExpenseImport::reportRecords(readyOf(cfgNew), cfgNew),
+	oldKeys: (readyOf(cfgOld) map ((r) -> r.reportKey as String)) joinBy ",",
+	oldRecords: ExpenseImport::reportRecords(readyOf(cfgOld), cfgOld),
+	lineKeys: (readyOf(cfgNew) map ((r) -> r.lineKey as String)) joinBy ","
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.newKeys]" is="#[MunitTools::equalTo('PR0053897312,PR0053897312-200,PR0053897313,PR0053897314')]" doc:name="report key is the Emburse report id; only the second project of a multi-project report gets -projectKey" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.newRecords)]" is="#[MunitTools::equalTo(4)]" doc:name="four Certinia reports: PR...312 spans two projects, the others one" />
+			<munit-tools:assert-that expression="#[payload.newRecords[0].Emburse_Report_ID__c]" is="#[MunitTools::equalTo('PR0053897312')]" doc:name="Emburse_Report_ID__c = report id" />
+			<munit-tools:assert-that expression="#[payload.newRecords[0].Name]" is="#[MunitTools::equalTo('Bellevue Office - October 2026')]" doc:name="Name = reportName" />
+			<munit-tools:assert-that expression="#[payload.newRecords[1].Name]" is="#[MunitTools::equalTo('Bellevue Office - October 2026')]" doc:name="split report keeps the same Name" />
+			<munit-tools:assert-that expression="#[payload.newRecords[2].Name]" is="#[MunitTools::equalTo('Trip to St. Louis')]" doc:name="reportName cleaned" />
+			<munit-tools:assert-that expression="#[payload.newRecords[3].Name]" is="#[MunitTools::equalTo('PR0053897314')]" doc:name="no reportName: the key is the Name" />
+			<munit-tools:assert-that expression="#[payload.newRecords[0].pse__Project__c]" is="#[MunitTools::notNullValue()]" doc:name="Project on the report (Q-95, 2026-11-25: Certinia refuses a report without one)" />
+			<munit-tools:assert-that expression="#[payload.newRecords[0].pse__Assignment__c]" is="#[MunitTools::notNullValue()]" doc:name="Assignment on the report (first line's)" />
+			<munit-tools:assert-that expression="#[payload.newRecords[0].pse__Resource__c]" is="#[MunitTools::equalTo('RES')]" doc:name="Resource stays" />
+			<munit-tools:assert-that expression="#[payload.oldKeys]" is="#[MunitTools::equalTo('EMB-E1-100,EMB-E1-200,EMB-E1-100,EMB-E1-100')]" doc:name="older model keeps its key" />
+			<munit-tools:assert-that expression="#[payload.oldRecords[0].Name]" is="#[MunitTools::equalTo('EMB-E1-100')]" doc:name="older model: Name = key" />
+			<munit-tools:assert-that expression="#[payload.oldRecords[0].pse__Project__c]" is="#[MunitTools::equalTo('PRJ')]" doc:name="older model: Project on the report" />
+			<munit-tools:assert-that expression="#[payload.lineKeys]" is="#[MunitTools::equalTo('L1-100,L2-200,L3-100,L4-100')]" doc:name="line key unchanged: lineItemId-allocation number" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-MAP-09-targeted-run-filters-and-counts" doc:name="DW-MAP-09 employee and project filters, reportsToRead by report id">
+		<munit:execution>
+			<ee:transform doc:name="Filter">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::ExpenseImport
+import modules::ExpenseOutcomes
+output application/java
+var base = {
+	importLineStatuses: ["Approved"], currencies: ["USD"], holdFirmPaidPersonal: false, currencyMode: "REIMBURSEMENT",
+	internalClientNumber: "1", eltPersonIds: [], holdMissingBillable: false, allocationKeyField: "number",
+	lineExternalIdField: "Emburse_Line_ID__c", reportExternalIdField: "Emburse_Report_ID__c", reportModel: "PER_EMBURSE_REPORT", reportStatuses: ["Approved"]
+}
+fun lineOf(id, project) = {
+	lineItemId: id, lineItemStatus: "Approved", exportDate: "", expenseItemTypeDisplayName: "Parking", transactionDate: "2026-10-19 00:00:00:000",
+	amountApproved: 30, amountSpentConverted: 30, currencySpentConverted: "USD", firmPaid: false,
+	allocations: [{ allocationId: project ++ "_1", number: project, clientNumber: "6664", amountSpentApproved: 30 }]
+}
+var reports = [
+	{ reportId: "R1", reportOwner: { uniquePersonId: "E1" }, lineItems: [lineOf("A", "100"), lineOf("B", "200")] },
+	{ reportId: "R2", reportOwner: { uniquePersonId: "E2" }, lineItems: [lineOf("C", "100")] }
+]
+var xw = { "Parking": "Miscellaneous" }
+var none = ExpenseImport::prepare(reports, base, xw)
+var emp = ExpenseImport::prepare(reports, base mergeWith { employeeIds: ["E2"] }, xw)
+var proj = ExpenseImport::prepare(reports, base mergeWith { projectKeys: ["200"] }, xw)
+var ms = ExpenseImport::prepare(reports, base mergeWith { milestoneKeys: ["100_1"], allocationKeyField: "number", milestoneKeyField: "allocationId" }, xw)
+var mixed = [{ reportId: "R1", reportStatus: "Approved", lineItemIds: ["a"] }, { reportId: "R2", reportStatus: "Paid", lineItemIds: [] }]
+---
+{
+	noneCandidates: sizeOf(none.candidates), noneHolds: sizeOf(none.holds),
+	empCandidates: (emp.candidates map ((c) -> c.lineKey as String)) joinBy ",",
+	empHolds: (emp.holds map ((h) -> (h.lineKey as String) ++ ":" ++ (h.reason as String))) joinBy ",",
+	projCandidates: (proj.candidates map ((c) -> c.lineKey as String)) joinBy ",",
+	projHolds: (proj.holds map ((h) -> (h.lineKey as String) ++ ":" ++ (h.reason as String))) joinBy ",",
+	msCandidates: (ms.candidates map ((c) -> c.lineKey as String)) joinBy ",",
+	msHolds: (ms.holds map ((h) -> (h.lineKey as String) ++ ":" ++ (h.reason as String))) joinBy ",",
+	byStatus: (ExpenseImport::reportsToRead(mixed, { reportStatuses: ["Approved"] }) map ((r) -> r.reportId as String)) joinBy ",",
+	byReportId: (ExpenseImport::reportsToRead(mixed, { reportStatuses: ["Approved"], reportIds: ["R2"] }) map ((r) -> r.reportId as String)) joinBy ",",
+	skippedByReportId: ExpenseImport::reportsSkippedByStatus(mixed, { reportStatuses: ["Approved"], reportIds: ["R2"] }),
+	counts: ExpenseOutcomes::counts([{ outcome: "CREATED" }, { outcome: "ADJUSTED" }, { outcome: "EXCLUDED" }])
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.noneCandidates]" is="#[MunitTools::equalTo(3)]" doc:name="no filters: all three lines" />
+			<munit-tools:assert-that expression="#[payload.noneHolds]" is="#[MunitTools::equalTo(0)]" doc:name="no filters: no holds" />
+			<munit-tools:assert-that expression="#[payload.empCandidates]" is="#[MunitTools::equalTo('C-100')]" doc:name="employee filter keeps only E2" />
+			<munit-tools:assert-that expression="#[payload.empHolds]" is="#[MunitTools::equalTo('A:EMPLOYEE_FILTER,B:EMPLOYEE_FILTER')]" doc:name="other owners counted EXCLUDED EMPLOYEE_FILTER" />
+			<munit-tools:assert-that expression="#[payload.projCandidates]" is="#[MunitTools::equalTo('B-200')]" doc:name="project filter keeps only project 200" />
+			<munit-tools:assert-that expression="#[payload.projHolds]" is="#[MunitTools::equalTo('A-100:PROJECT_FILTER,C-100:PROJECT_FILTER')]" doc:name="other projects counted EXCLUDED PROJECT_FILTER" />
+			<munit-tools:assert-that expression="#[payload.msCandidates]" is="#[MunitTools::equalTo('A-100,C-100')]" doc:name="milestone filter keeps allocation 100_1" />
+			<munit-tools:assert-that expression="#[payload.msHolds]" is="#[MunitTools::equalTo('B-200:MILESTONE_FILTER')]" doc:name="other milestones counted EXCLUDED MILESTONE_FILTER" />
+			<munit-tools:assert-that expression="#[payload.byStatus]" is="#[MunitTools::equalTo('R1')]" doc:name="status filter applies to a normal run" />
+			<munit-tools:assert-that expression="#[payload.byReportId]" is="#[MunitTools::equalTo('R1,R2')]" doc:name="run by report id: no status filter and no lineItemIds test" />
+			<munit-tools:assert-that expression="#[payload.skippedByReportId]" is="#[MunitTools::equalTo(0)]" doc:name="run by report id skips nothing by status" />
+			<munit-tools:assert-that expression="#[payload.counts.adjusted]" is="#[MunitTools::equalTo(1)]" doc:name="ADJUSTED is counted" />
+			<munit-tools:assert-that expression="#[payload.counts.invariantHolds]" is="#[MunitTools::equalTo(true)]" doc:name="invariant includes adjusted" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-MAP-10-request-fields-from-the-salesforce-trigger" doc:name="DW-MAP-10 request validation: reportIds, filters, trigger, requestedBy">
+		<munit:execution>
+			<ee:transform doc:name="Validate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+{
+	byReport: ExpenseImport::validateRequest({ reportIds: [" pr0053897312 ", "PR0053897312", "PR0053897313"], requestedBy: "005iW000000dsuzQAA" }, true, 90),
+	standard: ExpenseImport::validateRequest({ trigger: "SCHEDULED", employeeIds: ["201016"], projectKeys: ["19104"] }, true, 90),
+	empty: ExpenseImport::validateRequest(null, true, 90),
+	badId: ExpenseImport::validateRequest({ reportIds: ["PR00; DROP"] }, true, 90).invalid,
+	tooMany: ExpenseImport::validateRequest({ reportIds: (1 to 21) map ("PR" ++ $) }, true, 90).invalid,
+	notList: ExpenseImport::validateRequest({ reportIds: "PR1" }, true, 90).invalid,
+	badTrigger: ExpenseImport::validateRequest({ trigger: "WHENEVER" }, true, 90).invalid,
+	badUser: ExpenseImport::validateRequest({ requestedBy: "john.smith@example.com" }, true, 90).invalid,
+	badEmployee: ExpenseImport::validateRequest({ employeeIds: ["a b"] }, true, 90).invalid,
+	withMilestones: ExpenseImport::validateRequest({ milestoneKeys: [" 65556_1 ", "65556_2"], lineStatuses: ["Approved", " Partially Paid "] }, true, 90),
+	badMilestone: ExpenseImport::validateRequest({ milestoneKeys: ["a b"] }, true, 90).invalid,
+	badStatus: ExpenseImport::validateRequest({ lineStatuses: ["Paid; DROP"] }, true, 90).invalid
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.byReport.invalid]" is="#[MunitTools::nullValue()]" doc:name="valid by-report request" />
+			<munit-tools:assert-that expression="#[payload.byReport.reportIds[0]]" is="#[MunitTools::equalTo('PR0053897312')]" doc:name="id trimmed and upper-cased" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.byReport.reportIds)]" is="#[MunitTools::equalTo(2)]" doc:name="duplicate removed" />
+			<munit-tools:assert-that expression="#[payload.byReport.trigger]" is="#[MunitTools::equalTo('MANUAL_BY_REPORT')]" doc:name="trigger defaults to MANUAL_BY_REPORT" />
+			<munit-tools:assert-that expression="#[payload.standard.trigger]" is="#[MunitTools::equalTo('SCHEDULED')]" doc:name="explicit trigger kept" />
+			<munit-tools:assert-that expression="#[payload.standard.employeeIds[0]]" is="#[MunitTools::equalTo('201016')]" doc:name="employee ids kept" />
+			<munit-tools:assert-that expression="#[payload.empty.trigger]" is="#[MunitTools::equalTo('MANUAL_STANDARD')]" doc:name="trigger defaults to MANUAL_STANDARD" />
+			<munit-tools:assert-that expression="#[payload.empty.lookbackDays]" is="#[MunitTools::equalTo(90)]" doc:name="lookback default passed in" />
+			<munit-tools:assert-that expression="#[payload.badId]" is="#[MunitTools::notNullValue()]" doc:name="unsafe report id refused" />
+			<munit-tools:assert-that expression="#[payload.tooMany]" is="#[MunitTools::notNullValue()]" doc:name="more than 20 report ids refused" />
+			<munit-tools:assert-that expression="#[payload.notList]" is="#[MunitTools::notNullValue()]" doc:name="report ids must be a list" />
+			<munit-tools:assert-that expression="#[payload.badTrigger]" is="#[MunitTools::notNullValue()]" doc:name="unknown trigger refused" />
+			<munit-tools:assert-that expression="#[payload.badUser]" is="#[MunitTools::notNullValue()]" doc:name="an e-mail is not accepted as requestedBy" />
+			<munit-tools:assert-that expression="#[payload.badEmployee]" is="#[MunitTools::notNullValue()]" doc:name="unsafe employee id refused" />
+			<munit-tools:assert-that expression="#[payload.withMilestones.invalid]" is="#[MunitTools::nullValue()]" doc:name="milestone keys and line statuses accepted" />
+			<munit-tools:assert-that expression="#[payload.withMilestones.milestoneKeys[0]]" is="#[MunitTools::equalTo('65556_1')]" doc:name="milestone key trimmed" />
+			<munit-tools:assert-that expression="#[payload.withMilestones.lineStatuses[1]]" is="#[MunitTools::equalTo('Partially Paid')]" doc:name="status trimmed, blanks inside kept" />
+			<munit-tools:assert-that expression="#[payload.badMilestone]" is="#[MunitTools::notNullValue()]" doc:name="unsafe milestone key refused" />
+			<munit-tools:assert-that expression="#[payload.badStatus]" is="#[MunitTools::notNullValue()]" doc:name="unsafe status refused" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2: report key, report name, targeted run, request fields, 2026-11-24) -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b: reopen, add lines, re-approve, 2026-11-24) -->
+	<munit:test name="DW-REOPEN-01-plan-unlock-and-block-invoiced" doc:name="DW-REOPEN-01 reopen plan: unlock approved report, block invoiced report, leave new report">
+		<munit:execution>
+			<ee:transform doc:name="Plan">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { reportExternalIdField: "Emburse_Report_ID__c", recipe: "REOPEN_ADD_REAPPROVE" }
+var ready = [
+	{ lineKey: "L1-1", reportKey: "R1" },
+	{ lineKey: "L2-1", reportKey: "R2" },
+	{ lineKey: "L3-1", reportKey: "R3" }
+]
+var existing = [
+	{ Id: "a1", Emburse_Report_ID__c: "R1", pse__Status__c: "Approved", pse__Approved__c: true, pse__Include_In_Financials__c: true },
+	{ Id: "a2", Emburse_Report_ID__c: "R2", pse__Status__c: "Approved", pse__Approved__c: true, pse__Include_In_Financials__c: true }
+]
+---
+{
+	isReopen: ExpenseImport::isReopen(cfg),
+	notReopen: ExpenseImport::isReopen({ recipe: "DRAFT" }),
+	plan: ExpenseImport::reopenPlan(ready, existing, [{ pse__Expense_Report__c: "a2" }], cfg),
+	draftOnly: ExpenseImport::reopenPlan([{ lineKey: "L9-1", reportKey: "R9" }], [{ Id: "a9", Emburse_Report_ID__c: "R9", pse__Status__c: "Draft", pse__Approved__c: false }], [], cfg)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.isReopen]" is="#[MunitTools::equalTo(true)]" doc:name="recipe recognised" />
+			<munit-tools:assert-that expression="#[payload.notReopen]" is="#[MunitTools::equalTo(false)]" doc:name="DRAFT is not the reopen recipe" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.plan.ready)]" is="#[MunitTools::equalTo(2)]" doc:name="invoiced report line is not written" />
+			<munit-tools:assert-that expression="#[payload.plan.rejected[0].lineKey]" is="#[MunitTools::equalTo('L2-1')]" doc:name="rejected line is the invoiced one" />
+			<munit-tools:assert-that expression="#[payload.plan.rejected[0].reason]" is="#[MunitTools::equalTo('REPORT_LOCKED')]" doc:name="reason REPORT_LOCKED" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.plan.reopen)]" is="#[MunitTools::equalTo(1)]" doc:name="only the approved, not invoiced report is unlocked" />
+			<munit-tools:assert-that expression="#[payload.plan.reopen[0].Emburse_Report_ID__c]" is="#[MunitTools::equalTo('R1')]" doc:name="unlock targets R1" />
+			<munit-tools:assert-that expression="#[payload.plan.reopen[0].pse__Status__c]" is="#[MunitTools::equalTo('Draft')]" doc:name="status Draft" />
+			<munit-tools:assert-that expression="#[payload.plan.reopen[0].pse__Submitted__c]" is="#[MunitTools::equalTo(false)]" doc:name="submitted false" />
+			<munit-tools:assert-that expression="#[payload.plan.reopen[0].pse__Approved__c]" is="#[MunitTools::equalTo(false)]" doc:name="approved false" />
+			<munit-tools:assert-that expression="#[payload.plan.reopen[0].pse__Include_In_Financials__c]" is="#[MunitTools::equalTo(false)]" doc:name="include in financials false" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.draftOnly.reopen)]" is="#[MunitTools::equalTo(0)]" doc:name="a Draft report needs no unlock" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-REOPEN-02-unlock-failure-and-relock" doc:name="DW-REOPEN-02 unlock failure rejects the lines; re-approve covers every written report; failed re-approve is reported">
+		<munit:execution>
+			<ee:transform doc:name="Steps">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { reportExternalIdField: "Emburse_Report_ID__c", recipe: "REOPEN_ADD_REAPPROVE" }
+var ready = [ { lineKey: "L1-1", reportKey: "R1" }, { lineKey: "L3-1", reportKey: "R3" }, { lineKey: "L3-2", reportKey: "R3" } ]
+---
+{
+	afterUnlock: ExpenseImport::afterUnlock(ready, [{ key: "R1", successful: false }]),
+	relock: ExpenseImport::relockRecords(ready, [{ key: "R1", successful: true }, { key: "R3", successful: true }], cfg),
+	relockOneFailedUpsert: ExpenseImport::relockRecords(ready, [{ key: "R1", successful: false }, { key: "R3", successful: true }], cfg),
+	leftDraft: ExpenseImport::markLeftDraft(
+		[{ lineKey: "L3-1", outcome: "CREATED" }, { lineKey: "L3-2", outcome: "CREATED" }, { lineKey: "L1-1", outcome: "CREATED" }],
+		ready, [{ key: "R3", successful: false }, { key: "R1", successful: true }])
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.afterUnlock.ready)]" is="#[MunitTools::equalTo(2)]" doc:name="lines of the other report stay" />
+			<munit-tools:assert-that expression="#[payload.afterUnlock.rejected[0].reason]" is="#[MunitTools::equalTo('REPORT_LOCKED')]" doc:name="unlock failed: REPORT_LOCKED" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.relock)]" is="#[MunitTools::equalTo(2)]" doc:name="one re-approve per report" />
+			<munit-tools:assert-that expression="#[payload.relock[0].pse__Status__c]" is="#[MunitTools::equalTo('Approved')]" doc:name="status Approved" />
+			<munit-tools:assert-that expression="#[payload.relock[0].pse__Submitted__c]" is="#[MunitTools::equalTo(true)]" doc:name="submitted true" />
+			<munit-tools:assert-that expression="#[payload.relock[0].pse__Approved__c]" is="#[MunitTools::equalTo(true)]" doc:name="approved true" />
+			<munit-tools:assert-that expression="#[payload.relock[0].pse__Include_In_Financials__c]" is="#[MunitTools::equalTo(true)]" doc:name="include in financials true" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.relockOneFailedUpsert)]" is="#[MunitTools::equalTo(1)]" doc:name="a report whose upsert failed is not re-approved" />
+			<munit-tools:assert-that expression="#[payload.leftDraft[0].outcome]" is="#[MunitTools::equalTo('FAILED')]" doc:name="line of a report left in Draft is FAILED" />
+			<munit-tools:assert-that expression="#[payload.leftDraft[0].reason]" is="#[MunitTools::equalTo('REPORT_LEFT_DRAFT')]" doc:name="reason REPORT_LEFT_DRAFT" />
+			<munit-tools:assert-that expression="#[payload.leftDraft[2].outcome]" is="#[MunitTools::equalTo('CREATED')]" doc:name="other report keeps its outcome" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.leftDraft)]" is="#[MunitTools::equalTo(3)]" doc:name="counts unchanged (replacement, not addition)" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b) -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24) -->
+	<munit:test name="DW-CURRENCY-01-original-and-reimbursement" doc:name="DW-CURRENCY-01 ORIGINAL_AND_REIMBURSEMENT: line carries both currencies and the rate, header only the reimbursement currency">
+		<munit:execution>
+			<ee:transform doc:name="Map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseMap
+import modules::ExpenseImport
+output application/java
+var cfg = {
+	importLineStatus: "Approved", currencies: ["GBP", "EUR", "USD"], holdFirmPaidPersonal: false,
+	allocationKeyField: "allocationId", lineExternalIdField: "Emburse_Line_ID__c", reportExternalIdField: "Emburse_Report_ID__c",
+	reportModel: "PER_EMBURSE_REPORT", currencyMode: "ORIGINAL_AND_REIMBURSEMENT"
+}
+var line = {
+	lineItemId: "L-9", lineItemStatus: "Approved", expenseItemType: "PARKING",
+	transactionDate: "2026-10-19 00:00:00:000", amountSpent: 100, currencySpent: "EUR", currencySpentConverted: "USD",
+	description: "Test", businessPurpose: "Test office", parent: false, firmPaid: false, personal: false,
+	allocations: [{ allocationId: "P100_1", number: "P100", amount: 100, amountSpentApproved: 110.5, percent: 100 }],
+	udas: [{ udaName: "billables", entityValue: { code: "No", name: "No" } }]
+}
+var sameCurrency = line update { case .currencySpentConverted -> "EUR" }
+var mapped = ExpenseMap::process(line, "E1", cfg, { "PARKING": "FAKE_TYPE" })
+var mappedSame = ExpenseMap::process(sameCurrency, "E1", cfg, { "PARKING": "FAKE_TYPE" })
+var ready = [{ lineKey: "L-9-P100_1", reportKey: "PR1", reportName: "Trip", reimbursementCurrency: "USD", resourceId: "r1", projectId: "p1", record: {} }]
+---
+{
+	record: mapped.candidates[0].record,
+	sameCurrencyRecord: mappedSame.candidates[0].record,
+	header: ExpenseImport::reportRecords(ready, cfg)[0],
+	headerOldMode: ExpenseImport::reportRecords(ready, cfg update { case .currencyMode -> "REIMBURSEMENT" })[0]
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.record.pse__Amount__c]" is="#[MunitTools::equalTo(100)]" doc:name="original amount" />
+			<munit-tools:assert-that expression="#[payload.record.CurrencyIsoCode]" is="#[MunitTools::equalTo('EUR')]" doc:name="original currency" />
+			<munit-tools:assert-that expression="#[payload.record.pse__Reimbursement_Currency__c]" is="#[MunitTools::equalTo('USD')]" doc:name="reimbursement currency" />
+			<munit-tools:assert-that expression="#[payload.record.pse__Reimbursement_Amount__c]" is="#[MunitTools::equalTo(110.5)]" doc:name="reimbursement amount" />
+			<munit-tools:assert-that expression="#[payload.record.pse__Exchange_Rate_Resource_Defined__c]" is="#[MunitTools::equalTo(1.105)]" doc:name="rate = converted / original" />
+			<munit-tools:assert-that expression="#[payload.sameCurrencyRecord.pse__Exchange_Rate_Resource_Defined__c]" is="#[MunitTools::nullValue()]" doc:name="no rate when currencies are equal" />
+			<munit-tools:assert-that expression="#[payload.header.CurrencyIsoCode]" is="#[MunitTools::equalTo('USD')]" doc:name="header currency = reimbursement currency" />
+			<munit-tools:assert-that expression="#[payload.header.pse__Reimbursement_Currency__c]" is="#[MunitTools::equalTo('USD')]" doc:name="header reimbursement currency" />
+			<munit-tools:assert-that expression="#[payload.header.pse__Total_Reimbursement_Amount__c]" is="#[MunitTools::nullValue()]" doc:name="header total is not written" />
+			<munit-tools:assert-that expression="#[payload.headerOldMode.CurrencyIsoCode]" is="#[MunitTools::nullValue()]" doc:name="other modes leave the header currency alone" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust tests, 2026-11-25) -->
+	<munit:test name="DW-ADJ-01-changed-amount-gets-offset-and-new-line" doc:name="DW-ADJ-01 100 corrected to 10: -100 and 10, existing line kept, unchanged line skipped, new line written">
+		<munit:execution>
+			<ee:transform doc:name="Plan">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { lineExternalIdField: "Emburse_Line_ID__c", currencyMode: "REIMBURSEMENT", adjustments: { enabled: true, dateMode: "RUN_DATE" } }
+fun cand(k, a, c) = { lineKey: k, reportKey: "PR1", record: { Emburse_Line_ID__c: k, pse__Amount__c: a, CurrencyIsoCode: c, pse__Expense_Date__c: "2026-10-19", pse__Description__c: "Taxi" } }
+var existing = [
+	{ Id: "e1", Emburse_Line_ID__c: "L1-P1", pse__Amount__c: 100, CurrencyIsoCode: "USD" },
+	{ Id: "e2", Emburse_Line_ID__c: "L2-P1", pse__Amount__c: 50, CurrencyIsoCode: "USD" }
+]
+// The plan is read back as plain JSON data, so the selectors below see ordinary objects (the generic output type of splitDuplicates does not allow selectors)
+var plan = read(write(ExpenseImport::splitDuplicates([cand("L1-P1", 10, "USD"), cand("L2-P1", 50, "USD"), cand("L3-P1", 5, "USD")], existing, cfg, |2026-11-25|), "application/json"), "application/json")
+var off = plan.remaining filter ($.lineKey == "L1-P1~A1-USD")
+var nw = plan.remaining filter ($.lineKey == "L1-P1~V1")
+---
+{
+	keys: plan.remaining map $.lineKey,
+	duplicates: plan.duplicates map $.lineKey,
+	offsetAmount: off[0].record.pse__Amount__c,
+	offsetDate: off[0].record.pse__Expense_Date__c,
+	offsetKeyField: off[0].record.Emburse_Line_ID__c,
+	newAmount: nw[0].record.pse__Amount__c,
+	newDate: nw[0].record.pse__Expense_Date__c,
+	offDisabled: ExpenseImport::splitDuplicates([cand("L1-P1", 10, "USD")], existing, cfg update { case .adjustments.enabled -> false }),
+	offDisabledKeys: (read(write(ExpenseImport::splitDuplicates([cand("L1-P1", 10, "USD")], existing, cfg update { case .adjustments.enabled -> false }).duplicates, "application/json"), "application/json")) map $.lineKey
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.keys]" is="#[MunitTools::equalTo(['L1-P1~A1-USD', 'L1-P1~V1', 'L3-P1'])]" doc:name="offset, new, brand new line" />
+			<munit-tools:assert-that expression="#[payload.duplicates]" is="#[MunitTools::equalTo(['L2-P1'])]" doc:name="unchanged amount skipped" />
+			<munit-tools:assert-that expression="#[payload.offsetAmount]" is="#[MunitTools::equalTo(-100)]" doc:name="offset reverses 100" />
+			<munit-tools:assert-that expression="#[payload.newAmount]" is="#[MunitTools::equalTo(10)]" doc:name="new line 10" />
+			<munit-tools:assert-that expression="#[payload.offsetDate]" is="#[MunitTools::equalTo('2026-11-25')]" doc:name="run date" />
+			<munit-tools:assert-that expression="#[payload.newDate]" is="#[MunitTools::equalTo('2026-11-25')]" doc:name="run date new" />
+			<munit-tools:assert-that expression="#[payload.offsetKeyField]" is="#[MunitTools::equalTo('L1-P1~A1-USD')]" doc:name="key field carries new key" />
+			<munit-tools:assert-that expression="#[payload.offDisabledKeys]" is="#[MunitTools::equalTo(['L1-P1'])]" doc:name="disabled: old behaviour, known key skipped" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-ADJ-02-second-correction-and-currency-change" doc:name="DW-ADJ-02 second edit offsets the running total; a currency change offsets the old currency">
+		<munit:execution>
+			<ee:transform doc:name="Plan">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { lineExternalIdField: "Emburse_Line_ID__c", currencyMode: "REIMBURSEMENT", adjustments: { enabled: true, dateMode: "ORIGINAL_DATE" } }
+fun cand(k, a, c) = { lineKey: k, reportKey: "PR1", record: { Emburse_Line_ID__c: k, pse__Amount__c: a, CurrencyIsoCode: c, pse__Expense_Date__c: "2026-10-19", pse__Description__c: "Taxi" } }
+var family = [
+	{ Emburse_Line_ID__c: "L1-P1", pse__Amount__c: 100, CurrencyIsoCode: "USD" },
+	{ Emburse_Line_ID__c: "L1-P1~A1-USD", pse__Amount__c: -100, CurrencyIsoCode: "USD" },
+	{ Emburse_Line_ID__c: "L1-P1~V1", pse__Amount__c: 10, CurrencyIsoCode: "USD" },
+	{ Emburse_Line_ID__c: "L1-P12", pse__Amount__c: 999, CurrencyIsoCode: "USD" }
+]
+var second = ExpenseImport::splitDuplicates([cand("L1-P1", 20, "USD")], family, cfg, |2026-11-25|)
+var same = ExpenseImport::splitDuplicates([cand("L1-P1", 10, "USD")], family, cfg, |2026-11-25|)
+var cur = ExpenseImport::splitDuplicates([cand("L1-P1", 10, "EUR")], family, cfg, |2026-11-25|)
+---
+{
+	secondKeys: second.remaining map $.lineKey,
+	secondOffset: (second.remaining filter ($.lineKey == "L1-P1~A2-USD"))[0].record.pse__Amount__c,
+	secondDate: (second.remaining filter ($.lineKey == "L1-P1~V2"))[0].record.pse__Expense_Date__c,
+	sameDuplicates: same.duplicates map $.lineKey,
+	sameRemaining: same.remaining,
+	curKeys: cur.remaining map $.lineKey,
+	curOffset: (cur.remaining filter ($.lineKey == "L1-P1~A2-USD"))[0].record.pse__Amount__c,
+	curNew: (cur.remaining filter ($.lineKey == "L1-P1~V2"))[0].record.CurrencyIsoCode
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.secondKeys]" is="#[MunitTools::equalTo(['L1-P1~A2-USD', 'L1-P1~V2'])]" doc:name="second adjustment numbered 2" />
+			<munit-tools:assert-that expression="#[payload.secondOffset]" is="#[MunitTools::equalTo(-10)]" doc:name="offsets the running total 10" />
+			<munit-tools:assert-that expression="#[payload.secondDate]" is="#[MunitTools::equalTo('2026-10-19')]" doc:name="ORIGINAL_DATE keeps the date" />
+			<munit-tools:assert-that expression="#[payload.sameDuplicates]" is="#[MunitTools::equalTo(['L1-P1'])]" doc:name="net equals Emburse: skipped" />
+			<munit-tools:assert-that expression="#[payload.sameRemaining]" is="#[MunitTools::equalTo([])]" doc:name="nothing to write" />
+			<munit-tools:assert-that expression="#[payload.curKeys]" is="#[MunitTools::equalTo(['L1-P1~A2-USD', 'L1-P1~V2'])]" doc:name="currency change: offset old currency, add new" />
+			<munit-tools:assert-that expression="#[payload.curOffset]" is="#[MunitTools::equalTo(-10)]" doc:name="USD offset" />
+			<munit-tools:assert-that expression="#[payload.curNew]" is="#[MunitTools::equalTo('EUR')]" doc:name="new line EUR" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-ADJ-03-outcomes-fold-to-one-and-lookup-prefix" doc:name="DW-ADJ-03 halves fold to ONE outcome, counts invariant holds; prefix lookup escapes wildcards">
+		<munit:execution>
+			<ee:transform doc:name="Fold">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseAdjust
+import modules::ExpenseImport
+import modules::CertiniaLookup
+output application/java
+var raw = [
+	{ lineKey: "A-1", outcome: "CREATED", reason: null },
+	{ lineKey: "B-1~A1-USD", outcome: "CREATED", reason: null }, { lineKey: "B-1~V1", outcome: "CREATED", reason: null },
+	{ lineKey: "C-1~A1-USD", outcome: "REJECTED", reason: "CERTINIA_X" }, { lineKey: "C-1~V1", outcome: "REJECTED", reason: "CERTINIA_X" },
+	{ lineKey: "D-1~A1-USD", outcome: "CREATED", reason: null }, { lineKey: "D-1~V1", outcome: "REJECTED", reason: "CERTINIA_Y" }
+]
+var folded = ExpenseAdjust::fold(raw)
+var state = ExpenseImport::runState("r1", "COMPLETED", true, 1, "t0", "t1", raw, [], [], null)
+---
+{
+	folded: folded map ($.lineKey ++ "=" ++ $.outcome ++ (if ($.reason != null) (":" ++ $.reason) else "")),
+	adjusted: state.counts.adjusted,
+	invariant: state.counts.invariantHolds,
+	// The two checks are computed here (booleans) so MUnit and the DataWeave runner both evaluate them as DataWeave
+	soqlStartsOk: (CertiniaLookup::queries({ object: "pse__Expense__c", fields: ["Id", "Emburse_Line_ID__c"], keyField: "Emburse_Line_ID__c", keys: ["L1-P_1"], likePrefix: true }, 10).soql[0]) startsWith "SELECT Id, Emburse_Line_ID__c FROM pse__Expense__c WHERE (Emburse_Line_ID__c LIKE ",
+	soqlEscapesUnderscore: (CertiniaLookup::queries({ object: "pse__Expense__c", fields: ["Id", "Emburse_Line_ID__c"], keyField: "Emburse_Line_ID__c", keys: ["L1-P_1"], likePrefix: true }, 10).soql[0]) contains "L1-P\\_1%"
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.folded]" is="#[MunitTools::equalTo(['A-1=CREATED', 'B-1=ADJUSTED', 'C-1=REJECTED:CERTINIA_X', 'D-1=FAILED:ADJUSTMENT_PARTIAL'])]" doc:name="one outcome per Emburse line" />
+			<munit-tools:assert-that expression="#[payload.adjusted]" is="#[MunitTools::equalTo(1)]" doc:name="adjusted 1" />
+			<munit-tools:assert-that expression="#[payload.invariant]" is="#[MunitTools::equalTo(true)]" doc:name="counts invariant" />
+			<munit-tools:assert-that expression="#[payload.soqlStartsOk]" is="#[MunitTools::equalTo(true)]" doc:name="LIKE query" />
+			<munit-tools:assert-that expression="#[payload.soqlEscapesUnderscore]" is="#[MunitTools::equalTo(true)]" doc:name="underscore escaped" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust tests, 2026-11-25) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report Project, Q-95, 2026-11-25) -->
+	<munit:test name="DW-REPORT-PROJECT-01-report-carries-a-project" doc:name="DW-REPORT-PROJECT-01 a new report takes the first line's Project and Assignment; an existing report keeps its own">
+		<munit:execution>
+			<ee:transform doc:name="Header">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { reportExternalIdField: "Emburse_Report_ID__c", reportModel: "PER_EMBURSE_REPORT", currencyMode: "REIMBURSEMENT" }
+var ready = [
+	{ lineKey: "B-2", reportKey: "PR1", reportName: "Trip", resourceId: "r1", projectId: "pB", assignmentId: "aB", record: {} },
+	{ lineKey: "A-1", reportKey: "PR1", reportName: "Trip", resourceId: "r1", projectId: "pA", assignmentId: "aA", record: {} }
+]
+---
+{
+	newReport: ExpenseImport::reportRecords(ready, cfg)[0],
+	existingReport: ExpenseImport::reportRecords(ready, cfg, [{ Emburse_Report_ID__c: "PR1", pse__Project__c: "pOld", pse__Assignment__c: "aOld" }])[0]
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.newReport.pse__Project__c]" is="#[MunitTools::equalTo('pA')]" doc:name="first line by key: project" />
+			<munit-tools:assert-that expression="#[payload.newReport.pse__Assignment__c]" is="#[MunitTools::equalTo('aA')]" doc:name="first line by key: assignment" />
+			<munit-tools:assert-that expression="#[payload.existingReport.pse__Project__c]" is="#[MunitTools::equalTo('pOld')]" doc:name="existing report keeps its project" />
+			<munit-tools:assert-that expression="#[payload.existingReport.pse__Assignment__c]" is="#[MunitTools::equalTo('aOld')]" doc:name="existing report keeps its assignment" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report Project, Q-95, 2026-11-25) -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (customer currency and amount, Q-96, line key, Q-98, 2026-11-25) -->
+	<munit:test name="DW-SPLIT-09-customer-currency-amount-and-rate" doc:name="DW-SPLIT-09 customer amount">
+		<munit:execution>
+			<ee:transform doc:name="Map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseSplit
+import modules::ExpenseKeys
+output application/java
+var cfg = { currencyMode: "ORIGINAL_AND_REIMBURSEMENT", lineKeyField: "allocationId", allocationKeyField: "number" }
+// QA shape: GBP receipt, customer currency USD, 52.17 USD for 38.95 GBP
+var one = { lineItemId: "L1", currencySpent: "GBP", currencySpentConverted: "GBP", currencyCustomer: "USD", amountSpent: 38.95, amountCustomer: 52.17,
+	allocations: [{ allocationId: "100_1", number: "100", amount: 38.95, amountSpentApproved: 38.95, percent: 100 }] }
+// three allocations of one third: shares must add up to the total exactly
+var three = { lineItemId: "L2", currencySpent: "GBP", currencyCustomer: "USD", amountSpent: 100, amountCustomer: 100.00,
+	allocations: [{ allocationId: "A_1", amount: 33.33, percent: 33.33 }, { allocationId: "B_1", amount: 33.33, percent: 33.33 }, { allocationId: "C_1", amount: 33.34, percent: 33.34 }] }
+// no customer data: older fields
+var old = { lineItemId: "L3", currencySpent: "GBP", currencySpentConverted: "EUR", amountSpent: 10,
+	allocations: [{ allocationId: "D_1", amount: 10, amountSpentApproved: 11.5, percent: 100 }] }
+// two allocations on the same project (same number), different milestones
+var twoMs = { lineItemId: "L4", allocations: [{ allocationId: "65556_1", number: "91028" }, { allocationId: "65556_2", number: "91028" }] }
+---
+{
+	cur: ExpenseSplit::reimbursementCurrency(one),
+	amt: ExpenseSplit::reimbursementAmount(one, one.allocations[0]),
+	rate: ExpenseSplit::exchangeRate(38.95, "GBP", ExpenseSplit::reimbursementAmount(one, one.allocations[0]), ExpenseSplit::reimbursementCurrency(one)),
+	threeAmounts: ExpenseSplit::customerAmounts(three),
+	threeSum: sum(ExpenseSplit::customerAmounts(three)),
+	oldCur: ExpenseSplit::reimbursementCurrency(old),
+	oldAmt: ExpenseSplit::reimbursementAmount(old, old.allocations[0]),
+	k1: ExpenseKeys::lineKey(twoMs, twoMs.allocations[0], cfg),
+	k2: ExpenseKeys::lineKey(twoMs, twoMs.allocations[1], cfg)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.cur]" is="#[MunitTools::equalTo('USD')]" doc:name="customer currency" />
+			<munit-tools:assert-that expression="#[payload.amt]" is="#[MunitTools::equalTo(52.17)]" doc:name="Emburse customer amount" />
+			<munit-tools:assert-that expression="#[payload.rate]" is="#[MunitTools::equalTo(1.339409)]" doc:name="rate = customer / original" />
+			<munit-tools:assert-that expression="#[payload.threeSum]" is="#[MunitTools::equalTo(100.00)]" doc:name="shares add up" />
+			<munit-tools:assert-that expression="#[payload.threeAmounts[2]]" is="#[MunitTools::equalTo(33.34)]" doc:name="last takes the remainder" />
+			<munit-tools:assert-that expression="#[payload.oldCur]" is="#[MunitTools::equalTo('EUR')]" doc:name="fallback currency" />
+			<munit-tools:assert-that expression="#[payload.oldAmt]" is="#[MunitTools::equalTo(11.5)]" doc:name="fallback amount" />
+			<munit-tools:assert-that expression="#[payload.k1]" is="#[MunitTools::equalTo('L4-65556_1')]" doc:name="line key milestone 1" />
+			<munit-tools:assert-that expression="#[payload.k2]" is="#[MunitTools::equalTo('L4-65556_2')]" doc:name="line key milestone 2 differs" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (customer currency and amount, Q-96, line key, Q-98, 2026-11-25) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line completeness G1 and non-hyphenated report ids G6, 2026-11-27) -->
+	<munit:test name="DW-LINES-01-complete-only-when-every-id-received" doc:name="DW-LINES-01 a report is complete when every lineItemId is received (children included)">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var report = { reportId: "PR1", lineItemIds: ["L1", "L2", "L3"] }
+var page1 = [{ lineItemId: "L1" }, { lineItemId: "H1", children: [{ lineItemId: "L2" }] }]
+var page2 = [{ lineItemId: "L3" }]
+---
+{
+	missingAfterPage1: ExpenseImport::missingLineIds(report, page1) joinBy ",",
+	completeAfterPage1: ExpenseImport::linesComplete(report, page1),
+	completeAfterBoth: ExpenseImport::linesComplete(report, page1 ++ page2),
+	noIdsListed: ExpenseImport::linesComplete({ reportId: "PR2" }, []),
+	outcomes: ExpenseImport::incompleteOutcomes(report) map ((o) -> (o.lineKey ++ ":" ++ o.reason))
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.missingAfterPage1]" is="#[MunitTools::equalTo('L3')]" doc:name="only L3 is missing after page 1" />
+			<munit-tools:assert-that expression="#[payload.completeAfterPage1]" is="#[MunitTools::equalTo(false)]" doc:name="incomplete after page 1" />
+			<munit-tools:assert-that expression="#[payload.completeAfterBoth]" is="#[MunitTools::equalTo(true)]" doc:name="complete after both pages" />
+			<munit-tools:assert-that expression="#[payload.noIdsListed]" is="#[MunitTools::equalTo(true)]" doc:name="a report without lineItemIds is not held back" />
+			<munit-tools:assert-that expression="#[payload.outcomes[0]]" is="#[MunitTools::equalTo('L1:REPORT_LINES_INCOMPLETE')]" doc:name="every id gets a REPORT_LINES_INCOMPLETE outcome" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="DW-REF-01-hyphenated-report-ids-normalised" doc:name="DW-REF-01 hyphens are removed from report ids; other characters still rejected">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var ok = ExpenseImport::validateRequest({ reportIds: ["pr-0055766004", " PR0055766005 "] }, true, 90)
+var bad = ExpenseImport::validateRequest({ reportIds: ["PR_123"] }, true, 90)
+---
+{
+	ids: ok.reportIds joinBy ",",
+	invalidOk: ok.invalid,
+	invalidBad: bad.invalid
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.ids]" is="#[MunitTools::equalTo('PR0055766004,PR0055766005')]" doc:name="hyphens removed, trimmed and upper-cased" />
+			<munit-tools:assert-that expression="#[payload.invalidOk]" is="#[MunitTools::nullValue()]" doc:name="hyphenated ids are valid" />
+			<munit-tools:assert-that expression="#[payload.invalidBad]" is="#[MunitTools::notNullValue()]" doc:name="underscore still rejected" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line completeness G1 and non-hyphenated report ids G6, 2026-11-27) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27) -->
+	<munit:test name="DW-SCAN-01-passes-per-date-filter-and-dedupe" doc:name="DW-SCAN-01 one scan pass per date filter, exportDate looks back less, a report is read once">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var passes = ExpenseImport::scanPasses("2026-11-27" as Date, 90, ["submitDate", "exportDate"], { submitDate: 90, exportDate: 7 })
+var shortWindow = ExpenseImport::scanPasses("2026-11-27" as Date, 5, ["submitDate", "exportDate"], { submitDate: 90, exportDate: 7 })
+var onlySubmit = ExpenseImport::scanPasses("2026-11-27" as Date, 3, ["submitDate"], { submitDate: 90, exportDate: 7 })
+var fresh = ExpenseImport::unseenReports([{ reportId: "PR1" }, { reportId: "PR2" }, { reportId: "PR3" }], ["PR2"])
+---
+{
+	filters: passes map ((p) -> p.filter) joinBy ",",
+	submitDays: sizeOf(passes[0].days),
+	exportDays: sizeOf(passes[1].days),
+	exportNewest: passes[1].days[0],
+	exportOldest: passes[1].days[-1],
+	shortExportDays: sizeOf(shortWindow[1].days),
+	onlySubmitPasses: sizeOf(onlySubmit),
+	unseen: fresh map ((r) -> r.reportId) joinBy ",",
+	unseenWhenNothingSeen: sizeOf(ExpenseImport::unseenReports([{ reportId: "PR1" }], []))
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.filters]" is="#[MunitTools::equalTo('submitDate,exportDate')]" doc:name="one pass per filter, in order" />
+			<munit-tools:assert-that expression="#[payload.submitDays]" is="#[MunitTools::equalTo(91)]" doc:name="submitDate scans today plus 90 days" />
+			<munit-tools:assert-that expression="#[payload.exportDays]" is="#[MunitTools::equalTo(8)]" doc:name="exportDate scans today plus 7 days" />
+			<munit-tools:assert-that expression="#[payload.exportNewest]" is="#[MunitTools::equalTo('2026-11-27')]" doc:name="exportDate starts today" />
+			<munit-tools:assert-that expression="#[payload.exportOldest]" is="#[MunitTools::equalTo('2026-11-20')]" doc:name="exportDate ends 7 days back" />
+			<munit-tools:assert-that expression="#[payload.shortExportDays]" is="#[MunitTools::equalTo(6)]" doc:name="the run's window is the ceiling" />
+			<munit-tools:assert-that expression="#[payload.onlySubmitPasses]" is="#[MunitTools::equalTo(1)]" doc:name="submitDate alone is one pass" />
+			<munit-tools:assert-that expression="#[payload.unseen]" is="#[MunitTools::equalTo('PR1,PR3')]" doc:name="a report already read is dropped" />
+			<munit-tools:assert-that expression="#[payload.unseenWhenNothingSeen]" is="#[MunitTools::equalTo(1)]" doc:name="nothing seen keeps every report" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (failed days in the run report, 2026-11-27) -->
+	<munit:test name="DW-FAILDAY-01-run-report-lists-failed-days" doc:name="DW-FAILDAY-01 the run report lists the days Emburse did not answer for, and omits the key when none">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var withDays = ExpenseImport::runState("r1", "COMPLETED_WITH_ERRORS", true, 90, "t0", "t1", [], 91, [], null, null, ["submitDate:2026-10-14", "exportDate:2026-11-26"])
+var without = ExpenseImport::runState("r2", "COMPLETED", true, 90, "t0", "t1", [], 91, [], null)
+---
+{
+	failedDays: withDays.failedDays joinBy ",",
+	status: withDays.status,
+	keyOmittedWhenNone: (without.failedDays default "absent") == "absent"
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.failedDays]" is="#[MunitTools::equalTo('submitDate:2026-10-14,exportDate:2026-11-26')]" doc:name="failed days are listed" />
+			<munit-tools:assert-that expression="#[payload.status]" is="#[MunitTools::equalTo('COMPLETED_WITH_ERRORS')]" doc:name="status passes through" />
+			<munit-tools:assert-that expression="#[payload.keyOmittedWhenNone]" is="#[MunitTools::equalTo(true)]" doc:name="no key when no failed day" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (failed days in the run report, 2026-11-27) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27) -->
+	<munit:test name="DW-OWNER-01-owner-passes-and-window" doc:name="DW-OWNER-01 one pass per owner without a day loop, look-back applied to the submit date">
+		<munit:execution>
+			<ee:transform doc:name="Evaluate">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var look = { submitDate: 90, exportDate: 7 }
+var owners = ExpenseImport::scanPasses("2026-11-27" as Date, 90, ["submitDate", "exportDate"], look, ["201016", "1585"], true)
+var narrow = ExpenseImport::scanPasses("2026-11-27" as Date, 30, ["submitDate"], look, ["201016"], true)
+var switchedOff = ExpenseImport::scanPasses("2026-11-27" as Date, 3, ["submitDate"], look, ["201016"], false)
+var noOwner = ExpenseImport::scanPasses("2026-11-27" as Date, 3, ["submitDate"], look, [], true)
+var reports = [
+	{ reportId: "A", submitDate: "2026-10-22 18:35:18:000" },
+	{ reportId: "B", submitDate: "2026-05-01 09:00:00:000" },
+	{ reportId: "C" }
+]
+---
+{
+	ownerPasses: sizeOf(owners),
+	ownerIds: owners map ((p) -> p.ownerId) joinBy ",",
+	ownerFilter: owners[0].filter,
+	ownerDays: sizeOf(owners[0].days),
+	ownerLookback: owners[0].lookbackDays,
+	narrowLookback: narrow[0].lookbackDays,
+	switchedOffFilter: switchedOff[0].filter,
+	noOwnerFilter: noOwner[0].filter,
+	within90: ExpenseImport::submittedWithin(reports, "2026-11-27" as Date, 90) map ((r) -> r.reportId) joinBy ",",
+	within30: ExpenseImport::submittedWithin(reports, "2026-11-27" as Date, 30) map ((r) -> r.reportId) joinBy ","
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.ownerPasses]" is="#[MunitTools::equalTo(2)]" doc:name="one pass per owner" />
+			<munit-tools:assert-that expression="#[payload.ownerIds]" is="#[MunitTools::equalTo('201016,1585')]" doc:name="owner ids kept in order" />
+			<munit-tools:assert-that expression="#[payload.ownerFilter]" is="#[MunitTools::equalTo('ownerUniqueId')]" doc:name="owner pass filter" />
+			<munit-tools:assert-that expression="#[payload.ownerDays]" is="#[MunitTools::equalTo(1)]" doc:name="no day loop" />
+			<munit-tools:assert-that expression="#[payload.ownerLookback]" is="#[MunitTools::equalTo(90)]" doc:name="look-back from the submitDate setting" />
+			<munit-tools:assert-that expression="#[payload.narrowLookback]" is="#[MunitTools::equalTo(30)]" doc:name="the run look-back is the ceiling" />
+			<munit-tools:assert-that expression="#[payload.switchedOffFilter]" is="#[MunitTools::equalTo('submitDate')]" doc:name="switch off: day scan" />
+			<munit-tools:assert-that expression="#[payload.noOwnerFilter]" is="#[MunitTools::equalTo('submitDate')]" doc:name="no owner: day scan" />
+			<munit-tools:assert-that expression="#[payload.within90]" is="#[MunitTools::equalTo('A,C')]" doc:name="90 days keeps October and the undated report" />
+			<munit-tools:assert-that expression="#[payload.within30]" is="#[MunitTools::equalTo('C')]" doc:name="30 days drops October (36 days old)" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27) -->
+</mule> <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
