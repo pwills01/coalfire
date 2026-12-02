@@ -40,10 +40,10 @@
 	<apikit:config name="prc-payment-status-config" api="api/prc-payment-status.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-payment-status" />
 	<apikit:config name="prc-revenue-journal-config" api="api/prc-revenue-journal.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-revenue-journal" />
 	<apikit:config name="prc-project-sync-config" api="api/prc-project-sync.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-project-sync" />
-	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (APIkit configs for the two new APIs) -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (APIkit configs for the two new APIs) -->
 	<apikit:config name="prc-expense-import-config" api="api/prc-expense-import.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-expense-import" />
 	<apikit:config name="sys-emburse-config" api="api/sys-emburse-gateway.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-emburse" />
-	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 	<apikit:config name="sys-certinia-config" api="api/sys-certinia-api.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-certinia" />
 	<apikit:config name="sys-netsuite-config" api="api/sys-netsuite-api.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-netsuite" />
 
@@ -113,14 +113,14 @@
 			<when expression="#[vars.apiName == 'prc-project-sync']">
 				<apikit:router config-ref="prc-project-sync-config" />
 			</when>
-			<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+			<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 			<when expression="#[vars.apiName == 'prc-expense-import']">
 				<apikit:router config-ref="prc-expense-import-config" />
 			</when>
 			<when expression="#[vars.apiName == 'sys-emburse']">
 				<apikit:router config-ref="sys-emburse-config" />
 			</when>
-			<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+			<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 			<otherwise>
 				<apikit:router config-ref="prc-workday-skills-config" />
 			</otherwise>

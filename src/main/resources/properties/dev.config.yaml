@@ -332,7 +332,7 @@ rj:
     company:
       object: "c2g__codaCompany__c"
 
-# start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+# start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
 # ---------------------------------------------------------------------------
 # Emburse (Chrome River) - source of approved expense lines (read only, GET)
 # ---------------------------------------------------------------------------
@@ -343,60 +343,60 @@ emburse:
   # HTTP request timeout in milliseconds
   timeoutMs: "30000"
   # Sent as header x-api-key. Encrypted: ![ciphertext], read as ${secure::emburse.apiKey}
-  apiKey: "![<encrypt with secure.key before use>]"
+  apiKey: "![lAWvFEY1HQY0DwMh8oVxy0r+p9df3uLgnNAeFtGX+slo/TKHnzlMz1T+zoyWpbc4tFpB8prmuEI4k31UZKk4wA==]"
   # Sent as header customer-code. Encrypted: ![ciphertext], read as ${secure::emburse.customerCode}
-  customerCode: "![<encrypt with secure.key before use>]"
+  customerCode: "![mfrBbPV4k7beXNwrOZ2Zkqt0GIySbEdQpmY6iBjbR5I=]"
   # Line status QUERY filter for /v3/expense-reports/{id}/line-items. Per the SDD ("approved expenses") and the
   # swagger filter enum: Approved. Verified in QA on 2026-11-13: both lineItemStatus=Approved and
   # lineItemStatus=Approved%20For%20Payment return the same line, whose response field lineItemStatus is "Approved".
   # Other filter values: Draft, Pending Approval, Returned, Exported, Paid. Change here if Coalfire decides otherwise.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
   # Blank = no status filter on the line-items call. The swagger filter enum has no "Partially Paid" and Trent Reese (2026-11-05) selects
   # Exported, Paid and Partially Paid, so the status list is applied in the code (importLineStatuses below). Was "Approved" before 2026-11-17.
   lineStatus: ""
   # Date filter of the report list: submitDate (proven in QA) or exportDate (in the swagger, Trent selects by exportDate; prove in QA first).
   reportDateFilter: "submitDate"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
   # Report date filters, one scan pass each: submitDate (whole look-back window) and exportDate (only exportDateLookbackDays, catches a report submitted long ago and exported recently).
   # A report found by both passes is read once. Use "submitDate" alone to switch the exportDate pass off. Prove exportDate in QA (probe script) before the real run.
   reportDateFilters: "submitDate,exportDate"
   # Days each pass looks back. The run's lookbackDays (Salesforce setting Lookback Days, 90) is the ceiling for both. Blank = submitDate uses the run's lookbackDays, exportDate uses 7.
   submitDateLookbackDays: "90"
   exportDateLookbackDays: "7"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27)
   # true: a run narrowed to report owners (employeeIds) asks Emburse for each owner's reports (ownerUniqueId, no date, proven in QA 2026-11-27)
   # and applies the submitDate look-back afterwards, instead of reading every report of every day. false: the day scan as before.
   ownerScanEnabled: "true"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
   # Lines per report requested from /line-items (Emburse cap 100). A report with more Approved lines needs paging (open item).
   lineItemsLimit: "100"
   # Maximum line-items pages read per report in one run (the loop also stops at emburse.maxOffset). 20 is a safety bound.
   lineItemsMaxPages: "20"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
   # Value the RESPONSE field lineItemStatus must have for a line to be imported (seen in QA: "Approved"nes whose status is null, are excluded with a reason code.).
   # Lines with another value, and parent (hotel) li
   importLineStatus: "Approved"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
   # Importable lineItemStatus values (comma separated). Trent Reese email 2026-11-05, filter F-01. Overrides importLineStatus when not blank.
   # Confirm with Coalfire whether a line that is only Approved (not yet exported) may ever be eligible (workbook Q F-01).
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (Approved lines only, 2026-11-24; was "Exported,Paid,Partially Paid")
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Approved lines only, 2026-11-24; was "Exported,Paid,Partially Paid")
   importLineStatuses: "Approved"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (line statuses per run, 2026-11-26)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line statuses per run, 2026-11-26)
   # Statuses a MANUAL run imports (console, import by report id, report quick action). Blank = same as importLineStatuses. The Salesforce setting
   # Emburse Import Setting (Manual Line Statuses) is sent with every request and overrides this. Example for a test: "Approved,Paid".
   manualImportLineStatuses: ""
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (line statuses per run, 2026-11-26)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line statuses per run, 2026-11-26)
   # Report status filter, applied in DataWeave only (ExpenseImport::reportsToRead); the Emburse report list is asked for the submitDate day only.
   # Comma separated reportStatus values whose lines are read. Emburse sets "Multiple Statuses" when a report's lines differ in status.
   # BLANK = no report status filter (every report of the window is read). Caution: a report still in "Pending Approval" can hold Approved lines
   # (QA observation); developer decision 2026-11-24: keep this default and keep only Approved lines at line level.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report status blank = all reports, 2026-11-27)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status blank = all reports, 2026-11-27)
   # Developer decision 2026-11-27: blank = every report of the window is read; the line status (importLineStatuses) still decides what is imported.
   # Q-109 closed by this decision. Set a list (for example "Approved,Multiple Statuses") to read only those report statuses.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report statuses that can hold Approved lines, 2026-11-27, Q-109/Q-116)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report statuses that can hold Approved lines, 2026-11-27, Q-109/Q-116)
   # Blank was too slow: it read every report of every status (4,088 lines in 7 minutes, 3,863 of them not Approved). A line can only be Approved on a report that is:
   #   Approved (all lines approved, not yet exported), Multiple Statuses (lines in different stages, for example one Approved and one Paid),
   #   Pending Approval (Emburse routes line by line, so some lines may already be Approved).
@@ -405,26 +405,26 @@ emburse:
   # Left out on purpose: Draft, New, Deleted, Returned (no approved lines), Exported, Paid, Partially Paid (past Approved). If the client also wants Exported or Paid lines
   # imported (Q-52), add Exported, Paid and Partially Paid here AND to the line statuses. Matching ignores case. Confirm the real values with the probe: node probe-emburse-qa.mjs census 30.
   reportStatuses: "Approved,Multiple Statuses,Pending Approval"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report statuses that can hold Approved lines, 2026-11-27)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report status blank = all reports, 2026-11-27)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (Approved lines only, 2026-11-24)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report statuses that can hold Approved lines, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status blank = all reports, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Approved lines only, 2026-11-24)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
   # Optional extra filter on the line's exportStatus (comma separated). Blank = no filter (default).
   # Values Emburse can send: In Export, Waiting for Export (seen in QA), Exported, Paid, Partially Paid.
   # Example if needed: "Waiting for Export". Lines outside the list are excluded as EXPORT_STATUS_NOT_ELIGIBLE.
   importExportStatuses: ""
   # Which allocation field is matched to the Certinia project key (developer decision 2026-11-13:
   # allocationId, e.g. "19104_1" = number "19104" + "_" + clientNumber "1"). Assumption, may change.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
   # Trent Reese 2026-11-05: allocations[].number = SPP project id (allocationId is number_clientNumber). Was "allocationId" (developer decision 2026-11-13).
   allocationKeyField: "number"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
   # Developer decision 2026-11-25: allocations[].allocationId (for example "65556_1") is the Certinia MILESTONE id; allocations[].number stays the project (SPP) number.
   milestoneKeyField: "allocationId"
   # Allocation field used as the second part of the line key <lineItemId>-<value> (Q-98, developer decision 2026-11-25; was the project number). Blank = use allocationKeyField.
   lineKeyField: "allocationId"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
   # Where the employee ID is read: reportOwner.uniquePersonId on the report (verified in QA; earlier notes said personUniqueId) on the
   # report (the line-items response carries no owner; personUniqueId inside it belongs to approvers).
   employeeIdPath: "reportOwner.uniquePersonId"
@@ -432,10 +432,10 @@ emburse:
   # offset 100: narrow the date window (exportDate / submitDate) instead.
   pageSize: "50"
   # Retries for transient Emburse errors (timeouts, 5xx, 429) inside sys-emburse; delay in milliseconds.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (a 90-day scan failed on day 78 with EMBURSE_UNAVAILABLE after 3 tries 2 s apart, 2026-11-27; was 3 and 2000)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (a 90-day scan failed on day 78 with EMBURSE_UNAVAILABLE after 3 tries 2 s apart, 2026-11-27; was 3 and 2000)
   retryMaxAttempts: "5"
   retryDelayMs: "5000"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (retry budget, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (retry budget, 2026-11-27)
   maxOffset: "100"
 
 # ---------------------------------------------------------------------------
@@ -450,11 +450,11 @@ import:
   # Approved lines can appear days after their report was submitted and Emburse has no approval-date filter, so each
   # run also scans reports submitted in the last N days and keeps only Approved lines (duplicates are skipped by line key).
   # Developer decision 2026-11-13: 60 as a starting value; confirm with Coalfire how late a line can be approved.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (90-day submitDate look-back, 2026-11-24; was "60")
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (90-day submitDate look-back, 2026-11-24; was "60")
   # Scheduled and manual runs both look back 90 days from the submit date (developer decision 2026-11-24). No watermark (updateDate is unreliable).
   lookbackDays: "90"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (90-day submitDate look-back, 2026-11-24)
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (90-day submitDate look-back, 2026-11-24)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)
   # Client answer 2026-11-23: import all Approved lines regardless of other attributes. These exclusions are kept as switches, off by default.
   # requireExported true = a line with no export date (empty, missing or 1900-01-01) is excluded as NOT_EXPORTED. Approved lines are normally not exported yet, so keep false.
   requireExported: "false"
@@ -464,20 +464,20 @@ import:
   excludeZeroAmount: "false"
   # true = firm-paid internal (clientNumber = internalClientNumber) allocations are excluded unless the owner is on eltPersonIds (EXCLUDED INTERNAL_CARD_SPEND), rule F-05.
   excludeInternalCard: "false"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)
   # Write recipe for how the report and expenses are created in Certinia (open decision, see verify-log S-C2..S-C7):
   #   APPROVED_ON_INSERT = created already Approved, Submitted and Included in Financials (story acceptance criterion 1)
   #   DRAFT              = no approval fields (another step approves later)
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (staging test: DRAFT recipe first, 2026-11-18; original value "APPROVED_ON_INSERT")
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b, 2026-11-24: recipe REOPEN_ADD_REAPPROVE; was "DRAFT". dryRun stays true, so no write happens until it is switched off)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (staging test: DRAFT recipe first, 2026-11-18; original value "APPROVED_ON_INSERT")
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b, 2026-11-24: recipe REOPEN_ADD_REAPPROVE; was "DRAFT". dryRun stays true, so no write happens until it is switched off)
   #   REOPEN_ADD_REAPPROVE = a locked report is moved to Draft (Submitted, Approved, Include In Financials off), the lines are added, then every report of the page is set back to Approved
   recipe: "REOPEN_ADD_REAPPROVE"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (staging test: DRAFT recipe first, 2026-11-18)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (staging test: DRAFT recipe first, 2026-11-18)
   # A run lock older than this many minutes is treated as a dead run and can be taken over.
   lockTtlMinutes: "60"
   # true = lines that are firm-paid or personal are held (REJECTED FILTER_UNDECIDED) until Coalfire decides filters F-02..F-05.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
   # Trent Reese 2026-11-05 decides firm-paid lines (filter F-05, flag FL-05), so no blanket hold any more; personal lines are excluded. Was "true".
   holdFirmPaidPersonal: "false"
   # amount and currency written to Certinia. REIMBURSEMENT = allocations[].amountSpentApproved + currencySpentConverted (Trent Reese).
@@ -492,34 +492,40 @@ import:
   holdMissingBillable: "true"
   # true = pse__Non_Reimbursible__c is set from firmPaid (Trent Reese: firmPaid true = non-reimbursable).
   mapNonReimbursable: "true"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (currency allow-list, 2026-11-18)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (currency allow-list, 2026-11-18)
   # Comma separated ISO currencies the import may write. Staging Certinia has "Use Dated Exchange Rates" off, so it refuses any
   # Expense that is not in the corporate currency (USD): "Multi-currency Conversion Error ... All records must be in corporate currency".
   # USD only until the Certinia admin decides (Q-73). Other currencies are held as REJECTED CURRENCY_UNSUPPORTED. Was GBP,EUR,USD.  # 2026-11-25: all 156 active staging currencies (Certinia dated rates on, CurrencyType loaded 2026-11-25). Staging list; UAT/PROD use their own list. Was "USD,EUR,GBP".
   allowedCurrencies: "AED,AFN,ALL,AMD,ANG,AOA,ARS,AUD,AWG,AZN,BAM,BBD,BDT,BGN,BHD,BIF,BMD,BND,BOB,BRL,BSD,BTN,BWP,BYN,BZD,CAD,CDF,CHF,CLF,CLP,CNH,CNY,COP,CRC,CVE,CZK,DJF,DKK,DOP,DZD,EGP,ERN,ETB,EUR,FJD,FKP,GBP,GEL,GHS,GIP,GMD,GNF,GTQ,GYD,HKD,HNL,HRK,HTG,HUF,IDR,ILS,INR,IQD,ISK,JMD,JOD,JPY,KES,KGS,KHR,KMF,KRW,KWD,KYD,KZT,LAK,LBP,LKR,LRD,LSL,LYD,MAD,MDL,MGA,MKD,MMK,MNT,MOP,MRU,MUR,MVR,MWK,MXN,MYR,MZN,NAD,NGN,NIO,NOK,NPR,NZD,OMR,PAB,PEN,PGK,PHP,PKR,PLN,PYG,QAR,RON,RSD,RUB,RWF,SAR,SBD,SCR,SDG,SEK,SGD,SHP,SLE,SLL,SOS,SRD,SSP,STN,SZL,THB,TJS,TMT,TND,TOP,TRY,TTD,TWD,TZS,UAH,UGX,USD,UYU,UZS,VES,VND,VUV,WST,XAF,XCD,XCG,XOF,XPF,YER,ZAR,ZMW,ZWG,ZWL"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (currency allow-list, 2026-11-18)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (currency allow-list, 2026-11-18)
   # true = every line needs an active Assignment (same Resource and Project) in Certinia; without one it is rejected
   # ASSIGNMENT_REQUIRED_NOT_FOUND. All 25 sandbox projects currently require an assignment (Allow Expenses Without Assignment = false).
   requireAssignment: "true"
   # Lines per Certinia write batch and IDs per existence lookup (SOQL IN size).
   batchSize: "200"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
   # Amount corrections: Emburse edits the same line; a changed amount gets an offset line plus a new line, existing lines are never edited (Q-90, A-29).
   # dateMode RUN_DATE = offset and new line carry the run date (assumed, Q-84b); ORIGINAL_DATE keeps the expense date.
   adjustments:
     enabled: "true"
     dateMode: "RUN_DATE"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01)
+  # true = the Expense Report and its Expenses are owned by the employee's Salesforce user (Contact.pse__Salesforce_User__c). A Resource with no
+  # linked user, or an inactive one, is rejected SALESFORCE_USER_NOT_FOUND / SALESFORCE_USER_INACTIVE (no fallback owner; Coalfire answer Q3).
+  # false = old behaviour (owner = the integration user).
+  ownerFromResource: "true"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01)
   lookupChunkSize: "100"
 report:
   # OPEN_ENDED (decided 2026-11-13, per the story): one open report per Resource + Project.
   # MONTHLY kept as a switch for when the architect decides otherwise.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24; was "OPEN_ENDED")
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24; was "OPEN_ENDED")
   # PER_EMBURSE_REPORT: report key = the Emburse report id, report Name = reportName, no Project on the report. Staging records written under
   # the old EMB-<owner>-<project> keys must be deleted before the first run with this model (SF-P03), or a replay creates duplicates.
   model: "PER_EMBURSE_REPORT"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
   includeCurrencyInKey: "false"
 coding:
   # PROJECT (default) or PROJECT_MILESTONE (open decision with the architect).
@@ -529,16 +535,16 @@ coding:
 certinia_expense:
   lineExternalIdField: "Emburse_Line_ID__c"
   reportExternalIdField: "Emburse_Report_ID__c"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
   # Emburse_Line_ID__c (Expense) and Emburse_Report_ID__c (Expense Report) were created in the staging sandbox on 2026-11-17 (Text 80, External ID, Unique).
   # The line key written to Emburse_Line_ID__c is <lineItemId>-<allocation number>; the report key is EMB-<owner id>-<allocation number>.
   # Human-readable Emburse report number (reportId, e.g. PR0055285833) goes to this Expense Report field (Text 80, not External ID). Blank = not written.
   # Caution (Q-69): an OPEN_ENDED report collects lines of several Emburse reports, so this value can change between runs and update an approved report.
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number switched off, 2026-11-24; was "Emburse_Report_Number__c")
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number switched off, 2026-11-24; was "Emburse_Report_Number__c")
   # Not written any more: the report key itself becomes the Emburse report id (batch 2) and the field is being deleted in staging (SF-P05).
   reportNumberField: ""
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number switched off, 2026-11-24)
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number switched off, 2026-11-24)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
   # Contact field that holds the HR/employee ID that Emburse sends (populated on 16 of 57 resources today).
   resourceKeyField: "Employee_ID__c"
   # Project field that holds the project key matched to the Emburse allocation number (4 of 25 populated today).
@@ -546,14 +552,14 @@ certinia_expense:
   # Salesforce object API names used by the lookups and upserts (from the Certinia org context).
   resourceObject: "Contact"
   projectObject: "pse__Proj__c"
-  # start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
   milestoneObject: "pse__Milestone__c"
   # Milestone field that holds the Emburse milestone id (allocationId, e.g. 65556_1). BLANK until Certinia confirms it (Q-97): pse__Milestone__c has no
   # legacy key today. While blank, milestone coding is OFF: no milestone is looked up or written, lines keep the Project only.
-  # 2026-11-25 (developer): the field is created by the CRTN-234 milestone package (CFG-DATA-023). It must be DEPLOYED to the org before a run, otherwise the milestone lookup fails.
+  # 2026-11-25 (developer): the field is created by the CRTN-234/245 milestone package (CFG-DATA-023). It must be DEPLOYED to the org before a run, otherwise the milestone lookup fails.
   # How the <n> in <project>_<n> is assigned is not decided (Q-100): the value of the field is the Emburse allocationId, whatever it is. Only this config names the field.
   milestoneKeyField: "Emburse_Allocation_ID__c"
-  # end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
   assignmentObject: "pse__Assignment__c"
   # Expense types Certinia's (unrestricted) pse__Type__c picklist is meant to hold, comma separated: the 17 values found in the
   # staging org on 2026-11-13. A category crosswalk value outside this list is held as TYPE_NOT_ALLOWED and never written.
@@ -565,4 +571,4 @@ certinia_expense:
 certinia_guard:
   # Full-match regular expression tested against certinia.oauth.tokenUrl (so https://<domain>--staging.sandbox.my.salesforce.com/...).
   allowedWriteHostPattern: "https://[^/]*--staging\\.sandbox\\.my\\.salesforce\\.com/.*"
-# end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+# end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration

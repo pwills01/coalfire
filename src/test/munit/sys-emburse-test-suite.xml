@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     Tests for sys-emburse-get-expense-reports-subflow. The Emburse call is
+	     mocked, so no network and no real credentials are used. Synthetic data only.
+	       SE-01 happy path        SE-02 auth error is not retried
+	       SE-03 transient errors are retried then reported as unavailable
+	       SE-04 offset above the Emburse cap is rejected
+	     ===================================================================== -->
+	<munit:config name="sys-emburse-test-suite.xml" />
+
+	<munit:test name="SE-01-returns-reports-for-a-day" doc:name="SE-01 happy path">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse GET">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET expense reports" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[output application/json --- { countOfItems: 1, expenseReports: [{ reportId: 'R1', reportOwner: { uniquePersonId: 'E1' }, lineItemIds: ['L1'] }] }]" mediaType="application/json" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="emburseWindow" value="#[{ submitDate: '2026-10-19', offset: 0 }]" doc:name="window" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="Call sys-emburse" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(1)]" doc:name="one report" />
+			<munit-tools:assert-that expression="#[payload[0].reportOwner.uniquePersonId]" is="#[MunitTools::equalTo('E1')]" doc:name="owner id" />
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="called once">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET expense reports" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SE-02-auth-error-is-not-retried" doc:name="SE-02 auth error" expectedErrorType="APP:EMBURSE_AUTH">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse 401">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET expense reports" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mock the real HTTP error; the flow's error-mapping turns it into APP:EMBURSE_AUTH) --><munit-tools:error typeId="HTTP:UNAUTHORIZED" /><!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mock the real HTTP error; the flow's error-mapping turns it into APP:EMBURSE_AUTH) -->
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="emburseWindow" value="#[{ submitDate: '2026-10-19', offset: 0 }]" doc:name="window" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="Call sys-emburse" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="not retried">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET expense reports" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SE-03-transient-error-is-retried-then-unavailable" doc:name="SE-03 transient error" expectedErrorType="APP:EMBURSE_UNAVAILABLE">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse 503">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET expense reports" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mock the real HTTP error; the flow's error-mapping turns it into APP:EMBURSE_UNAVAILABLE) --><munit-tools:error typeId="HTTP:SERVICE_UNAVAILABLE" /><!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mock the real HTTP error; the flow's error-mapping turns it into APP:EMBURSE_UNAVAILABLE) -->
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="emburseWindow" value="#[{ submitDate: '2026-10-19', offset: 0 }]" doc:name="window" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="Call sys-emburse" />
+		</munit:execution>
+	</munit:test>
+
+	<munit:test name="SE-04-offset-above-cap-is-rejected" doc:name="SE-04 offset cap" expectedErrorType="APP:BAD_REQUEST">
+		<munit:behavior>
+			<set-variable variableName="emburseWindow" value="#[{ submitDate: '2026-10-19', offset: 150 }]" doc:name="window over the cap" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="Call sys-emburse" />
+		</munit:execution>
+	</munit:test>
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
+	<munit:test name="SE-05-returns-the-line-items-of-one-report" doc:name="SE-05 line items of one report">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse line items">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET line items of one report" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[output application/json --- [{ lineItemId: 'L1', lineItemStatus: 'Approved' }, { lineItemId: 'L2', lineItemStatus: 'Approved' }]]" mediaType="application/json" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="emburseWindow" value="#[{ reportId: 'PR0055273696' }]" doc:name="window = one report" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="Call sys-emburse" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(2)]" doc:name="two lines" />
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="line items called once">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET line items of one report" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+			<munit-tools:verify-call processor="http:request" times="0" doc:name="reports not called">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET expense reports" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27) -->
+	<munit:test name="SE-OWNER-01-owner-window-sends-ownerUniqueId-and-no-date" doc:name="SE-OWNER-01 owner window: ownerUniqueId, no date parameter">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="GET expense reports" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[output application/json --- { countOfItems: 1, expenseReports: [{ reportId: 'R1', reportOwner: { uniquePersonId: '201016' }, lineItemIds: ['L1'] }] }]" mediaType="application/json" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="emburseWindow" value="#[{ submitDate: '', dateFilter: 'ownerUniqueId', ownerId: '201016', offset: 0 }]" doc:name="owner window" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="Call sys-emburse" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(1)]" doc:name="the owner window passes the input check" />
+			<munit-tools:assert-that expression="#[vars.emburseQuery.ownerUniqueId]" is="#[MunitTools::equalTo('201016')]" doc:name="ownerUniqueId is sent" />
+			<munit-tools:assert-that expression="#[vars.emburseQuery.submitDate default 'none']" is="#[MunitTools::equalTo('none')]" doc:name="no date parameter" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27) -->
+</mule> <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->

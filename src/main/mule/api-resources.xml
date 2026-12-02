@@ -159,8 +159,8 @@
 		<flow-ref name="sys-netsuite-upsert-job-subflow" doc:name="sys-netsuite upsert job" />
 	</flow>
 
-	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
-	<!-- Emburse to Certinia expense import (CRTN-234). Same pattern as the flows above: only vars.route and a flow-ref. -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- Emburse to Certinia expense import (CRTN-234/245). Same pattern as the flows above: only vars.route and a flow-ref. -->
 	<flow name="post:\expense-imports:application\json:prc-expense-import-config" doc:name="POST /expense-imports">
 		<set-variable variableName="route" value="#[{ op: 'expense.start', kind: null, id: null }]" doc:name="route" />
 		<flow-ref name="prc-expense-import-start-subflow" doc:name="prc expense import start" />
@@ -177,6 +177,6 @@
 		<set-variable variableName="emburseWindow" value="#[{ submitDate: attributes.queryParams.submitDate, offset: (attributes.queryParams.offset default '0') as Number }]" doc:name="emburseWindow" />
 		<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="sys-emburse reports" />
 	</flow>
-	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
 </mule>
