@@ -466,7 +466,7 @@ components:
         retryable: { type: boolean }
         correlationId: { type: string }
 
-# start - CRTN-234 - Sudarshan -  internal operations used by prc-expense-import (sub-flows, not HTTP)
+# start - CRTN-234/245 - Sudarshan -  internal operations used by prc-expense-import (sub-flows, not HTTP)
 x-internal-operations:
   sys-certinia-query-records-subflow:
     summary: Generic lookup of records by a key list (SOQL IN, chunked)
@@ -500,4 +500,4 @@ x-internal-operations:
       APP:BAD_REQUEST: "missing sfObject or sfExternalId, or more than 200 records"
       APP:WRITE_NOT_ALLOWED: "token URL host does not match certinia_guard.allowedWriteHostPattern (sandbox only)"
       note: "Certinia per-record failures are returned in output (errorCode, errorMessage), not raised as errors"
-# end - CRTN-234 - Sudarshan -  internal operations used by prc-expense-import
+# end - CRTN-234/245 - Sudarshan -  internal operations used by prc-expense-import

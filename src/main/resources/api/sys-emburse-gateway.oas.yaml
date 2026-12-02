@@ -1,11 +1,11 @@
-# start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file, 2026-11-24)
+# start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file, 2026-11-24)
 # Contract of the one HTTP route the sys-emburse layer exposes through the gateway, so that the APIkit router has a spec
 # to match (the architect's APIkit gateway has one spec per API). It is a read-only test route: it returns one page of
 # Emburse expense reports for one submit day. The process API calls the same sub-flow in-process
 # (flow-ref sys-emburse-get-expense-reports-subflow), never over HTTP.
 # Do not confuse with sys-emburse-api.oas.yaml, which documents the Emburse upstream calls (paths /v3/...), not this route.
 # Like sys-certinia and sys-netsuite, the route answers 404 when gateway.sysRoutes.enabled is false (CloudHub deployment).
-# end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+# end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
 openapi: 3.0.3
 info:
   title: sys-emburse

@@ -1,0 +1,468 @@
+<template>
+    <lightning-card>
+        <div slot="actions">
+            <template lwc:if={environmentLabel}>
+                <lightning-badge label={environmentLabel} data-id="environment"></lightning-badge>
+            </template>
+        </div>
+
+        <template lwc:if={isLoading}>
+            <lightning-spinner alternative-text="Loading" size="small"></lightning-spinner>
+        </template>
+
+        <template lwc:if={accessError}>
+            <div class="slds-var-p-horizontal_medium slds-text-color_error" role="alert" data-id="access-error">
+                {accessError}
+            </div>
+        </template>
+
+        <template lwc:if={hasAccess}>
+            <div class="slds-var-p-horizontal_medium">
+                <lightning-tabset active-tab-value={activeTab}>
+                    <!-- Run now -->
+                    <lightning-tab label="Run now" value="run" onactive={handleTabActive}>
+<div class="tab-body">
+                        <div class="slds-grid slds-wrap slds-gutters">
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_7 slds-var-m-bottom_medium">
+                                <div class="slds-media slds-media_center slds-var-m-bottom_medium">
+                                    <div class="slds-media__figure">
+                                        <lightning-icon icon-name="utility:sync" size="medium" alternative-text="Import"></lightning-icon>
+                                    </div>
+                                    <div class="slds-media__body">
+                                        <h2 class="slds-text-heading_medium">Bring Emburse expenses into Certinia</h2>
+                                        <p class="slds-text-color_weak" data-id="lookback-text">{lookbackText}</p>
+                                    </div>
+                                </div>
+
+                                <ul class="slds-list_vertical slds-var-m-bottom_medium" data-id="criteria">
+                                    <template for:each={importCriteria} for:item="criterion">
+                                        <li key={criterion.key} class="slds-grid slds-var-m-bottom_x-small">
+                                            <lightning-icon
+                                                icon-name="utility:success"
+                                                size="x-small"
+                                                variant="success"
+                                                alternative-text="Included"
+                                                class="slds-var-m-right_x-small"
+                                            ></lightning-icon>
+                                            <span>{criterion.text}</span>
+                                        </li>
+                                    </template>
+                                </ul>
+
+                                <template lwc:if={hasActiveRun}>
+                                    <div
+                                        class="slds-scoped-notification slds-media slds-media_center slds-scoped-notification_light slds-var-m-bottom_medium"
+                                        role="status"
+                                        data-id="active-run-note"
+                                    >
+                                        <div class="slds-media__figure">
+                                            <lightning-icon icon-name="utility:info" size="x-small" alternative-text="Information"></lightning-icon>
+                                        </div>
+                                        <div class="slds-media__body">
+                                            An import is already running. You can start another one when it has finished.
+                                            <lightning-button
+                                                variant="base"
+                                                label="Open the running import"
+                                                onclick={handleOpenActiveRun}
+                                            ></lightning-button>
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <lightning-button
+                                    variant="brand"
+                                    label="Run import"
+                                    icon-name="utility:play"
+                                    data-id="run-import"
+                                    class="slds-var-m-right_small"
+                                    disabled={runDisabled}
+                                    onclick={handleRunImport}
+                                ></lightning-button>
+                                <template lwc:if={showDryRun}>
+                                    <lightning-button
+                                        variant="neutral"
+                                        label="Dry run"
+                                        data-id="dry-run"
+                                        disabled={runDisabled}
+                                        onclick={handleDryRun}
+                                    ></lightning-button>
+                                </template>
+                                <p class="slds-text-body_small slds-text-color_weak slds-var-m-top_small">
+                                    Expenses that are already in Certinia are not created twice. If an amount was changed in Emburse, Certinia receives a correcting line.
+                                </p>
+                            </div>
+
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_5">
+                                <div class="slds-box slds-theme_shade" data-id="last-run-panel">
+                                    <h3 class="slds-text-title_caps slds-var-m-bottom_small">Last import</h3>
+                                    <template lwc:if={hasLastRun}>
+                                        <div class="slds-grid slds-grid_vertical-align-center slds-var-m-bottom_small">
+                                            <span class="slds-text-heading_small slds-var-m-right_small" data-id="last-run-name">
+                                                {lastRun.name}
+                                            </span>
+                                            <span class={lastRunBadgeClass} data-id="last-run-status">{lastRunStatusText}</span>
+                                        </div>
+                                        <p class="slds-text-color_weak slds-var-m-bottom_small">
+                                            <span class="slds-var-m-right_xx-small">Started</span>
+                                            <lightning-formatted-date-time
+                                                value={lastRun.startedAt}
+                                                year="numeric"
+                                                month="short"
+                                                day="2-digit"
+                                                hour="2-digit"
+                                                minute="2-digit"
+                                            ></lightning-formatted-date-time>
+                                            <template lwc:if={lastRun.requestedByName}> by {lastRun.requestedByName}</template>
+                                        </p>
+                                        <template lwc:if={lastRun.durationText}>
+                                            <p class="slds-text-color_weak slds-var-m-bottom_small" data-id="last-run-duration">
+                                                <span class="slds-var-m-right_xx-small">Took</span>{lastRun.durationText}
+                                            </p>
+                                        </template>
+                                        <div class="slds-grid slds-wrap slds-gutters_x-small">
+                                            <template for:each={lastRunTiles} for:item="tile">
+                                                <div key={tile.label} class="slds-col slds-size_1-of-2 slds-var-m-bottom_x-small">
+                                                    <div class="slds-box slds-box_x-small slds-theme_default">
+                                                        <p class="slds-text-title">{tile.label}</p>
+                                                        <p class="slds-text-heading_large">{tile.value}</p>
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                        <lightning-button
+                                            variant="base"
+                                            label="View details"
+                                            data-id="last-run-details"
+                                            onclick={handleViewLastRun}
+                                        ></lightning-button>
+                                    </template>
+                                    <template lwc:else>
+                                        <p class="slds-text-color_weak" data-id="no-last-run">No import has been started yet.</p>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+</lightning-tab>
+
+                    <!-- Import by Report Id -->
+                    <lightning-tab label="Import by Report Id" value="byReport" onactive={handleTabActive}>
+<div class="tab-body">
+                        <p class="slds-text-color_weak slds-var-m-bottom_small">
+                            Import by any of the filters below. Each filter applies only when it has a value. Only expenses with the status {statusText} are imported.
+                        </p>
+                        <lightning-textarea
+                            data-id="reportIds"
+                            label="Emburse report ids (optional)"
+                            placeholder="PR0053897312, PR0053897313"
+                            field-level-help="Emburse report ids separated by commas or new lines. Letters and digits only, at most 20. Reports are imported whatever their submit date."
+                            value={reportIdsText}
+                            onchange={handleReportIdsChange}
+                            onblur={handleReportIdsBlur}
+                        ></lightning-textarea>
+                        <div class="slds-grid slds-wrap slds-gutters">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                                <lightning-record-picker
+                                    data-id="reportOwner"
+                                    label="Report owner (optional)"
+                                    placeholder="Search for an employee"
+                                    object-api-name="Contact"
+                                    value={ownerContactId}
+                                    field-level-help="Only expenses of this employee are imported. The employee id is the Employee ID on the contact."
+                                    onchange={handleOwnerChange}
+                                ></lightning-record-picker>
+                                <template lwc:if={ownerError}>
+                                    <p class="slds-text-color_error slds-var-m-top_x-small" role="alert" data-id="ownerError">{ownerError}</p>
+                                </template>
+                            </div>
+                            <!-- CRTN-234/245 2026-11-27: the milestone filter is hidden until the client confirms it (SHOW_MILESTONE_FILTER in the JS) -->
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2" lwc:if={showMilestoneFilter}>
+                                <lightning-input
+                                    data-id="milestoneKeys"
+                                    type="text"
+                                    label="Milestone ids (optional)"
+                                    placeholder="65556_1, 65556_2"
+                                    field-level-help="Only expenses of these milestones are imported (Emburse milestone ids such as 65556_1). Letters, digits, dot, underscore and hyphen."
+                                    value={milestoneKeysText}
+                                    onchange={handleMilestoneKeysChange}
+                                    onblur={handleMilestoneKeysBlur}
+                                ></lightning-input>
+                            </div>
+                        </div>
+                        <template lwc:if={showDryRun}>
+                            <lightning-input
+                                class="slds-var-m-top_small"
+                                data-id="byReportDryRun"
+                                type="checkbox"
+                                label="Dry run (check only; nothing is written to Certinia)"
+                                checked={byReportDryRun}
+                                onchange={handleByReportDryRunChange}
+                            ></lightning-input>
+                        </template>
+                        <template lwc:if={byReportHint}>
+                            <p class="slds-text-color_weak slds-var-m-top_small" data-id="by-report-hint" aria-live="polite">{byReportHint}</p>
+                        </template>
+                        <lightning-button
+                            class="slds-var-m-top_large slds-show slds-var-m-bottom_small"
+                            variant="brand"
+                            label="Import reports"
+                            icon-name="utility:play"
+                            data-id="import-by-report"
+                            disabled={byReportDisabled}
+                            onclick={handleImportByReport}
+                        ></lightning-button>
+                    </div>
+</lightning-tab>
+
+                    <!-- Status -->
+                    <lightning-tab label="Status" value="status" onactive={handleTabActive}>
+<div class="tab-body">
+                        <template lwc:if={hasCurrentRun}>
+                            <div class="slds-grid slds-grid_vertical-align-center slds-var-m-bottom_small">
+                                <span class="slds-text-heading_small slds-var-m-right_small" data-id="run-name">
+                                    {currentRun.name}
+                                </span>
+                                <lightning-badge label={currentRun.status} data-id="run-status"></lightning-badge>
+                                <lightning-button
+                                    class="slds-var-m-left_small"
+                                    variant="base"
+                                    label="Open record"
+                                    onclick={handleOpenRunRecord}
+                                ></lightning-button>
+                                <lightning-button-icon
+                                    class="slds-var-m-left_small"
+                                    icon-name="utility:refresh"
+                                    alternative-text="Refresh status"
+                                    title="Refresh status"
+                                    onclick={handleRefreshStatus}
+                                ></lightning-button-icon>
+                            </div>
+                            <p class="slds-text-color_weak">{modeText}</p>
+                            <template lwc:if={currentRun.lineStatuses}>
+                                <p class="slds-text-color_weak" data-id="run-statuses">Expense status imported: {currentRun.lineStatuses}</p>
+                            </template>
+                            <template lwc:if={isPolling}>
+                                <p class="slds-text-color_weak" data-id="polling-note">
+                                    Refreshing every 15 seconds until the import finishes.
+                                </p>
+                            </template>
+                            <template lwc:if={isConflict}>
+                                <p class="slds-text-color_error" role="alert" data-id="conflict-note">
+                                    An import is already running.
+                                </p>
+                            </template>
+                            <template lwc:if={currentRun.errorText}>
+                                <p class="slds-text-color_error" data-id="error-text">{currentRun.errorText}</p>
+                            </template>
+
+                            <p class="run-summary slds-var-m-vertical_medium" data-id="run-summary">{runSummary}</p>
+                            <template lwc:if={currentRunDurationText}>
+                                <p class="slds-text-color_weak" data-id="run-duration">
+                                    <span class="slds-var-m-right_xx-small">Took</span>{currentRunDurationText}
+                                </p>
+                            </template>
+
+                            <div class="slds-grid slds-wrap slds-gutters_x-small" data-id="count-tiles">
+                                <template for:each={countItems} for:item="item">
+                                    <div key={item.key} class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4 slds-var-m-bottom_x-small">
+                                        <div class="count-tile slds-box slds-box_x-small slds-theme_default">
+                                            <p class="slds-text-title slds-grid slds-grid_vertical-align-center">
+                                                <span>{item.label}</span>
+                                                <lightning-helptext class="slds-var-m-left_xx-small" content={item.help}></lightning-helptext>
+                                            </p>
+                                            <p class="slds-text-heading_large" data-id="count-value">{item.value}</p>
+                                            <p class="slds-text-body_small slds-text-color_weak">{item.caption}</p>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <lightning-accordion allow-multiple-sections-open class="slds-var-m-top_small" data-id="count-help">
+                                <lightning-accordion-section name="meaning" label="What do these numbers mean?">
+                                    <ul class="meaning-list">
+                                        <template for:each={countDefinitions} for:item="definition">
+                                            <li key={definition.key} class="slds-var-m-bottom_x-small">
+                                                <strong>{definition.label}:</strong> {definition.help}
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </lightning-accordion-section>
+                            </lightning-accordion>
+
+                            <template lwc:if={hasExceptions}>
+                                <lightning-datatable
+                                    key-field="id"
+                                    data={exceptionRows}
+                                    columns={exceptionColumns}
+                                    hide-checkbox-column
+                                    data-id="exceptions-table"
+                                ></lightning-datatable>
+                            </template>
+                            <template lwc:else>
+                                <p class="slds-text-color_weak">No held or rejected expenses reported.</p>
+                            </template>
+                        </template>
+                        <template lwc:else>
+                            <p class="slds-text-color_weak">
+                                No import selected. Start an import, or open one from the History tab.
+                            </p>
+                        </template>
+                    </div>
+</lightning-tab>
+
+                    <!-- History -->
+                    <lightning-tab label="History" value="history" onactive={handleTabActive}>
+<div class="tab-body">
+                        <div class="toolbar-row">
+                            <lightning-button
+                                variant="neutral"
+                                label="Refresh"
+                                icon-name="utility:refresh"
+                                data-id="refresh-history"
+                                onclick={handleRefreshHistory}
+                            ></lightning-button>
+                        </div>
+                        <template lwc:if={hasHistory}>
+                            <lightning-datatable
+                                key-field="recordId"
+                                data={history}
+                                columns={historyColumns}
+                                hide-checkbox-column
+                                data-id="history-table"
+                                onrowaction={handleHistoryRowAction}
+                            ></lightning-datatable>
+                        </template>
+                        <template lwc:else>
+                            <p class="slds-text-color_weak">No imports yet.</p>
+                        </template>
+                    </div>
+</lightning-tab>
+
+                    <!-- Import Scheduler (custom permission Emburse_Import_Admin) -->
+                    <template lwc:if={isAdmin}>
+                        <lightning-tab label="Import Scheduler" value="admin" onactive={handleTabActive}>
+                            <div class="tab-body">
+                                <div class="slds-grid slds-wrap slds-gutters">
+                                    <div class="slds-col slds-size_1-of-1 slds-large-size_7 slds-var-m-bottom_large">
+                                        <div class="slds-grid slds-grid_vertical-align-center slds-var-m-bottom_medium">
+                                            <lightning-icon icon-name="utility:clock" size="medium" alternative-text="Schedule" class="slds-var-m-right_small"></lightning-icon>
+                                            <div>
+                                                <h2 class="slds-text-heading_medium">Scheduled import</h2>
+                                                <p class="slds-text-color_weak" data-id="job-state">{jobStateText}</p>
+                                            </div>
+                                        </div>
+
+                                        <div class="info-row slds-var-m-bottom_medium">
+                                        <div class="current-schedule slds-box" role="status" data-id="current-schedule">
+                                            <p class="slds-text-title_caps">Scheduled now</p>
+                                            <p class="current-schedule-title" data-id="current-schedule-title">{currentScheduleTitle}</p>
+                                            <p class="slds-text-body_small slds-text-color_weak" data-id="current-schedule-note">{currentScheduleNote}</p>
+                                        </div>
+
+                                        <div class="tz-banner slds-media slds-media_center" role="status" data-id="tz-banner">
+                                            <div class="slds-media__figure">
+                                                <lightning-icon icon-name="utility:world" size="small" alternative-text="Time zone"></lightning-icon>
+                                            </div>
+                                            <div class="slds-media__body">
+                                                <p class="slds-text-title_caps">Your time zone</p>
+                                                <p class="tz-name" data-id="tz-name">{timeZoneDisplay}</p>
+                                                <p class="slds-text-body_small" data-id="tz-note">{timeZoneText}</p>
+                                            </div>
+                                        </div>
+                                        </div>
+
+                                        <div class="slds-grid slds-wrap slds-gutters slds-var-m-bottom_small">
+                                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                                                <lightning-input
+                                                    data-id="adminTime"
+                                                    type="time"
+                                                    label={timeLabel}
+                                                    value={adminTime}
+                                                    required
+                                                    onchange={handleAdminTimeChange}
+                                                ></lightning-input>
+                                            </div>
+                                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-align-bottom">
+                                                <lightning-input
+                                                    data-id="adminEnabled"
+                                                    type="toggle"
+                                                    label="Scheduled"
+                                                    checked={adminEnabled}
+                                                    message-toggle-active="Scheduled"
+                                                    message-toggle-inactive="Not scheduled"
+                                                    onchange={handleAdminEnabledChange}
+                                                ></lightning-input>
+                                            </div>
+                                        </div>
+
+                                        <fieldset class="slds-form-element slds-var-m-bottom_medium">
+                                            <legend class="slds-form-element__legend slds-form-element__label">Days of the week</legend>
+                                            <div class="day-row" data-id="adminDays">
+                                                <template for:each={dayItems} for:item="day">
+                                                    <div key={day.code} class="day-cell">
+                                                        <lightning-input
+                                                            type="checkbox-button"
+                                                            label={day.label}
+                                                            variant="label-hidden"
+                                                            name={day.code}
+                                                            data-day={day.code}
+                                                            checked={day.checked}
+                                                            onchange={handleDayToggle}
+                                                        ></lightning-input>
+                                                        <span class="day-label" data-id="day-label">{day.label}</span>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                            <div class="slds-var-m-top_x-small">
+                                                <lightning-button variant="base" label="Weekdays" data-id="days-weekdays" onclick={handleWeekdays}></lightning-button>
+                                                <span class="slds-var-m-horizontal_x-small slds-text-color_weak">|</span>
+                                                <lightning-button variant="base" label="Every day" data-id="days-all" onclick={handleEveryDay}></lightning-button>
+                                            </div>
+                                        </fieldset>
+
+                                        <template lwc:if={hasUnsavedChanges}>
+                                            <p class="unsaved slds-var-m-bottom_small" role="status" data-id="unsaved">
+                                                <lightning-icon icon-name="utility:warning" size="x-small" alternative-text="Unsaved changes" class="slds-var-m-right_x-small"></lightning-icon>{unsavedText}
+                                            </p>
+                                        </template>
+                                        <div class="action-row">
+                                            <lightning-button
+                                                variant="brand"
+                                                label={rescheduleLabel}
+                                                icon-name="utility:save"
+                                                data-id="reschedule"
+                                                disabled={isBusy}
+                                                onclick={handleReschedule}
+                                            ></lightning-button>
+                                        </div>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-large-size_5">
+                                        <div class="slds-box slds-theme_shade">
+                                            <h3 class="slds-text-title_caps slds-var-m-bottom_small">Summary</h3>
+                                            <template lwc:if={settings.nextFireTime}>
+                                                <p class="slds-var-m-bottom_small" data-id="next-import">
+                                                    <span class="slds-text-title">Next import</span><br />
+                                                    {nextImportText}
+                                                </p>
+                                            </template>
+                                            <p class="slds-var-m-bottom_small" data-id="scheduled-statuses">
+                                                <span class="slds-text-title">Expense status imported</span><br />
+                                                {scheduledStatusText}
+                                            </p>
+                                            <p class="slds-text-color_weak slds-text-body_small">
+                                                The setting Emburse Import Setting (Setup, Custom Metadata Types) is the master switch:
+                                                Enabled must be checked there and the day must be allowed there, in addition to the
+                                                time and days chosen here. The expense statuses to import are set there too.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </lightning-tab>
+                    </template>
+                </lightning-tabset>
+            </div>
+        </template>
+    </lightning-card>
+</template>

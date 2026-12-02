@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Emburse Expense Integration</label>
+    <description>CRTN-234/245: Mulesoft Integration user only. The three Emburse ID fields Mule writes (report, line, milestone). No console, custom permissions or tab. Object access and setting the owner come from the user's profile.</description>
+    <hasActivationRequired>false</hasActivationRequired>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>pse__Expense__c.Emburse_Line_ID__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>pse__Expense_Report__c.Emburse_Report_ID__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>pse__Milestone__c.Emburse_Allocation_ID__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+</PermissionSet>

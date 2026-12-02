@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Max_Poll_Attempts__c</fullName>
+    <label>Max Poll Attempts</label>
+    <description>Maximum number of status polls (two minutes apart) before the run is marked UNKNOWN. 30 polls is about one hour.</description>
+    <inlineHelpText>Polls before the run is marked UNKNOWN.</inlineHelpText>
+    <type>Number</type>
+    <defaultValue>30</defaultValue>
+    <precision>3</precision>
+    <scale>0</scale>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

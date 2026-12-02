@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Imported_Lines__c</fullName>
+    <label>Imported Lines</label>
+    <description>Lines written to Certinia by this run: created + updated + adjusted. Skipped duplicates, excluded and rejected lines are not counted. CRTN-234/245.</description>
+    <inlineHelpText>Lines this run wrote to Certinia (created + updated + adjusted).</inlineHelpText>
+    <type>Number</type>
+    <precision>8</precision>
+    <scale>0</scale>
+    <formula>BLANKVALUE(Created_Count__c, 0) + BLANKVALUE(Updated_Count__c, 0) + BLANKVALUE(Adjusted__c, 0)</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+</CustomField>

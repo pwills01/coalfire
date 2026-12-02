@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245 2026-11-30: purge of old Emburse import runs (90 days clean, 365 days needing attention). New classes only. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>EmburseImportPurgeBatch</members>
+        <members>EmburseImportPurgeScheduler</members>
+        <members>EmburseImportPurgeTest</members>
+        <name>ApexClass</name>
+    </types>
+    <version>68.0</version>
+</Package>

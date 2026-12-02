@@ -1,5 +1,5 @@
 %dw 2.0
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file)
 /**
  * Splits one Emburse line item into one entry per allocation and validates the split.
  * No FX math: amounts are taken as given by Emburse (exact decimals).
@@ -19,11 +19,11 @@
 
 fun isReimbursement(cfg) = (cfg.currencyMode default "INCURRED") == "REIMBURSEMENT"
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
 fun isBoth(cfg) = (cfg.currencyMode default "INCURRED") == "ORIGINAL_AND_REIMBURSEMENT"
 
 // Converted (reimbursement) amount of one allocation and currency of the line; used by ORIGINAL_AND_REIMBURSEMENT only
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (customer currency and amount, Q-96, 2026-11-25)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (customer currency and amount, Q-96, 2026-11-25)
 // Developer decision 2026-11-25 (Q-96): the reimbursement currency is the customer (resource) currency, line.currencyCustomer, and the amount is the
 // allocation's share of line.amountCustomer, so Certinia keeps Emburse's own conversion instead of recalculating at its org rate
 // (QA example: 38.95 GBP = 52.17 USD; Certinia alone gave 51.25). When Emburse sends no customer currency or amount the older fields are used
@@ -61,14 +61,14 @@ fun reimbursementAmount(line, alloc) = do {
 	if (hasCustomer(line) and (idx >= 0)) customerAmounts(line)[idx]
 	else alloc.amountSpentApproved
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (customer currency and amount, Q-96, 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (customer currency and amount, Q-96, 2026-11-25)
 
 // Certinia field pse__Exchange_Rate_Resource_Defined__c: converted / original, 6 decimals, only when the currencies differ and both amounts are non-zero. Otherwise null.
 fun exchangeRate(originalAmount, originalCurrency, convertedAmount, convertedCurrency) =
 	if (isEmpty(originalCurrency default "") or isEmpty(convertedCurrency default "") or (originalCurrency == convertedCurrency)) null
 	else if (((originalAmount default 0) == 0) or ((convertedAmount default 0) == 0)) null
 	else ((convertedAmount as Number) / (originalAmount as Number)) as String {format: "0.000000"} as Number
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
 
 // Amount written to Certinia for one allocation
 fun allocationAmount(alloc, cfg = {}) =
@@ -93,4 +93,4 @@ fun splitIsValid(line, cfg = {}) =
 // One { line, alloc } pair per allocation
 fun splitLine(line) =
 	(line.allocations default []) map (a) -> { line: line, alloc: a }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration

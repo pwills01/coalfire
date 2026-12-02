@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Milestone_Keys__c</fullName>
+    <label>Milestone Ids</label>
+    <description>Optional milestone id filter (Emburse allocation id, for example 65556_1) of a by-report run, comma separated. The import applies it after the report is read. Sent to the import service as milestoneKeys. CRTN-234/245.</description>
+    <inlineHelpText>Optional milestone id filter used for this run.</inlineHelpText>
+    <type>Text</type>
+    <length>255</length>
+    <required>false</required>
+</CustomField>

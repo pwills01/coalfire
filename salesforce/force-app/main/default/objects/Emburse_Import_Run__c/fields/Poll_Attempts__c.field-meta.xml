@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Poll_Attempts__c</fullName>
+    <label>Poll Attempts</label>
+    <description>Number of status polls made against Mule for this run. Compared with Max_Poll_Attempts__c of the Emburse Import Setting.</description>
+    <inlineHelpText>Status polls made so far.</inlineHelpText>
+    <type>Number</type>
+    <precision>3</precision>
+    <scale>0</scale>
+    <required>false</required>
+</CustomField>

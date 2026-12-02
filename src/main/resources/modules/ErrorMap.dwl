@@ -25,13 +25,13 @@ var table = {
 	"APP:TAX_RESULT_INVALID": { status: 422, code: "TAX_RESULT_INVALID", retryable: false },
 	"APP:NS_UNAVAILABLE":  { status: 503, code: "NETSUITE_UNAVAILABLE", retryable: true },
 	"APP:NS_AUTH":         { status: 500, code: "NETSUITE_AUTH_FAILED", retryable: false },
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
 	"APP:EMBURSE_REJECTED":     { status: 422, code: "EMBURSE_REJECTED",     retryable: false },
 	"APP:EMBURSE_UNAVAILABLE":  { status: 503, code: "EMBURSE_UNAVAILABLE",  retryable: true },
 	"APP:EMBURSE_RATE_LIMITED": { status: 503, code: "EMBURSE_RATE_LIMITED", retryable: true },
 	"APP:EMBURSE_AUTH":         { status: 500, code: "EMBURSE_AUTH_FAILED",  retryable: false },
 	"APP:WRITE_NOT_ALLOWED":    { status: 403, code: "WRITE_NOT_ALLOWED",    retryable: false },
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
 	"SALESFORCE:CONNECTIVITY": { status: 503, code: "CERTINIA_UNAVAILABLE", retryable: true },
 	"SALESFORCE:TIMEOUT":      { status: 503, code: "CERTINIA_UNAVAILABLE", retryable: true },
 	"SALESFORCE:UNAVAILABLE":  { status: 503, code: "CERTINIA_UNAVAILABLE", retryable: true }

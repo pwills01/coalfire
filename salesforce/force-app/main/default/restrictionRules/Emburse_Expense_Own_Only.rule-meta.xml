@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<RestrictionRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <active>true</active>
+    <description>CRTN-234/245: users with the Emburse Expense Own Reports Only custom permission (individual contributors) see only the Expenses they own. Imported expenses are owned by the employee's Salesforce user. Everyone else is unaffected.</description>
+    <enforcementType>Restrict</enforcementType>
+    <masterLabel>Emburse Expense Own Only</masterLabel>
+    <recordFilter>OwnerId = $User.Id</recordFilter>
+    <targetEntity>pse__Expense__c</targetEntity>
+    <userCriteria>$Permission.Emburse_Expense_Own_Only = true</userCriteria>
+    <version>1</version>
+</RestrictionRule>

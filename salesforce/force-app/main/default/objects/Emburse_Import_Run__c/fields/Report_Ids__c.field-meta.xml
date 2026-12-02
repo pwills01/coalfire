@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Report_Ids__c</fullName>
+    <label>Report Ids</label>
+    <description>Emburse report ids requested for a MANUAL_BY_REPORT run, upper-case, comma separated (at most 20). Blank for the other triggers. Sent to Mule as reportIds.</description>
+    <inlineHelpText>Emburse report ids requested (by-report runs only).</inlineHelpText>
+    <type>LongTextArea</type>
+    <length>1000</length>
+    <visibleLines>3</visibleLines>
+    <required>false</required>
+</CustomField>

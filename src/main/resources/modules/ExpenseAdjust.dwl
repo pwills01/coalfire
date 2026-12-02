@@ -2,7 +2,7 @@
 import mergeWith from dw::core::Objects
 import modules::ExpenseMap
 import modules::ExpenseSplit
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, new file 2026-11-25)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, new file 2026-11-25)
 /**
  * Amount corrections after import (developer decision 2026-11-25, Q-90, A-29, A-36).
  *
@@ -133,9 +133,9 @@ fun foldOne(root, rows) = do {
 	var dry = not isEmpty(rows filter (($.dryRun default false) == true))
 	---
 	if (firstBad == null) { lineKey: root, outcome: "ADJUSTED", reason: null, dryRun: dry }
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (keep the error detail when halves are folded, 2026-11-30)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (keep the error detail when halves are folded, 2026-11-30)
 	else if (isEmpty(created)) ({ lineKey: root, outcome: firstBad.outcome, reason: firstBad.reason, dryRun: dry } ++ (if (firstBad.detail == null) {} else { detail: firstBad.detail }))
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (keep the error detail, 2026-11-30)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (keep the error detail, 2026-11-30)
 	else { lineKey: root, outcome: "FAILED", reason: "ADJUSTMENT_PARTIAL", dryRun: dry }
 }
 
@@ -146,4 +146,4 @@ fun fold(outcomes) = do {
 	---
 	(list filter (not isHalf($))) ++ (groups pluck ((rows, root) -> foldOne(root as String, rows)))
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, new file 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, new file 2026-11-25)

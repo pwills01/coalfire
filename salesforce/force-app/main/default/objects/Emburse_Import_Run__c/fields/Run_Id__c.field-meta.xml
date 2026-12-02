@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Run_Id__c</fullName>
+    <label>Run Id</label>
+    <description>Run id returned by Mule (the runId of the 202 response and of GET /prc-expense-import/api/v1/expense-imports/{runId}). Blank until Mule has accepted the run. Unique external id; written by Apex only.</description>
+    <inlineHelpText>Import service run id. Blank until the import starts.</inlineHelpText>
+    <type>Text</type>
+    <length>80</length>
+    <externalId>true</externalId>
+    <unique>true</unique>
+    <caseSensitive>false</caseSensitive>
+    <required>false</required>
+</CustomField>

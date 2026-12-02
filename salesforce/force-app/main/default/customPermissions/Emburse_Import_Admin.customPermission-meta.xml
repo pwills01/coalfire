@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomPermission xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Emburse Import Admin</label>
+    <description>Allows a user to see the Admin tab of the emburseImportConsole and to reschedule or unschedule the Emburse import job. Checked in Apex with FeatureManagement.checkPermission. Granted by Emburse_Import_Admin.</description>
+</CustomPermission>

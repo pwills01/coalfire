@@ -2,11 +2,11 @@
 import take from dw::core::Arrays
 import mergeWith from dw::core::Objects
 import modules::ExpenseMap
-import modules::ExpenseKeys // CRTN-234 2026-11-25: project key for the mixed-project split
+import modules::ExpenseKeys // CRTN-234/245 2026-11-25: project key for the mixed-project split
 import modules::ExpenseOutcomes
-import modules::ExpenseSplit // CRTN-234 2026-11-24: original and reimbursement currency
-import modules::ExpenseAdjust // CRTN-234 2026-11-25: amount corrections
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file)
+import modules::ExpenseSplit // CRTN-234/245 2026-11-24: original and reimbursement currency
+import modules::ExpenseAdjust // CRTN-234/245 2026-11-25: amount corrections
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file)
 /**
  * Orchestration helpers for the Emburse -> Certinia expense import (prc-expense-import.xml).
  * Every function is pure so it can be tested without Mule. The flows only move data between
@@ -24,7 +24,7 @@ import modules::ExpenseAdjust // CRTN-234 2026-11-25: amount corrections
 fun days(today, lookbackDays) =
 	(0 to lookbackDays) map ((n) -> ((today as Date) - ("P$(n)D" as Period)) as String { format: "yyyy-MM-dd" })
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
 // One scan pass per date filter of emburse.reportDateFilters. Each filter has its own look-back (filterLookbacks, for example
 // { submitDate: 90, exportDate: 7 }); the run's lookbackDays is the ceiling for every pass, so a narrow manual run narrows both.
 // Owner scan (Q-114): when the request names report owners and ownerScan is on, there is one pass per owner and no day loop: Emburse is asked for
@@ -56,7 +56,7 @@ fun submittedWithin(reports, today, lookbackDays) = do {
 
 // Reports not read yet by an earlier pass or page: a report found by both filters is imported once.
 fun unseenReports(reports, seenIds) = (reports default []) filter ((r) -> (not ((seenIds default []) contains r.reportId)))
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
 
 // Page offsets for one day, never above Emburse's cap: [0, pageSize, 2*pageSize, ...]
 fun offsets(pageSize, maxOffset) = (0 to floor(maxOffset / pageSize)) map ($ * pageSize)
@@ -64,7 +64,7 @@ fun offsets(pageSize, maxOffset) = (0 to floor(maxOffset / pageSize)) map ($ * p
 // ---------------------------------------------------------------- request validation
 // body: the optional POST body ({ dryRun, lookbackDays }); defaults come from properties.
 // NOTE: in DataWeave "not a or b" means "not (a or b)", so every "not" below is parenthesised.
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (request fields of the Salesforce trigger, 2026-11-24)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (request fields of the Salesforce trigger, 2026-11-24)
 // Optional lists and the trigger sent by the Salesforce console and scheduler:
 //   trigger      SCHEDULED | MANUAL_STANDARD | MANUAL_BY_REPORT (default: MANUAL_BY_REPORT when reportIds are given, else MANUAL_STANDARD)
 //   requestedBy  Salesforce user id (letters and digits, up to 18). An id only, no name or e-mail
@@ -76,11 +76,11 @@ fun cleanList(raw, toUpper = false) =
 	if (raw is Array) (((raw filter ((x) -> x is String)) map ((x) -> if (toUpper) upper(trim(x)) else trim(x))) filter ((x) -> not isEmpty(x))) distinctBy ((x) -> x)
 	else []
 var triggers = ["SCHEDULED", "MANUAL_STANDARD", "MANUAL_BY_REPORT"]
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (non-hyphenated report ids, G6 of the Emburse API review, 2026-11-27)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (non-hyphenated report ids, G6 of the Emburse API review, 2026-11-27)
 // The Emburse spec wants report ids WITHOUT hyphens (for example PR0055766004). A hyphenated id typed by a user is normalised here.
 fun dropHyphens(raw) = if (raw is Array) raw map ((x) -> if (x is String) (x replace "-" with "") else x) else raw
 fun normalizeReportIds(raw) = (cleanList(dropHyphens(raw), true)) filter ((x) -> not isEmpty(x))
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (non-hyphenated report ids, G6 of the Emburse API review, 2026-11-27)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (non-hyphenated report ids, G6 of the Emburse API review, 2026-11-27)
 
 fun validateRequest(body, defaultDryRun, defaultLookbackDays) = do {
 	var b = body default {}
@@ -97,8 +97,8 @@ fun validateRequest(body, defaultDryRun, defaultLookbackDays) = do {
 		reportIds: reportIds,
 		employeeIds: cleanList(b.employeeIds),
 		projectKeys: cleanList(b.projectKeys),
-		milestoneKeys: cleanList(b.milestoneKeys), // CRTN-234 2026-11-26
-		lineStatuses: cleanList(b.lineStatuses), // CRTN-234 2026-11-26: statuses to import in this run, blank = configured default
+		milestoneKeys: cleanList(b.milestoneKeys), // CRTN-234/245 2026-11-26
+		lineStatuses: cleanList(b.lineStatuses), // CRTN-234/245 2026-11-26: statuses to import in this run, blank = configured default
 		invalid:
 			if ((not (dry is Boolean))) "dryRun must be true or false"
 			else if (((not (lookback is Number)) or (lookback < 0)) or (lookback > 120)) "lookbackDays must be a number from 0 to 120"
@@ -112,7 +112,7 @@ fun validateRequest(body, defaultDryRun, defaultLookbackDays) = do {
 			else null
 	}
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (request fields of the Salesforce trigger, 2026-11-24)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (request fields of the Salesforce trigger, 2026-11-24)
 
 // ---------------------------------------------------------------- run lock
 // A lock older than ttlMinutes is stale (a run that died) and may be taken over
@@ -126,7 +126,7 @@ fun flattenLines(reports): Array<Any> =
 	(reports default []) flatMap (r) ->
 		((r.lineItems default []) flatMap (l) ->
 			(([l] ++ (l.children default [])) map (x) ->
-				{ ownerId: (r.reportOwner.uniquePersonId default r.reportOwner.personUniqueId), reportId: r.reportId, reportName: r.reportName, line: x })) // CRTN-234 2026-11-24: reportName added (report Name in Certinia)
+				{ ownerId: (r.reportOwner.uniquePersonId default r.reportOwner.personUniqueId), reportId: r.reportId, reportName: r.reportName, line: x })) // CRTN-234/245 2026-11-24: reportName added (report Name in Certinia)
 
 // A report list entry holds only lineItemIds (Emburse, verified in QA): the process flow reads the
 // lines per report from the line-items call and puts them on the report as lineItems, so flattenLines can read them.
@@ -134,7 +134,7 @@ fun flattenLines(reports): Array<Any> =
 fun needsLines(report) = not isEmpty(report.lineItemIds default [])
 fun withLines(report, lines) = report mergeWith { lineItems: (lines default []) }
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (line completeness, G1 of the Emburse API review, 2026-11-27)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line completeness, G1 of the Emburse API review, 2026-11-27)
 // The line-items call answers one page at a time; the product spec describes pages of 10 with next and previous links. A report is COMPLETE when
 // every id in its lineItemIds is among the lines received (children included). The process layer keeps asking for the next page until the report
 // is complete, the page is empty, or emburse.lineItemsMaxPages is reached. An INCOMPLETE report is never imported: each of its ids gets
@@ -148,18 +148,18 @@ fun missingLineIds(report, lines) = do {
 fun linesComplete(report, lines) = isEmpty(missingLineIds(report, lines))
 fun incompleteOutcomes(report) =
 	(report.lineItemIds default []) map ((id) -> { lineKey: id as String, outcome: "REJECTED", reason: "REPORT_LINES_INCOMPLETE" })
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (line completeness, G1 of the Emburse API review, 2026-11-27)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line completeness, G1 of the Emburse API review, 2026-11-27)
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report status filter in DataWeave only, 2026-11-24)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status filter in DataWeave only, 2026-11-24)
 // Report status filter. The Emburse report list is asked for the submitDate day only (no reportStatus parameter); the filter lives here.
 // cfg.reportStatuses (emburse.reportStatuses): the reportStatus values whose lines are read, compared without regard to case.
 // A BLANK list switches the filter off (every report is read). Emburse sets "Multiple Statuses" when a report's lines differ in status.
 // Caution (QA observation): a report still in "Pending Approval" can already hold Approved lines; such a report is skipped while the list is
 // "Approved,Multiple Statuses". Developer decision 2026-11-24: keep the default and filter lines by status (Approved) only.
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (OPEN DECISION Q-109, comment only, 2026-11-27)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (OPEN DECISION Q-109, comment only, 2026-11-27)
 // DECIDED 2026-11-27 (Q-109 closed): blank emburse.reportStatuses = every report of the window is read, and the line status decides.
 // A populated list keeps only reports whose status is in it. Reports are not skipped by status by default.
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (OPEN DECISION Q-109, comment only, 2026-11-27)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (OPEN DECISION Q-109, comment only, 2026-11-27)
 fun statusOk(report, cfg) =
 	// NOTE: "contains" is an infix function, so it is parenthesised against "or" (same precedence trap as "not a or b")
 	isEmpty(cfg.reportStatuses default []) or
@@ -177,64 +177,64 @@ fun reportsToRead(reports, cfg) =
 // How many reports the status filter dropped (for the run log)
 fun reportsSkippedByStatus(reports, cfg) =
 	if (byReport(cfg)) 0 else sizeOf((reports default []) filter ((r) -> not statusOk(r, cfg)))
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report status filter in DataWeave only, 2026-11-24)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status filter in DataWeave only, 2026-11-24)
 
 // Filters and maps every line. holds = outcomes decided now, candidates = lines to look up in Certinia
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
 // PER_EMBURSE_REPORT only. One project: the key stays the Emburse report id. More than one: the lowest project key (the primary) keeps the bare id,
 // every other project gets <report id>-<project key>, so each Certinia report holds one project. Report Name stays the Emburse reportName.
 fun splitReportKey(c, projectsOfReport, cfg) = do {
 	var projects = projectsOfReport[(c.reportNumber default "") as String] default []
-	var sk = ExpenseKeys::splitKey(c.projectKey, c.milestoneKey, cfg) // CRTN-234 2026-11-26: project, or milestone when milestone coding is on
+	var sk = ExpenseKeys::splitKey(c.projectKey, c.milestoneKey, cfg) // CRTN-234/245 2026-11-26: project, or milestone when milestone coding is on
 	---
 	if (perEmburseReport(cfg) and (sizeOf(projects) > 1) and (not isEmpty(c.reportNumber default "")) and (sk != projects[0]))
 		(c mergeWith { reportKey: (c.reportNumber as String) ++ "-" ++ sk })
 	else c
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
 
 fun prepare(reports, cfg, crosswalk) = do {
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
 	// cfg.employeeIds and cfg.projectKeys come from the POST body (manual run). They narrow the run in DataWeave; what they remove is counted as
 	// EXCLUDED (EMPLOYEE_FILTER, PROJECT_FILTER), never dropped silently, so the counts invariant holds. Blank list = no filter.
 	var allLines = flattenLines(reports) as Array<Object>
 	var employeeOk = (x) -> isEmpty(cfg.employeeIds default []) or ((cfg.employeeIds default []) contains ((x.ownerId default "") as String))
 	var lines = allLines filter ((x) -> employeeOk(x))
 	var droppedByEmployee = (allLines filter ((x) -> not employeeOk(x))) map (x) -> { lineKey: x.line.lineItemId, outcome: "EXCLUDED", reason: "EMPLOYEE_FILTER" }
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number and report name, 2026-11-24)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number and report name, 2026-11-24)
 	var processed = lines map (x) -> ExpenseMap::process(x.line, x.ownerId, cfg, crosswalk, x.reportId, x.reportName)
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number and report name, 2026-11-24)
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number and report name, 2026-11-24)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
 	// Certinia keeps one Project per Expense Report and will not change it, so a report cannot hold lines of other projects (developer assumption 2026-11-25).
 	// projectsOfReport = every project key of every allocation of the Emburse report (all lines, before any filter, so it does not change between runs).
 	var projectsOfReport = (allLines groupBy ((x) -> (x.reportId default "") as String)) mapObject ((v, k) -> (k): ((flatten(v map ((x) -> ((x.line.allocations default []) map ((a) -> ExpenseKeys::splitKey(ExpenseKeys::projectKey(a, cfg), ExpenseKeys::milestoneKey(a, cfg), cfg))))) filter ((p) -> p != null)) map ((p) -> p as String)) distinctBy ((p) -> p) orderBy ((p) -> p))
 	var allCandidates = flatten((processed filter ($.hold == null)) map ((p) -> p.candidates map ((c) -> splitReportKey(c, projectsOfReport, cfg)))) distinctBy $.lineKey
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
 	var projectOk = (c) -> isEmpty(cfg.projectKeys default []) or ((cfg.projectKeys default []) contains ((c.projectKey default "") as String))
 	var droppedByProject = (allCandidates filter ((c) -> not projectOk(c))) map (c) -> { lineKey: c.lineKey, outcome: "EXCLUDED", reason: "PROJECT_FILTER" }
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone filter, 2026-11-26)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone filter, 2026-11-26)
 	// cfg.milestoneKeys (request milestoneKeys = allocations[].allocationId): a line already dropped by the project filter is not counted twice.
 	var milestoneOk = (c) -> isEmpty(cfg.milestoneKeys default []) or ((cfg.milestoneKeys default []) contains ((c.milestoneKey default "") as String))
 	var droppedByMilestone = (allCandidates filter ((c) -> projectOk(c) and (not milestoneOk(c)))) map (c) -> { lineKey: c.lineKey, outcome: "EXCLUDED", reason: "MILESTONE_FILTER" }
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone filter, 2026-11-26)
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone filter, 2026-11-26)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
 	---
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (allocation-level exclusions, update 2026-11-17)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (allocation-level exclusions, update 2026-11-17)
 	{
 		holds: ((processed filter ($.hold != null)) map (p) -> { lineKey: p.lineItemId, outcome: p.hold.outcome, reason: p.hold.reason })
 			++ flatten((processed filter ($.hold == null)) map ((p) -> p.allocationHolds default []))
-			// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
+			// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
 			++ droppedByEmployee ++ droppedByProject ++ droppedByMilestone,
-			// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
-		// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (allocation-level exclusions, update 2026-11-17)
+			// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
+		// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (allocation-level exclusions, update 2026-11-17)
 		candidates: allCandidates filter ((c) -> projectOk(c) and milestoneOk(c))
 	}
 }
 
 // Lines already in Certinia (by line key) are skipped, not written again
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
 // cfg.adjustments.enabled: a known key whose amount or currency changed in Emburse gets an offset line plus a new line (see ExpenseAdjust);
 // off = the old behaviour (a known key is always skipped).
 fun splitDuplicates(candidates, existing, cfg, today = now()) =
@@ -247,7 +247,7 @@ fun splitDuplicates(candidates, existing, cfg, today = now()) =
 			remaining: candidates filter (not (known contains $.lineKey))
 		}
 	}
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
 
 // ---------------------------------------------------------------- state fields per write recipe
 // APPROVED_ON_INSERT: records are created already Approved, Submitted and Included in Financials (story AC1)
@@ -258,7 +258,7 @@ fun stateFields(cfg) =
 		{ pse__Status__c: "Approved", pse__Submitted__c: true, pse__Approved__c: true, pse__Include_In_Financials__c: true }
 	else {}
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b, 2026-11-24: reopen, add lines, re-approve)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b, 2026-11-24: reopen, add lines, re-approve)
 // Recipe REOPEN_ADD_REAPPROVE. An approved Certinia expense report cannot take new lines, so for a report that already exists and is locked:
 //   1. verify it is not invoiced (report or any line invoiced / on a billing event item); if it is, its lines are REJECTED REPORT_LOCKED
 //   2. unlock the report header in ONE update: Status Draft, Submitted false, Approved false, Include In Financials false
@@ -313,7 +313,7 @@ fun markLeftDraft(outcomes, ready, relockResults) = do {
 	---
 	outcomes map (o) -> if (lineKeys contains o.lineKey) (o mergeWith { outcome: "FAILED", reason: "REPORT_LEFT_DRAFT" }) else o
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (batch 2b)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b)
 
 // ---------------------------------------------------------------- resolve Resource and Project
 fun resolveOne(c, resources, projects, cfg) = do {
@@ -322,13 +322,29 @@ fun resolveOne(c, resources, projects, cfg) = do {
 	var why =
 		if (res == null) "RESOURCE_NOT_FOUND"
 		else if (not (res.pse__Is_Resource_Active__c default false)) "RESOURCE_INACTIVE"
+		// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01)
+		else if ((cfg.ownerFromResource default false) and isEmpty(res.pse__Salesforce_User__c default "")) "SALESFORCE_USER_NOT_FOUND"
+		else if ((cfg.ownerFromResource default false) and (not (res.pse__Salesforce_User__r.IsActive default false))) "SALESFORCE_USER_INACTIVE"
+		// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01)
 		else if (proj == null) "PROJECT_NOT_FOUND"
 		else if (not (proj.pse__Is_Active__c default false)) "PROJECT_INACTIVE"
 		else if (proj.pse__Closed_for_Expense_Entry__c default false) "PROJECT_CLOSED"
 		else null
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (what was missing, in the run record, 2026-12-01)
+	// The value that was not found in Salesforce goes on the outcome as detail (shown in the run record's exceptions): the Emburse key and the
+	// Salesforce field it was matched on, and the Contact or User id when one was found. Ids only, no names.
+	var detail =
+		if (why == "RESOURCE_NOT_FOUND") "No Resource (Contact) has " ++ cfg.resourceKeyField ++ " = " ++ ((c.resourceKey default "") as String)
+		else if (why == "RESOURCE_INACTIVE") "Resource " ++ ((res.Id default "") as String) ++ " (" ++ cfg.resourceKeyField ++ " " ++ ((c.resourceKey default "") as String) ++ ") is not active"
+		else if (why == "SALESFORCE_USER_NOT_FOUND") "Resource " ++ ((res.Id default "") as String) ++ " (" ++ cfg.resourceKeyField ++ " " ++ ((c.resourceKey default "") as String) ++ ") has no Salesforce User linked (pse__Salesforce_User__c is empty)"
+		else if (why == "SALESFORCE_USER_INACTIVE") "Salesforce User " ++ ((res.pse__Salesforce_User__c default "") as String) ++ " linked to Resource " ++ ((res.Id default "") as String) ++ " is inactive"
+		else if (why == "PROJECT_NOT_FOUND") "No Project has " ++ cfg.projectKeyField ++ " = " ++ ((c.projectKey default "") as String)
+		else if (why != null) "Project " ++ ((proj.Id default "") as String) ++ " (" ++ cfg.projectKeyField ++ " " ++ ((c.projectKey default "") as String) ++ ")"
+		else null
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (what was missing, in the run record, 2026-12-01)
 	---
 	if (why != null)
-		{ lineKey: c.lineKey, outcome: "REJECTED", reason: why, ready: null }
+		{ lineKey: c.lineKey, outcome: "REJECTED", reason: why, detail: detail, ready: null } // CRTN-234/245 2026-12-01: detail
 	else
 		{
 			lineKey: c.lineKey,
@@ -337,15 +353,17 @@ fun resolveOne(c, resources, projects, cfg) = do {
 			ready: {
 				lineKey: c.lineKey,
 				reportKey: c.reportKey,
-				// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+				// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
 				reportNumber: c.reportNumber default null,
-				// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
-				reportName: c.reportName default null, // CRTN-234 2026-11-24: Emburse reportName, becomes the Certinia report Name
-				reimbursementCurrency: c.reimbursementCurrency default null, // CRTN-234 2026-11-24: report header currency in ORIGINAL_AND_REIMBURSEMENT mode
-				record: (c.record default {}) ++ { pse__Resource__c: res.Id, pse__Project__c: proj.Id },
+				// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+				reportName: c.reportName default null, // CRTN-234/245 2026-11-24: Emburse reportName, becomes the Certinia report Name
+				reimbursementCurrency: c.reimbursementCurrency default null, // CRTN-234/245 2026-11-24: report header currency in ORIGINAL_AND_REIMBURSEMENT mode
+				// CRTN-234/245 2026-12-01: OwnerId = the Resource's Salesforce user when cfg.ownerFromResource (the line's expense and, below, its report)
+				record: (c.record default {}) ++ { pse__Resource__c: res.Id, pse__Project__c: proj.Id } ++ (if (cfg.ownerFromResource default false) { OwnerId: res.pse__Salesforce_User__c } else {}),
+				ownerId: if (cfg.ownerFromResource default false) res.pse__Salesforce_User__c else null,
 				resourceId: res.Id,
 				projectId: proj.Id,
-				milestoneKey: c.milestoneKey default null // CRTN-234 2026-11-25: resolved to pse__Milestone__c by resolveMilestones
+				milestoneKey: c.milestoneKey default null // CRTN-234/245 2026-11-25: resolved to pse__Milestone__c by resolveMilestones
 			}
 		}
 }
@@ -354,12 +372,12 @@ fun resolveAll(remaining, resources, projects, cfg) = do {
 	var all = remaining map (c) -> resolveOne(c, resources, projects, cfg)
 	---
 	{
-		rejected: (all filter ($.ready == null)) map (r) -> { lineKey: r.lineKey, outcome: r.outcome, reason: r.reason },
+		rejected: (all filter ($.ready == null)) map (r) -> { lineKey: r.lineKey, outcome: r.outcome, reason: r.reason, detail: r.detail }, // CRTN-234/245 2026-12-01: detail
 		ready: (all filter ($.ready != null)) map ((r) -> r.ready)
 	}
 }
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
 // ---------------------------------------------------------------- Milestone
 // Developer decision 2026-11-25: allocations[].allocationId is the milestone id, allocations[].number the project (SPP) number.
 // cfg.milestoneLookupField is the Certinia Milestone field that holds the Emburse milestone id. BLANK = milestone coding is off: nothing is
@@ -393,7 +411,7 @@ fun resolveMilestones(ready, milestones, cfg) = do {
 			rejected: (all filter ($.reject != null)) map ((x) -> x.reject)
 		}
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
 
 // ---------------------------------------------------------------- Assignment
 // Every current project requires an active Assignment for the Resource (Certinia rule
@@ -426,28 +444,28 @@ fun attachAssignments(ready, assignments, cfg) = do {
 // One Expense Report per report key (open-ended: employee + project; monthly adds the month).
 // Billable is sent only as true (Certinia: an expense may be billable only if its report is) and never
 // sent as false, so a later run with only non-billable lines cannot switch an existing report off.
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
 // report.model=PER_EMBURSE_REPORT: the report key is the Emburse report id and the report Name is the Emburse reportName (clipped to 80;
 // the key when no name is known). The report holds lines of any project, so Project and Assignment are NOT set on the report
 // (each Expense keeps its own Project and Assignment). With the older models the report keeps Name = key, Project and Assignment as before.
 fun perEmburseReport(cfg) = (cfg.reportModel default "OPEN_ENDED") == "PER_EMBURSE_REPORT"
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report Project, Q-95, 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report Project, Q-95, 2026-11-25)
 // Certinia refuses an Expense Report with no Project and refuses a change of Project once set. So every report carries a Project (and its
 // Assignment): the one it already has in Certinia (existing = the reports found by key, with pse__Project__c and pse__Assignment__c), else the
 // Project and Assignment of its first line (lowest line key, so the choice is stable). Each expense keeps its own Project and Assignment.
 fun reportProject(ready, reportKey, existing, cfg) = do {
 	var ex = ((existing default []) filter ((e) -> e[cfg.reportExternalIdField] == reportKey))[0]
 	var first = ((ready filter ((x) -> x.reportKey == reportKey)) orderBy ((x) -> x.lineKey))[0]
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (Milestone on the report, 2026-11-26)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Milestone on the report, 2026-11-26)
 	// The Milestone is kept on the report: Certinia copies it to every expense and resets an expense's Milestone to the report's when the report is approved.
 	var ms = if (ex.pse__Milestone__c != null) ex.pse__Milestone__c else first.milestoneId
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (Milestone on the report, 2026-11-26)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Milestone on the report, 2026-11-26)
 	---
 	if (ex.pse__Project__c != null) { project: ex.pse__Project__c, assignment: ex.pse__Assignment__c, milestone: ms }
 	else { project: first.projectId, assignment: first.assignmentId, milestone: ms }
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report Project, Q-95, 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report Project, Q-95, 2026-11-25)
 fun reportRecords(ready, cfg, existing = []) =
 	(ready distinctBy $.reportKey) map (r) -> do {
 		var rp = reportProject(ready, r.reportKey, existing, cfg)
@@ -455,25 +473,26 @@ fun reportRecords(ready, cfg, existing = []) =
 		---
 		{
 			(cfg.reportExternalIdField): r.reportKey,
-			// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
+			// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
 			Name: ExpenseMap::clip((if (perEmburseReport(cfg) and (not isEmpty(r.reportName default ""))) ExpenseMap::clean(r.reportName) else r.reportKey), 80),
 			pse__Resource__c: r.resourceId,
-			// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
+			(OwnerId: r.ownerId) if (not isEmpty(r.ownerId default "")), // CRTN-234/245 2026-12-01: report owned by the employee's Salesforce user
+			// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
 			// ORIGINAL_AND_REIMBURSEMENT: the header holds only the reimbursement currency (lines may be in other currencies); the total is rolled up by Certinia and is NOT written.
 			(CurrencyIsoCode: r.reimbursementCurrency) if (ExpenseSplit::isBoth(cfg) and (not isEmpty(r.reimbursementCurrency default ""))),
 			(pse__Reimbursement_Currency__c: r.reimbursementCurrency) if (ExpenseSplit::isBoth(cfg) and (not isEmpty(r.reimbursementCurrency default ""))),
-			// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
-			(pse__Project__c: rp.project) if (rp.project != null), // CRTN-234 2026-11-25 (Q-95): always set, see reportProject
+			// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
+			(pse__Project__c: rp.project) if (rp.project != null), // CRTN-234/245 2026-11-25 (Q-95): always set, see reportProject
 			(pse__Assignment__c: rp.assignment) if (rp.assignment != null),
-			(pse__Milestone__c: rp.milestone) if (rp.milestone != null), // CRTN-234 2026-11-26: Milestone lives on the report
-			// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
+			(pse__Milestone__c: rp.milestone) if (rp.milestone != null), // CRTN-234/245 2026-11-26: Milestone lives on the report
+			// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
 			(pse__Billable__c: true) if (anyBillable)
-		// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+		// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
 		} ++ reportNumberFields(ready, r.reportKey, cfg) ++ stateFields(cfg)
-		// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+		// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
 	}
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
 // Human-readable Emburse report number(s) for one Certinia report: the distinct reportId values of its lines in this run,
 // sorted, joined with ", " and clipped to the field length (80). Empty object when cfg.reportNumberField is blank or no number is known.
 fun reportNumberFields(ready, reportKey, cfg) = do {
@@ -482,7 +501,7 @@ fun reportNumberFields(ready, reportKey, cfg) = do {
 	if (isEmpty(cfg.reportNumberField default "") or isEmpty(numbers)) {}
 	else { (cfg.reportNumberField): ExpenseMap::clip(numbers joinBy ", ", 80) }
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
 
 // Expenses whose report was upserted successfully get that report's Id; the rest are rejected
 fun expenseRecords(ready, reportResults, cfg) = do {
@@ -501,7 +520,7 @@ fun expenseRecords(ready, reportResults, cfg) = do {
 // ---------------------------------------------------------------- results to outcomes
 var transientCodes = ["UNABLE_TO_LOCK_ROW", "REQUEST_LIMIT_EXCEEDED", "SERVER_UNAVAILABLE", "UNABLE_TO_LOCK", "ENTITY_IS_LOCKED"]
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (error detail on the outcome, 2026-11-30)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (error detail on the outcome, 2026-11-30)
 // The Certinia error message is kept (clipped to 300 characters) so the Salesforce run record can show why a line failed.
 // It travels only in the run report (Run_State_Store and the EIR record), never in a log or an email.
 fun detailOf(r) = do {
@@ -509,20 +528,20 @@ fun detailOf(r) = do {
 	---
 	if (isEmpty(text)) {} else { detail: (if (sizeOf(text) > 300) text[0 to 299] else text) }
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (error detail on the outcome, 2026-11-30)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (error detail on the outcome, 2026-11-30)
 fun classify(r) =
 	if (r.successful)
 		{ outcome: (if (r.created == false) "UPDATED" else "CREATED"), reason: null }
 	else if (transientCodes contains (r.errorCode default ""))
-		({ outcome: "FAILED", reason: r.errorCode } ++ detailOf(r)) // CRTN-234 2026-11-30: detail
+		({ outcome: "FAILED", reason: r.errorCode } ++ detailOf(r)) // CRTN-234/245 2026-11-30: detail
 	else
-		({ outcome: "REJECTED", reason: "CERTINIA_" ++ (r.errorCode default "ERROR") } ++ detailOf(r)) // CRTN-234 2026-11-30: detail
+		({ outcome: "REJECTED", reason: "CERTINIA_" ++ (r.errorCode default "ERROR") } ++ detailOf(r)) // CRTN-234/245 2026-11-30: detail
 
 // One outcome per expense result (same order as sent)
 fun outcomesFrom(results) =
 	(results default []) map (r) -> ({ lineKey: r.key } ++ classify(r) ++ { dryRun: r.dryRun default false })
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (error reasons in the run report, 2026-11-30)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (error reasons in the run report, 2026-11-30)
 // Text for the run report: one line, clipped. Descriptions come from Mule errors (technical text); payloads are never added.
 fun oneLine(text, max: Number) = do {
 	var t = ((text default "") as String) replace /\s+/ with " "
@@ -543,12 +562,12 @@ fun runErrorMessage(description, component) = do {
 	---
 	oneLine(description, 1500) ++ (if (isEmpty(where)) "" else " [at " ++ where ++ "]")
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (error reasons in the run report, 2026-11-30)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (error reasons in the run report, 2026-11-30)
 
 // ---------------------------------------------------------------- run report
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (request echo in the run report, 2026-11-24)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (request echo in the run report, 2026-11-24)
 // request (optional): the validated request; trigger, reportIds, employeeIds and projectKeys are echoed so the Salesforce console can show them.
-// CRTN-234 2026-11-25: the two halves of an adjustment (offset line + new line) are folded to ONE outcome (ExpenseAdjust::fold) before counting.
+// CRTN-234/245 2026-11-25: the two halves of an adjustment (offset line + new line) are folded to ONE outcome (ExpenseAdjust::fold) before counting.
 fun runState(runId, status, dryRun, lookbackDays, startedAt, finishedAt, rawOutcomes, daysScanned, truncatedDays, error, request = null, failedDays = []) = do {
 	var outcomes = ExpenseAdjust::fold(rawOutcomes default [])
 	---
@@ -559,7 +578,7 @@ fun runState(runId, status, dryRun, lookbackDays, startedAt, finishedAt, rawOutc
 	(projectKeys: request.projectKeys) if (not isEmpty(request.projectKeys default [])),
 	(milestoneKeys: request.milestoneKeys) if (not isEmpty(request.milestoneKeys default [])),
 	(lineStatuses: request.lineStatuses) if (not isEmpty(request.lineStatuses default [])),
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (request echo in the run report, 2026-11-24)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (request echo in the run report, 2026-11-24)
 	runId: runId,
 	status: status,
 	dryRun: dryRun,
@@ -568,15 +587,15 @@ fun runState(runId, status, dryRun, lookbackDays, startedAt, finishedAt, rawOutc
 	finishedAt: finishedAt,
 	daysScanned: daysScanned,
 	truncatedDays: truncatedDays default [],
-	// CRTN-234 2026-11-27: days (or pages) Emburse did not answer for after the retries; the run went on without them
+	// CRTN-234/245 2026-11-27: days (or pages) Emburse did not answer for after the retries; the run went on without them
 	(failedDays: failedDays) if (not isEmpty(failedDays default [])),
 	counts: ExpenseOutcomes::counts(outcomes default []),
 	reasons: ExpenseOutcomes::byReason(outcomes default []),
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (exceptions total, so a capped list is recognisable, 2026-11-30)
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (exceptions total, so a capped list is recognisable, 2026-11-30)
 	exceptionsTotal: sizeOf((outcomes default []) filter ($.outcome == "REJECTED" or $.outcome == "FAILED")),
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30)
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30)
 	exceptions: take((outcomes default []) filter ($.outcome == "REJECTED" or $.outcome == "FAILED"), 1000),
 	(error: error) if (error != null)
 	}
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration

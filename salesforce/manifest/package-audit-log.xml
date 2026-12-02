@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245 2026-11-30: Emburse import run = audit log. Record page without actions, run fields and object read-only in the permission set, purge job classes. The layout, object and permission set are replaced: diff against the org first. Admin profile: deploy manifest/admin-fls after this. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>Emburse_Import_Run_Record_Page</members>
+        <name>FlexiPage</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Run__c-Expense Import Run Layout</members>
+        <name>Layout</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Run__c</members>
+        <name>CustomObject</name>
+    </types>
+    <types>
+        <members>Emburse_Certinia_Integration</members>
+        <name>PermissionSet</name>
+    </types>
+    <types>
+        <members>EmburseImportPurgeBatch</members>
+        <members>EmburseImportPurgeScheduler</members>
+        <members>EmburseImportPurgeTest</members>
+        <name>ApexClass</name>
+    </types>
+    <version>68.0</version>
+</Package>
