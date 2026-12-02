@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomPermission xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Emburse Expense Own Reports Only</label>
+    <description>CRTN-234/245 marker for individual contributors: a holder sees only the Expense Reports and Expenses they own (read by the Emburse_Expense_* restriction rules). Granted by Emburse_Expense_Visibility_Own_Only. Nobody holds it yet.</description>
+</CustomPermission>

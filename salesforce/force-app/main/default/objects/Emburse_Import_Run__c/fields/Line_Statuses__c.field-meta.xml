@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Line_Statuses__c</fullName>
+    <label>Line Statuses</label>
+    <description>Emburse line statuses imported by this run, comma separated (for example Approved). Taken from the Emburse Import Setting (Scheduled Line Statuses for the schedule, Manual Line Statuses for manual runs) when the run started. Sent to the import service as lineStatuses. CRTN-234/245.</description>
+    <inlineHelpText>Emburse expense statuses this run imported.</inlineHelpText>
+    <type>Text</type>
+    <length>255</length>
+    <required>false</required>
+</CustomField>

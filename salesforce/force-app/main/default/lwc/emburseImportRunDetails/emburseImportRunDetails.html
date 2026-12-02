@@ -1,0 +1,19 @@
+<template>
+    <lightning-record-view-form record-id={recordId} object-api-name={objectApiName}>
+        <lightning-accordion allow-multiple-sections-open active-section-name={activeSections}>
+            <template for:each={sections} for:item="section">
+                <lightning-accordion-section key={section.name} name={section.name} label={section.label}>
+                    <div class="slds-grid slds-wrap slds-gutters">
+                        <template for:each={section.columns} for:item="column">
+                            <div key={column.key} class={column.cssClass}>
+                                <template for:each={column.fields} for:item="field">
+                                    <lightning-output-field key={field.apiName} field-name={field.apiName}></lightning-output-field>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                </lightning-accordion-section>
+            </template>
+        </lightning-accordion>
+    </lightning-record-view-form>
+</template>

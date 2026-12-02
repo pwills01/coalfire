@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Scheduled_Line_Statuses__c</fullName>
+    <label>Scheduled Line Statuses</label>
+    <description>Emburse line statuses the scheduled run imports, comma separated, exactly as Emburse names them (for example Approved or Approved,Paid). Sent with every scheduled run as lineStatuses. Blank means the import service default. CRTN-234/245.</description>
+    <inlineHelpText>Statuses imported by the scheduled run. Example: Approved</inlineHelpText>
+    <type>Text</type>
+    <length>255</length>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

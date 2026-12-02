@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Notify_Email__c</fullName>
+    <label>Notify Email</label>
+    <description>Address that receives the failure notification (final status FAILED, COMPLETED_WITH_ERRORS, CONFLICT or UNKNOWN). The mail holds run name, status and counts only. Blank means no mail.</description>
+    <inlineHelpText>Recipient of failure notifications.</inlineHelpText>
+    <type>Email</type>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

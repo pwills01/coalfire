@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Emburse Import Setting</label>
+    <pluralLabel>Emburse Import Settings</pluralLabel>
+    <description>Settings of the Emburse to Certinia expense import: schedule guard, default dry run, look-back window, notification recipient, Mule path and polling limit. One record, Default. Edited in Setup (Custom Metadata Types, Manage Records); Apex cannot write it. Source: CRTN-234/245, TDD-INT-001 section 4.</description>
+    <visibility>Public</visibility>
+</CustomObject>

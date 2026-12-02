@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245: every NEW component of the Emburse import for a fresh org (new fields on pse__ objects, new objects, settings, Apex, LWC, pages,
+     quick action, permission set). Updated 2026-11-26 to match the staging org.
+     Does NOT contain (done by hand or by their own manifest, see emburse-certinia-salesforce-metadata-and-deployment.md section 4A):
+       - Emburse_Report_Number__c (retired)
+       - the Admin profile field and tab access            -> manifest/admin-fls (deploy with the metadata-dir option)
+       - principal access in the two Mulesoft permission sets -> manifest/extcred-access (full files; never a partial file)
+       - the Named Credential, External Credential and its secret, the scheduled job, the trace flags
+       - activation of the Expense Report record page (Lightning App Builder), adding the tab to the managed app PSA - Admin
+     Prerequisite in the target org: the Certinia PSA managed package (pse__ namespace) is installed.
+     Deploy order: fields and objects, then permission set, Apex, LWC, quick action, pages and tab. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>pse__Expense__c.Emburse_Line_ID__c</members>
+        <members>pse__Expense_Report__c.Emburse_Report_ID__c</members>
+        <members>pse__Milestone__c.Emburse_Allocation_ID__c</members>
+        <members>Emburse_Import_Run__c.Run_Id__c</members>
+        <members>Emburse_Import_Run__c.Trigger__c</members>
+        <members>Emburse_Import_Run__c.Dry_Run__c</members>
+        <members>Emburse_Import_Run__c.Report_Ids__c</members>
+        <members>Emburse_Import_Run__c.Employee_Ids__c</members>
+        <members>Emburse_Import_Run__c.Project_Keys__c</members>
+        <members>Emburse_Import_Run__c.Milestone_Keys__c</members>
+        <members>Emburse_Import_Run__c.Line_Statuses__c</members>
+        <members>Emburse_Import_Run__c.Lookback_Days__c</members>
+        <members>Emburse_Import_Run__c.Status__c</members>
+        <members>Emburse_Import_Run__c.Started_At__c</members>
+        <members>Emburse_Import_Run__c.Finished_At__c</members>
+        <members>Emburse_Import_Run__c.Received__c</members>
+        <members>Emburse_Import_Run__c.Created_Count__c</members>
+        <members>Emburse_Import_Run__c.Updated_Count__c</members>
+        <members>Emburse_Import_Run__c.Skipped_Duplicate__c</members>
+        <members>Emburse_Import_Run__c.Adjusted__c</members>
+        <members>Emburse_Import_Run__c.Excluded__c</members>
+        <members>Emburse_Import_Run__c.Rejected__c</members>
+        <members>Emburse_Import_Run__c.Failed__c</members>
+        <members>Emburse_Import_Run__c.Exceptions_Json__c</members>
+        <members>Emburse_Import_Run__c.Reasons_Json__c</members>
+        <members>Emburse_Import_Run__c.Error_Text__c</members>
+        <members>Emburse_Import_Run__c.Requested_By__c</members>
+        <members>Emburse_Import_Run__c.Poll_Attempts__c</members>
+        <members>Emburse_Import_Setting__mdt.Enabled__c</members>
+        <members>Emburse_Import_Setting__mdt.Start_Hour__c</members>
+        <members>Emburse_Import_Setting__mdt.Start_Minute__c</members>
+        <members>Emburse_Import_Setting__mdt.Days_Of_Week__c</members>
+        <members>Emburse_Import_Setting__mdt.Default_Dry_Run__c</members>
+        <members>Emburse_Import_Setting__mdt.Show_Dry_Run__c</members>
+        <members>Emburse_Import_Setting__mdt.Scheduled_Line_Statuses__c</members>
+        <members>Emburse_Import_Setting__mdt.Manual_Line_Statuses__c</members>
+        <members>Emburse_Import_Setting__mdt.Lookback_Days__c</members>
+        <members>Emburse_Import_Setting__mdt.Notify_Email__c</members>
+        <members>Emburse_Import_Setting__mdt.Mule_Path__c</members>
+        <members>Emburse_Import_Setting__mdt.Max_Poll_Attempts__c</members>
+        <name>CustomField</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Run__c</members>
+        <members>Emburse_Import_Setting__mdt</members>
+        <name>CustomObject</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Setting__mdt-Emburse Import Setting Layout</members>
+        <name>Layout</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Setting.Default</members>
+        <name>CustomMetadata</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Run</members>
+        <members>Emburse_Import_Admin</members>
+        <name>CustomPermission</name>
+    </types>
+    <types>
+        <members>EmburseImportException</members>
+        <members>EmburseImportService</members>
+        <members>EmburseImportScheduler</members>
+        <members>EmburseImportCallout</members>
+        <members>EmburseImportPoller</members>
+        <members>EmburseImportController</members>
+        <members>EmburseImportTestDataFactory</members>
+        <members>EmburseImportServiceTest</members>
+        <members>EmburseImportSchedulerTest</members>
+        <members>EmburseImportCalloutTest</members>
+        <members>EmburseImportPollerTest</members>
+        <members>EmburseImportControllerTest</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>emburseImportConsole</members>
+        <members>emburseImportReportAction</members>
+        <name>LightningComponentBundle</name>
+    </types>
+    <types>
+        <members>pse__Expense_Report__c.Import_From_Emburse</members>
+        <name>QuickAction</name>
+    </types>
+    <types>
+        <members>Emburse_Certinia_Integration</members>
+        <name>PermissionSet</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Console</members>
+        <members>Expense_Report_Emburse_Page</members>
+        <name>FlexiPage</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Console</members>
+        <name>CustomTab</name>
+    </types>
+    <version>68.0</version>
+</Package>

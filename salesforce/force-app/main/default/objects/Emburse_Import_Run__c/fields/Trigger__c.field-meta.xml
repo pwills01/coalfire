@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Trigger__c</fullName>
+    <label>Trigger</label>
+    <description>How the run was started: SCHEDULED (daily job), MANUAL_STANDARD (console, 90-day look-back) or MANUAL_BY_REPORT (console, list of Emburse report ids). Sent to Mule as the trigger field.</description>
+    <inlineHelpText>What started this run.</inlineHelpText>
+    <type>Picklist</type>
+        <valueSet>
+            <restricted>true</restricted>
+            <valueSetDefinition>
+                <sorted>false</sorted>
+                <value>
+                    <fullName>SCHEDULED</fullName>
+                    <default>false</default>
+                    <label>SCHEDULED</label>
+                </value>
+                <value>
+                    <fullName>MANUAL_STANDARD</fullName>
+                    <default>false</default>
+                    <label>MANUAL_STANDARD</label>
+                </value>
+                <value>
+                    <fullName>MANUAL_BY_REPORT</fullName>
+                    <default>false</default>
+                    <label>MANUAL_BY_REPORT</label>
+                </value>
+            </valueSetDefinition>
+        </valueSet>
+    <required>false</required>
+</CustomField>

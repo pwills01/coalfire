@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Emburse Expense Visibility Own Only</label>
+    <description>CRTN-234/245: for individual contributors only. Limits them to the Expense Reports and Expenses they own via the Emburse_Expense_* restriction rules. Grants no object or field access. Nobody holds it until Coalfire decides who is an IC.</description>
+    <hasActivationRequired>false</hasActivationRequired>
+    <customPermissions>
+        <enabled>true</enabled>
+        <name>Emburse_Expense_Own_Only</name>
+    </customPermissions>
+</PermissionSet>

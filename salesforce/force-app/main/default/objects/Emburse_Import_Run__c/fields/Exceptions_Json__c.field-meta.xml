@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Exceptions_Json__c</fullName>
+    <label>Exceptions Json</label>
+    <description>JSON array of held, rejected and failed line outcomes copied from the Mule run report (lineKey, outcome, reason, and detail: the Certinia error message, clipped to 300 characters, which can contain field values, so restrict access to this field). No line amounts are copied. Cut to fit when the array is too long; the newest entries may be dropped.</description>
+    <inlineHelpText>Held and rejected lines of the run, as JSON.</inlineHelpText>
+    <type>LongTextArea</type>
+    <length>131072</length>
+    <visibleLines>10</visibleLines>
+    <required>false</required>
+</CustomField>

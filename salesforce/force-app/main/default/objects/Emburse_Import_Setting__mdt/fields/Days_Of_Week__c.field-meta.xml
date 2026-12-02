@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Days_Of_Week__c</fullName>
+    <label>Days Of Week</label>
+    <description>Comma separated day codes on which the scheduler may run: MON,TUE,WED,THU,FRI,SAT,SUN. Blank means every day. The scheduler checks today against this list in addition to the cron of the job.</description>
+    <inlineHelpText>For example MON,TUE,WED,THU,FRI.</inlineHelpText>
+    <type>Text</type>
+    <length>40</length>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

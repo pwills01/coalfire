@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>emburseImportConsole</members>
+        <name>LightningComponentBundle</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Setting__mdt-Emburse Import Setting Layout</members>
+        <name>Layout</name>
+    </types>
+    <types>
+        <members>Emburse_Certinia_Integration</members>
+        <name>PermissionSet</name>
+    </types>
+    <version>68.0</version>
+</Package>

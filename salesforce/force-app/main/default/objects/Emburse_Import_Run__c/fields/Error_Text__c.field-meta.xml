@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Error_Text__c</fullName>
+    <label>Error Text</label>
+    <description>Short technical reason when the run failed, conflicted or ended UNKNOWN (HTTP status, exception type). Never contains request or response payloads.</description>
+    <inlineHelpText>Why the run failed, if it did.</inlineHelpText>
+    <type>LongTextArea</type>
+    <length>32768</length>
+    <visibleLines>5</visibleLines>
+    <required>false</required>
+</CustomField>

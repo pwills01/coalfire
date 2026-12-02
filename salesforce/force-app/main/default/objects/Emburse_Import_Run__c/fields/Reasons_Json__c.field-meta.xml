@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Reasons_Json__c</fullName>
+    <label>Reasons Json</label>
+    <description>JSON copied from the Mule run report: the count per reason code of the lines that were not imported (reasons), and how many rejected or failed lines the report holds (exceptionsTotal) against how many were stored in Exceptions Json (exceptionsStored, exceptionsCut). Counts only, no line data. Empty when the Mule build does not send them.</description>
+    <inlineHelpText>Why lines were not imported, as counts per reason, and whether the exception list was cut.</inlineHelpText>
+    <type>LongTextArea</type>
+    <length>32768</length>
+    <visibleLines>6</visibleLines>
+    <required>false</required>
+</CustomField>

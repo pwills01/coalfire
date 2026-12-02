@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Failed_Days_Count__c</fullName>
+    <label>Failed Days Count</label>
+    <description>Number of days (or owners) Emburse did not answer for after the retries, so the run skipped them (Mule failedDays). Zero when none. Run again to read them. CRTN-234/245.</description>
+    <inlineHelpText>Days Emburse did not answer for. The run went on without them.</inlineHelpText>
+    <type>Number</type>
+    <precision>4</precision>
+    <scale>0</scale>
+    <required>false</required>
+</CustomField>

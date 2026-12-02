@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <actionOverrides>
+        <actionName>View</actionName>
+        <comment>CRTN-234/245 2026-11-30: record page without edit actions</comment>
+        <content>Emburse_Import_Run_Record_Page</content>
+        <formFactor>Large</formFactor>
+        <skipRecordTypeSelect>false</skipRecordTypeSelect>
+        <type>Flexipage</type>
+    </actionOverrides>
+    <label>Expense Import Run</label>
+    <pluralLabel>Expense Import Runs</pluralLabel>
+    <nameField>
+        <label>Run Number</label>
+        <type>AutoNumber</type>
+        <displayFormat>EIR-{00000}</displayFormat>
+        <startingNumber>1</startingNumber>
+    </nameField>
+    <compactLayoutAssignment>Emburse_Import_Run_Compact</compactLayoutAssignment>
+    <deploymentStatus>Deployed</deploymentStatus>
+    <sharingModel>Private</sharingModel>
+    <externalSharingModel>Private</externalSharingModel>
+    <enableActivities>false</enableActivities>
+    <enableHistory>false</enableHistory>
+    <enableReports>true</enableReports>
+    <enableSearch>true</enableSearch>
+    <enableBulkApi>true</enableBulkApi>
+    <enableSharing>true</enableSharing>
+    <enableStreamingApi>true</enableStreamingApi>
+    <description>One execution of the Emburse to Certinia expense import (scheduled, manual standard or manual by report id). Created and updated only by the Emburse import Apex classes; users get access through the Emburse_Certinia_Integration permission set. Source: CRTN-234/245, TDD-INT-001 section 4.</description>
+</CustomObject>
