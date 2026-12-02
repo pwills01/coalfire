@@ -26,8 +26,6 @@ SPEC_FILES = {
     "prc-payment-status-config": "prc-payment-status.oas.yaml",
     "prc-revenue-journal-config": "prc-revenue-journal.oas.yaml",
     "prc-project-sync-config": "prc-project-sync.oas.yaml",
-    "sys-certinia-config": "sys-certinia-api.oas.yaml",
-    "sys-netsuite-config": "sys-netsuite-api.oas.yaml",
 }
 METHODS = ("get", "put", "post", "patch", "delete")
 
