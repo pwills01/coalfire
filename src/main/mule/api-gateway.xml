@@ -13,26 +13,23 @@
 		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
 
 	<!-- =====================================================================
-	     api-gateway-flow  (the only flow with an event source)
-	     One listener serves all four APIs: /{api}/api/v1/*
+	     api-gateway-flow  (the only listener flow)
+	     One listener serves the prc-* APIs: /{api}/api/v1/*
 	       /prc-invoice-to-ledger/api/v1/*   process API        (spec: api/prc-invoice-to-ledger.oas.yaml)
-	       /sys-certinia/api/v1/*            system API         (spec: api/sys-certinia-api.oas.yaml)
-	       /sys-netsuite/api/v1/*            system API         (spec: api/sys-netsuite-api.oas.yaml)
 	       /prc-workday-skills/api/v1/*      process API        (spec: api/prc-workday-skills.oas.yaml)
 	       /prc-fx-rates/api/v1/*            process API        (spec: api/prc-fx-rates.oas.yaml)
 	       /prc-payment-status/api/v1/*      process API        (spec: api/prc-payment-status.oas.yaml)
 	       /prc-revenue-journal/api/v1/*     process API        (spec: api/prc-revenue-journal.oas.yaml)
 	       /prc-project-sync/api/v1/*        process API        (spec: api/prc-project-sync.oas.yaml)
 	       /prc-expense-import/api/v1/*      process API        (spec: api/prc-expense-import.oas.yaml)  Emburse to Certinia expense import
-	       /sys-emburse/api/v1/*             system API         (spec: api/sys-emburse-gateway.oas.yaml)  read-only Emburse test route
-	     Before the routers: request init, correlation id, unknown api and sysRoutes switch (404),
+	     Before the routers: request init, correlation id, unknown api (404),
 	     X-APIM-ID authentication (health excepted), id validation. Then one apikit:router per spec.
 	     Base path: the listener path is /{api}/api/v1/*, so the router strips four path segments and
 	     matches the rest (/invoice-exports, /sales-invoices/{id}, ...) against the spec paths. The specs'
 	     servers url carries the same prefix. {api} is read from attributes.uriParams before the router.
-	     APIkit generates one resource flow per operation (src/main/mule/api-resources.xml); they have no
-	     event source, so they do not count against the Integration Starter 50-flow licence limit
-	     (only flows with a listener or scheduler do). Each resource flow flow-refs the existing sub-flows.
+	     APIkit generates one resource flow per operation (src/main/mule/api-resources.xml). Under the
+	     usage-based licence these count as flows like the listener and schedulers do. Each resource flow
+	     flow-refs the existing sub-flows. The sys-* sub-flows have no HTTP route; they are called in-process.
 	     ===================================================================== -->
 	<apikit:config name="prc-invoice-to-ledger-config" api="api/prc-invoice-to-ledger.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-invoice-to-ledger" />
 	<apikit:config name="prc-workday-skills-config" api="api/prc-workday-skills.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-workday-skills" />
@@ -40,16 +37,13 @@
 	<apikit:config name="prc-payment-status-config" api="api/prc-payment-status.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-payment-status" />
 	<apikit:config name="prc-revenue-journal-config" api="api/prc-revenue-journal.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-revenue-journal" />
 	<apikit:config name="prc-project-sync-config" api="api/prc-project-sync.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-project-sync" />
-	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (APIkit configs for the two new APIs) -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (APIkit config for the new API) -->
 	<apikit:config name="prc-expense-import-config" api="api/prc-expense-import.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-expense-import" />
-	<apikit:config name="sys-emburse-config" api="api/sys-emburse-gateway.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-emburse" />
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
 	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (APIkit config) -->
 	<apikit:config name="prc-project-feed-config" api="api/prc-project-feed.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - prc-project-feed" />
 	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
-	<apikit:config name="sys-certinia-config" api="api/sys-certinia-api.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-certinia" />
-	<apikit:config name="sys-netsuite-config" api="api/sys-netsuite-api.oas.yaml" outboundHeadersMapName="outboundHeaders" httpStatusVarName="httpStatus" doc:name="APIkit config - sys-netsuite" />
 
 	<flow name="api-gateway-flow" doc:name="api-gateway-flow">
 		<http:listener config-ref="HTTP_Listener_config" path="/{api}/api/v1/*" allowedMethods="GET,POST,PUT,PATCH" doc:name="Listener">
@@ -73,12 +67,8 @@
 		<set-variable variableName="isHealth" value="#[(vars.apiName == 'prc-invoice-to-ledger') and (attributes.requestPath == '/prc-invoice-to-ledger/api/v1/health')]" doc:name="isHealth" />
 
 		<choice doc:name="Known API?">
-			<when expression="#[not (['prc-invoice-to-ledger', 'prc-workday-skills', 'prc-fx-rates', 'prc-payment-status', 'prc-revenue-journal', 'prc-project-sync', 'prc-expense-import', 'sys-certinia', 'sys-netsuite', 'sys-emburse', 'prc-project-feed'] contains vars.apiName)]"> <!-- CRTN-265/246 2026-12-02: prc-project-feed added to the list -->
+			<when expression="#[not (['prc-invoice-to-ledger', 'prc-workday-skills', 'prc-fx-rates', 'prc-payment-status', 'prc-revenue-journal', 'prc-project-sync', 'prc-expense-import', 'prc-project-feed'] contains vars.apiName)]"> <!-- CRTN-265/246 2026-12-02: prc-project-feed added to the list -->
 				<raise-error type="APP:NOT_FOUND" description="#['No route for ' ++ attributes.method ++ ' ' ++ attributes.requestPath ++ (if (attributes.requestPath contains ' ') ' (the path contains a space: check the URL for a trailing space)' else '')]" doc:name="Raise NOT_FOUND" />
-			</when>
-			<when expression="#[((vars.apiName == 'sys-certinia') or (vars.apiName == 'sys-netsuite') or (vars.apiName == 'sys-emburse')) and (p('gateway.sysRoutes.enabled') != 'true')]">
-				<!-- system API routes switched off on this deployment: same answer as an unknown route, before authentication -->
-				<raise-error type="APP:NOT_FOUND" description="#['No route for ' ++ attributes.method ++ ' ' ++ attributes.requestPath]" doc:name="Raise NOT_FOUND (system routes disabled)" />
 			</when>
 		</choice>
 
@@ -99,12 +89,6 @@
 			<when expression="#[vars.apiName == 'prc-invoice-to-ledger']">
 				<apikit:router config-ref="prc-invoice-to-ledger-config" />
 			</when>
-			<when expression="#[vars.apiName == 'sys-certinia']">
-				<apikit:router config-ref="sys-certinia-config" />
-			</when>
-			<when expression="#[vars.apiName == 'sys-netsuite']">
-				<apikit:router config-ref="sys-netsuite-config" />
-			</when>
 			<when expression="#[vars.apiName == 'prc-fx-rates']">
 				<apikit:router config-ref="prc-fx-rates-config" />
 			</when>
@@ -120,9 +104,6 @@
 			<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 			<when expression="#[vars.apiName == 'prc-expense-import']">
 				<apikit:router config-ref="prc-expense-import-config" />
-			</when>
-			<when expression="#[vars.apiName == 'sys-emburse']">
-				<apikit:router config-ref="sys-emburse-config" />
 			</when>
 			<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 			<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->

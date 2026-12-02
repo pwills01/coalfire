@@ -7,10 +7,12 @@
 		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd">
 
 	<!-- =====================================================================
-	     APIkit resource flows: one per operation in the four OAS specs (src/main/resources/api).
+	     APIkit resource flows: one per operation in the prc-* OAS specs (src/main/resources/api).
 	     The apikit:router in api-gateway-flow finds each by its name, <method>:\<path>[:<media type>]:<config>,
-	     where {param} is written (param). They have no event source, so they are not counted by the
-	     Integration Starter flow limit. Each only sets vars.route (the contract the sub-flows already read:
+	     where {param} is written (param). They have no event source, but under MuleSoft's usage-based
+	     licence a flow that routes an APIkit request counts like a flow with an event source, so every
+	     one here costs a licensed flow per deployment: add a route only when it is needed.
+	     There are no sys-* resource flows: the sys-* sub-flows are called in-process only. Each only sets vars.route (the contract the sub-flows already read:
 	     op, kind INVOICE | CREDIT_NOTE, id) and flow-refs the existing sub-flow; no business logic here.
 	     Status codes, Location and body validation stay in the sub-flows (202, 200/201, 204).
 	     Adding or renaming a path in a spec means adding or renaming the matching flow here.
@@ -66,97 +68,9 @@
 		<flow-ref name="prc-revenue-journal-get-subflow" doc:name="prc revenue journal get run" />
 	</flow>
 
-	<flow name="get:\sales-invoices:sys-certinia-config" doc:name="GET /sales-invoices">
-		<set-variable variableName="route" value="#[{ op: 'certinia.list', kind: 'INVOICE', id: null }]" doc:name="route" />
-		<flow-ref name="sys-certinia-read-documents-subflow" doc:name="sys-certinia read" />
-	</flow>
-
-	<flow name="get:\sales-invoices\(id):sys-certinia-config" doc:name="GET /sales-invoices/{id}">
-		<set-variable variableName="route" value="#[{ op: 'certinia.get', kind: 'INVOICE', id: attributes.uriParams.id }]" doc:name="route" />
-		<flow-ref name="sys-certinia-read-documents-subflow" doc:name="sys-certinia read" />
-	</flow>
-
-	<flow name="patch:\sales-invoices\(id)\integration-status:application\json:sys-certinia-config" doc:name="PATCH /sales-invoices/{id}/integration-status">
-		<set-variable variableName="route" value="#[{ op: 'certinia.status', kind: 'INVOICE', id: attributes.uriParams.id }]" doc:name="route" />
-		<flow-ref name="sys-certinia-write-integration-status-subflow" doc:name="sys-certinia integration-status" />
-	</flow>
-
-	<flow name="put:\sales-invoices\(id)\tax-result:application\json:sys-certinia-config" doc:name="PUT /sales-invoices/{id}/tax-result">
-		<set-variable variableName="route" value="#[{ op: 'certinia.tax', kind: 'INVOICE', id: attributes.uriParams.id }]" doc:name="route" />
-		<flow-ref name="sys-certinia-write-tax-result-subflow" doc:name="sys-certinia tax-result" />
-	</flow>
-
-	<flow name="get:\sales-credit-notes:sys-certinia-config" doc:name="GET /sales-credit-notes">
-		<set-variable variableName="route" value="#[{ op: 'certinia.list', kind: 'CREDIT_NOTE', id: null }]" doc:name="route" />
-		<flow-ref name="sys-certinia-read-documents-subflow" doc:name="sys-certinia read" />
-	</flow>
-
-	<flow name="get:\sales-credit-notes\(id):sys-certinia-config" doc:name="GET /sales-credit-notes/{id}">
-		<set-variable variableName="route" value="#[{ op: 'certinia.get', kind: 'CREDIT_NOTE', id: attributes.uriParams.id }]" doc:name="route" />
-		<flow-ref name="sys-certinia-read-documents-subflow" doc:name="sys-certinia read" />
-	</flow>
-
-	<flow name="patch:\sales-credit-notes\(id)\integration-status:application\json:sys-certinia-config" doc:name="PATCH /sales-credit-notes/{id}/integration-status">
-		<set-variable variableName="route" value="#[{ op: 'certinia.status', kind: 'CREDIT_NOTE', id: attributes.uriParams.id }]" doc:name="route" />
-		<flow-ref name="sys-certinia-write-integration-status-subflow" doc:name="sys-certinia integration-status" />
-	</flow>
-
-	<flow name="put:\sales-credit-notes\(id)\tax-result:application\json:sys-certinia-config" doc:name="PUT /sales-credit-notes/{id}/tax-result">
-		<set-variable variableName="route" value="#[{ op: 'certinia.tax', kind: 'CREDIT_NOTE', id: attributes.uriParams.id }]" doc:name="route" />
-		<flow-ref name="sys-certinia-write-tax-result-subflow" doc:name="sys-certinia tax-result" />
-	</flow>
-
-	<flow name="put:\invoices\(externalId):application\json:sys-netsuite-config" doc:name="PUT /invoices/{externalId}">
-		<set-variable variableName="route" value="#[{ op: 'netsuite.upsert', kind: 'INVOICE', id: attributes.uriParams.externalId }]" doc:name="route" />
-		<flow-ref name="sys-netsuite-upsert-document-subflow" doc:name="sys-netsuite upsert" />
-	</flow>
-
-	<flow name="get:\invoices\(externalId):sys-netsuite-config" doc:name="GET /invoices/{externalId}">
-		<set-variable variableName="route" value="#[{ op: 'netsuite.get', kind: 'INVOICE', id: attributes.uriParams.externalId }]" doc:name="route" />
-		<flow-ref name="sys-netsuite-get-document-subflow" doc:name="sys-netsuite get" />
-	</flow>
-
-	<flow name="put:\credit-notes\(externalId):application\json:sys-netsuite-config" doc:name="PUT /credit-notes/{externalId}">
-		<set-variable variableName="route" value="#[{ op: 'netsuite.upsert', kind: 'CREDIT_NOTE', id: attributes.uriParams.externalId }]" doc:name="route" />
-		<flow-ref name="sys-netsuite-upsert-document-subflow" doc:name="sys-netsuite upsert" />
-	</flow>
-
-	<flow name="get:\credit-notes\(externalId):sys-netsuite-config" doc:name="GET /credit-notes/{externalId}">
-		<set-variable variableName="route" value="#[{ op: 'netsuite.get', kind: 'CREDIT_NOTE', id: attributes.uriParams.externalId }]" doc:name="route" />
-		<flow-ref name="sys-netsuite-get-document-subflow" doc:name="sys-netsuite get" />
-	</flow>
-
-	<flow name="get:\customers\(externalId):sys-netsuite-config" doc:name="GET /customers/{externalId}">
-		<set-variable variableName="route" value="#[{ op: 'netsuite.customer', kind: null, id: attributes.uriParams.externalId }]" doc:name="route" />
-		<set-variable variableName="customerSubsidiaryId" value="#[attributes.queryParams.subsidiaryId]" doc:name="customerSubsidiaryId" />
-		<flow-ref name="sys-netsuite-get-customer-subflow" doc:name="sys-netsuite customer" />
-	</flow>
-
 	<flow name="post:\project-syncs:application\json:prc-project-sync-config" doc:name="POST /project-syncs">
 		<set-variable variableName="route" value="#[{ op: 'pj.sync.start', kind: null, id: null }]" doc:name="route" />
 		<flow-ref name="prc-project-sync-start-subflow" doc:name="prc project sync" />
-	</flow>
-
-	<flow name="get:\projects:sys-certinia-config" doc:name="GET /projects (sys-certinia)">
-		<set-variable variableName="route" value="#[{ op: 'certinia.projects', kind: null, id: null }]" doc:name="route" />
-		<set-variable variableName="pjSel" value="#[{ ids: ((attributes.queryParams.ids default '') splitBy ',') filter ($ != ''), limit: (attributes.queryParams.limit default '25') as Number }]" doc:name="pjSel" />
-		<flow-ref name="sys-certinia-read-projects-subflow" doc:name="sys-certinia read projects" />
-	</flow>
-
-	<flow name="patch:\projects\(id):application\json:sys-certinia-config" doc:name="PATCH /projects/{id}">
-		<set-variable variableName="route" value="#[{ op: 'certinia.project.write', kind: null, id: attributes.uriParams.id }]" doc:name="route" />
-		<flow-ref name="sys-certinia-write-project-subflow" doc:name="sys-certinia write project" />
-	</flow>
-
-	<flow name="get:\projects\(externalId):sys-netsuite-config" doc:name="GET /projects/{externalId}">
-		<set-variable variableName="route" value="#[{ op: 'netsuite.job.find', kind: null, id: attributes.uriParams.externalId }]" doc:name="route" />
-		<set-variable variableName="jobKey" value="#[{ externalId: attributes.uriParams.externalId, legacyId: attributes.queryParams.legacyId }]" doc:name="jobKey" />
-		<flow-ref name="sys-netsuite-find-job-subflow" doc:name="sys-netsuite find job" />
-	</flow>
-
-	<flow name="put:\projects\(externalId):application\json:sys-netsuite-config" doc:name="PUT /projects/{externalId}">
-		<set-variable variableName="route" value="#[{ op: 'netsuite.job.upsert', kind: null, id: attributes.uriParams.externalId }]" doc:name="route" />
-		<flow-ref name="sys-netsuite-upsert-job-subflow" doc:name="sys-netsuite upsert job" />
 	</flow>
 
 	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
@@ -172,11 +86,6 @@
 		<flow-ref name="prc-get-export-run-subflow" doc:name="prc expense import run report (reused)" />
 	</flow>
 
-	<flow name="get:\expense-reports:sys-emburse-config" doc:name="GET /expense-reports (Emburse)">
-		<set-variable variableName="route" value="#[{ op: 'emburse.reports', kind: null, id: null }]" doc:name="route" />
-		<set-variable variableName="emburseWindow" value="#[{ submitDate: attributes.queryParams.submitDate, offset: (attributes.queryParams.offset default '0') as Number }]" doc:name="emburseWindow" />
-		<flow-ref name="sys-emburse-get-expense-reports-subflow" doc:name="sys-emburse reports" />
-	</flow>
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
 	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->

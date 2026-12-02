@@ -24,11 +24,6 @@
 	     ===================================================================== -->
 	<global-property name="mule.env" value="dev" doc:name="Global Property - default environment" />
 
-	<!-- /sys-certinia/* and /sys-netsuite/* are internal: the process API reaches them in-process via flow-ref, never over HTTP.
-	     Default true so local runs behave as before; the CloudHub deployment sets it to false (pom profile uat-deploy)
-	     and the gateway then answers 404 for those routes. Override locally with -M-Dgateway.sysRoutes.enabled=false to test. -->
-	<global-property name="gateway.sysRoutes.enabled" value="true" doc:name="Global Property - expose system API routes" />
-
 	<configuration defaultErrorHandler-ref="globalErrorHandler" doc:name="Configuration" />
 
 	<configuration-properties file="properties/${mule.env}.config.yaml" doc:name="Configuration properties" />
