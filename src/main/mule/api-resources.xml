@@ -179,4 +179,17 @@
 	</flow>
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
+	<!-- Certinia to Emburse project feed (CRTN-265/246). Same pattern as the flows above: only vars.route and a flow-ref. -->
+	<flow name="post:\feed-runs:application\json:prc-project-feed-config" doc:name="POST /feed-runs">
+		<set-variable variableName="route" value="#[{ op: 'feed.start', kind: null, id: null }]" doc:name="route" />
+		<flow-ref name="prc-project-feed-start-subflow" doc:name="prc project feed start" />
+	</flow>
+
+	<flow name="get:\feed-runs\(runId):prc-project-feed-config" doc:name="GET /feed-runs/{runId}">
+		<set-variable variableName="route" value="#[{ op: 'feed.get', kind: null, id: attributes.uriParams.runId }]" doc:name="route" />
+		<!-- the run report is stored by runId in Run_State_Store: the existing read sub-flow serves it unchanged -->
+		<flow-ref name="prc-get-export-run-subflow" doc:name="prc project feed run report (reused)" />
+	</flow>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 </mule>

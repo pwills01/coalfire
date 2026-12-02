@@ -191,4 +191,129 @@ else (((body pluck $) filter ($ is Array))[0] default [])]]>
 		</ee:transform>
 		<logger level="INFO" message="#[vars.correlationId ++ ' emburse ' ++ (vars.emburseWindow.reportHeaderId default (vars.emburseWindow.reportId default ('date=' ++ (vars.emburseWindow.submitDate default '')))) ++ ' offset=' ++ (vars.emburseWindow.offset default 0) ++ ' count=' ++ sizeOf(payload)]" category="com.coalfire.emburse" doc:name="Log page" />
 	</sub-flow>
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (allocation upsert, the only Emburse write) -->
+	<!-- =====================================================================
+	     Bulk upsert of allocations: POST /v3/allocations (create, update, close; a close is closedDate on the same key).
+	     The ONLY Emburse write this app makes. The Person API is never written.
+	     Input : vars.feedAllocations = list of allocation views (AllocationMap::toAllocation, up to feed.batchSize)
+	             vars.feedWriteActive = true only when the run has dryRun=false AND feed.writeEnabled=true
+	     Output: payload = list { allocationId, result: SUCCESS | FAIL | DRY_RUN, errorMessage } in Emburse's own order.
+	     Guards (all must pass before anything is sent): feedWriteActive, and emburse.baseUrl matches feed.allowedHostPattern
+	     (QA tenant only until the developer approves production, FQ-13). The upsert is idempotent on the allocation key,
+	     so transient failures (429, 5xx, timeout) are retried like the reads. 200, 207 and 422 are answers, not errors:
+	     each allocation carries its own SUCCESS or FAIL.
+	     ===================================================================== -->
+	<sub-flow name="sys-emburse-upsert-allocations-subflow" doc:name="sys-emburse-upsert-allocations-subflow">
+		<choice doc:name="Write active?">
+			<when expression="#[(not (vars.feedWriteActive default false)) or isEmpty(vars.feedAllocations default [])]">
+				<ee:transform doc:name="Nothing sent (dry run or write disabled)">
+					<ee:message>
+						<ee:set-payload>
+							<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+---
+(vars.feedAllocations default []) map ((a) -> { allocationId: AllocationMap::allocationId(a), result: "DRY_RUN", errorMessage: null })]]>
+						</ee:set-payload>
+					</ee:message>
+				</ee:transform>
+				<logger level="INFO" message="#[(vars.correlationId default '-') ++ ' emburse allocations NOT sent (dry run or write disabled) count=' ++ (sizeOf(payload) as String)]" category="com.coalfire.emburse" doc:name="Log not sent" />
+			</when>
+			<otherwise>
+				<ee:transform doc:name="Host guard">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="feedHostAllowed">
+							<![CDATA[%dw 2.0
+import modules::CertiniaWrite
+output application/java
+---
+CertiniaWrite::guardAllows(p('emburse.baseUrl'), p('feed.allowedHostPattern'))]]>
+						</ee:set-variable>
+						<ee:set-variable variableName="emburseFatal">
+							<![CDATA[%dw 2.0
+output application/java
+---
+null]]>
+						</ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<choice doc:name="Host allowed?">
+					<when expression="#[not vars.feedHostAllowed]">
+						<raise-error type="APP:WRITE_NOT_ALLOWED" description="Emburse allocation writes are only allowed to the host matching feed.allowedHostPattern" doc:name="Raise WRITE_NOT_ALLOWED" />
+					</when>
+				</choice>
+				<try doc:name="Call Emburse with retries">
+					<until-successful maxRetries="${emburse.retryMaxAttempts}" millisBetweenRetries="${emburse.retryDelayMs}" doc:name="Retry transient errors">
+						<try doc:name="Keep fatal errors out of the retry">
+							<http:request config-ref="Emburse_REST_Request_config" method="POST" url="${emburse.baseUrl}/v3/allocations" doc:name="POST allocations (bulk upsert)">
+								<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:EMBURSE_REJECTED" />
+								<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:EMBURSE_AUTH" />
+								<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:EMBURSE_AUTH" />
+								<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:EMBURSE_RATE_LIMITED" />
+								<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:EMBURSE_UNAVAILABLE" />
+								<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:EMBURSE_UNAVAILABLE" />
+								<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:EMBURSE_UNAVAILABLE" />
+								<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:EMBURSE_UNAVAILABLE" />
+								<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:EMBURSE_UNAVAILABLE" />
+								<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:EMBURSE_UNAVAILABLE" />
+								<error-mapping sourceType="ANY" targetType="APP:EMBURSE_REJECTED" />
+								<http:body>
+									<![CDATA[#[output application/json
+---
+vars.feedAllocations]]]>
+								</http:body>
+								<http:headers>
+									<![CDATA[#[output application/java
+---
+{ 'x-api-key': p('secure::emburse.apiKey'), 'customer-code': p('secure::emburse.customerCode'), 'chain-id': vars.correlationId default uuid(), 'Content-Type': 'application/json', 'Accept': 'application/json' }]]]>
+								</http:headers>
+								<http:response-validator>
+									<http:success-status-code-validator values="200,207,422" />
+								</http:response-validator>
+							</http:request>
+							<error-handler>
+								<on-error-continue type="APP:EMBURSE_AUTH" logException="true" doc:name="Auth error: do not retry">
+									<set-variable variableName="emburseFatal" value="#[{ kind: 'AUTH', message: error.description default 'Emburse authentication failed' }]" doc:name="emburseFatal AUTH" />
+								</on-error-continue>
+								<on-error-continue type="APP:EMBURSE_REJECTED" logException="true" doc:name="Rejected: do not retry">
+									<set-variable variableName="emburseFatal" value="#[{ kind: 'REJECTED', message: error.description default 'Emburse rejected the request' }]" doc:name="emburseFatal REJECTED" />
+								</on-error-continue>
+								<on-error-propagate type="APP:EMBURSE_UNAVAILABLE, APP:EMBURSE_RATE_LIMITED" logException="false" doc:name="Log the failed attempt">
+									<logger level="WARN" message="#[(vars.correlationId default '-') ++ ' emburse allocation upsert failed (will retry) kind=' ++ (error.errorType.identifier default 'UNKNOWN') ++ ' status=' ++ ((error.errorMessage.attributes.statusCode default 'none') as String) ++ ' count=' ++ (sizeOf(vars.feedAllocations default []) as String)]" category="com.coalfire.emburse" doc:name="Log failed attempt" />
+								</on-error-propagate>
+							</error-handler>
+						</try>
+					</until-successful>
+					<error-handler>
+						<on-error-propagate type="MULE:RETRY_EXHAUSTED" doc:name="Retries used up">
+							<logger level="ERROR" message="#[(vars.correlationId default '-') ++ ' emburse allocation upsert retries used up attempts=' ++ p('emburse.retryMaxAttempts') ++ ' count=' ++ (sizeOf(vars.feedAllocations default []) as String)]" category="com.coalfire.emburse" doc:name="Log retries used up" />
+							<raise-error type="APP:EMBURSE_UNAVAILABLE" description="Emburse did not answer after the configured retries" doc:name="Raise EMBURSE_UNAVAILABLE" />
+						</on-error-propagate>
+					</error-handler>
+				</try>
+				<choice doc:name="Fatal error from Emburse?">
+					<when expression="#[vars.emburseFatal.kind == 'AUTH']">
+						<raise-error type="APP:EMBURSE_AUTH" description="#[vars.emburseFatal.message]" doc:name="Raise EMBURSE_AUTH" />
+					</when>
+					<when expression="#[vars.emburseFatal.kind == 'REJECTED']">
+						<raise-error type="APP:EMBURSE_REJECTED" description="#[vars.emburseFatal.message]" doc:name="Raise EMBURSE_REJECTED" />
+					</when>
+				</choice>
+				<ee:transform doc:name="Per-allocation results as Java list">
+					<ee:message>
+						<ee:set-payload>
+							<![CDATA[%dw 2.0
+output application/java
+---
+if (payload is Array) payload else []]]>
+						</ee:set-payload>
+					</ee:message>
+				</ee:transform>
+				<logger level="INFO" message="#[(vars.correlationId default '-') ++ ' emburse allocations sent count=' ++ (sizeOf(vars.feedAllocations default []) as String) ++ ' answered=' ++ (sizeOf(payload) as String)]" category="com.coalfire.emburse" doc:name="Log sent" />
+			</otherwise>
+		</choice>
+	</sub-flow>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
+
 </mule> <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->

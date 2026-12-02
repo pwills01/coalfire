@@ -390,4 +390,31 @@ fun clip(s: String) = if (sizeOf(s) > 300) s[0 to 299] else s
 	</sub-flow>
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (read projects or milestones for the feed) -->
+	<!-- Read-only query used in-process by prc-project-feed. The SOQL is built by AllocationMap::soql from feed.* properties and validated
+	     ids (own code only, never external text). Input : vars.feedSoql (String). Output: payload = list of records (Java maps). -->
+	<sub-flow name="sys-certinia-query-feed-records-subflow" doc:name="sys-certinia-query-feed-records-subflow">
+		<choice doc:name="SOQL given?">
+			<when expression="#[isEmpty(vars.feedSoql default '')]">
+				<raise-error type="APP:BAD_REQUEST" description="feedSoql is required" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query projects or milestones for the feed">
+			<salesforce:salesforce-query>
+				<![CDATA[#[vars.feedSoql]]]>
+			</salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="Records as Java list">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload as Array]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<logger level="INFO" message="#[(vars.correlationId default '') ++ ' certinia feed query records=' ++ (sizeOf(payload) as String)]" category="com.coalfire.certinia" doc:name="Log feed query" />
+	</sub-flow>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 </mule>

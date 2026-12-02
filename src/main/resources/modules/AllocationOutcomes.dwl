@@ -1,0 +1,80 @@
+%dw 2.0
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file)
+/**
+ * From decisions (AllocationLifecycle::decide) and the Emburse bulk answers to the outcomes and the run report.
+ * Business rejects are outcomes (FAILED with a reason), not Mule exceptions.
+ *
+ * Counts invariant: received = sent + closed + wouldSend + wouldClose + unchanged + held + skipped + failed
+ */
+
+fun clip(v, max: Number) = do {
+	var s = (v default "") as String
+	---
+	if (sizeOf(s) > max) s[0 to max - 1] else s
+}
+
+// results = Emburse ApiResponse list: { allocationId, result: SUCCESS|FAIL|DRY_RUN, errorMessage }
+fun finalize(decisions, results, dryRun: Boolean, writeActive: Boolean) =
+	decisions map ((d) ->
+		if (d.outcome != "PENDING") d
+		else if (not writeActive)
+			d update {
+				case .outcome -> if (d.closed) "WOULD_CLOSE" else "WOULD_SEND"
+				case .reason -> if (dryRun) d.reason else "WRITE_DISABLED"
+			}
+		else do {
+			var r = (results default []) filter ((x) -> x.allocationId == d.allocationId)
+			---
+			if (isEmpty(r)) d update { case .outcome -> "FAILED"  case .reason -> "NO_RESULT" }
+			else if (r[0].result == "SUCCESS") d update { case .outcome -> if (d.closed) "CLOSED" else "SENT" }
+			else d update { case .outcome -> "FAILED"  case .reason -> clip(r[0].errorMessage default "Emburse rejected the allocation", 200) }
+		}
+	)
+
+fun countOf(outcomes, name) = sizeOf(outcomes filter ((o) -> o.outcome == name))
+
+fun counts(outcomes) = {
+	received: sizeOf(outcomes),
+	sent: countOf(outcomes, "SENT"),
+	closed: countOf(outcomes, "CLOSED"),
+	wouldSend: countOf(outcomes, "WOULD_SEND"),
+	wouldClose: countOf(outcomes, "WOULD_CLOSE"),
+	unchanged: countOf(outcomes, "UNCHANGED"),
+	held: countOf(outcomes, "HELD"),
+	skipped: countOf(outcomes, "SKIPPED"),
+	failed: countOf(outcomes, "FAILED")
+}
+
+fun reasons(outcomes) =
+	(outcomes filter ((o) -> (["HELD", "SKIPPED", "FAILED"] contains o.outcome) and (o.reason != null)))
+		groupBy ((o) -> o.reason) mapObject ((v, k) -> (k): sizeOf(v))
+
+fun exceptions(outcomes) =
+	(outcomes filter ((o) -> ["HELD", "FAILED"] contains o.outcome))
+		map ((o) -> { key: o.key, recordId: o.recordId, outcome: o.outcome, reason: o.reason })
+
+// Records whose send succeeded in a real run: their hash is saved so the next run can say UNCHANGED
+fun toRemember(outcomes) = outcomes filter ((o) -> ["SENT", "CLOSED"] contains o.outcome)
+
+// The report saved in Run_State_Store under the runId and returned by GET /feed-runs/{runId}
+fun runState(runId, status, req, cfg, writeActive: Boolean, startedAt, finishedAt, outcomes, runError) = do {
+	var ex = exceptions(outcomes default [])
+	---
+	{
+		runId: runId,
+		status: status,
+		dryRun: req.dryRun,
+		writeActive: writeActive,
+		mode: req.mode,
+		granularity: cfg.granularity,
+		trigger: req.trigger,
+		startedAt: startedAt,
+		finishedAt: finishedAt,
+		counts: counts(outcomes default []),
+		reasons: reasons(outcomes default []),
+		exceptionsTotal: sizeOf(ex),
+		exceptions: if (sizeOf(ex) > 1000) ex[0 to 999] else ex,
+		(error: runError) if (runError != null)
+	}
+}
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed

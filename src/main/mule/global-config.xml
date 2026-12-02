@@ -141,4 +141,10 @@
 	<os:object-store name="Expense_Import_State_Store" doc:name="Object store - expense import state" persistent="true" />
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
+	<!-- Project feed state (no expiry): key run-lock = the run in progress; key alloc:<allocationNumber> = { hash, closed } of the last allocation
+	     sent successfully, so an unchanged record is not sent again and a reopen can be detected. -->
+	<os:object-store name="Project_Feed_State_Store" doc:name="Object store - project feed state" persistent="true" />
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
+
 </mule>

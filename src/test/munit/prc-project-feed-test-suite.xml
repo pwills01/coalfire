@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     Flow tests for prc-project-feed (CRTN-265/246). Synthetic data only. Certinia is mocked; the Emburse HTTP
+	     request is verified NOT to be called in a dry run or while writes are disabled.
+	     The feed.* values come from dev.config.yaml: clientNumberField is blank until Coalfire confirms it (FQ-23),
+	     so a record without a client is HELD CLIENT_MISSING, which is the expected result today.
+	     ===================================================================== -->
+	<munit:config name="prc-project-feed-test-suite.xml" />
+
+	<munit:test name="PF-FLOW-01-dry-run-reads-decides-reports-and-never-calls-emburse" doc:name="PF-FLOW-01 dry run">
+		<munit:behavior>
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Certinia projects">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ Id: 'a0X000000000001AAA', Legacy_Project_Id__c: '91924', Name: 'Synthetic Project', CurrencyIsoCode: 'USD', pse__Stage__c: 'In Progress', pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false, pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: 'Synthetic Client' } }]]" mediaType="application/java" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="runId" value="test-feed-run-1" doc:name="runId" />
+			<set-variable variableName="startedAt" value="2026-12-02T10:00:00Z" doc:name="startedAt" />
+			<set-variable variableName="runReq" value="#[{ dryRun: true, mode: 'ALL', projectIds: [], milestoneIds: [], trigger: 'MANUAL', requestedBy: '', invalid: null }]" doc:name="runReq" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="prc-project-feed-run-subflow" doc:name="Run the feed" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.runStatus]" is="#[MunitTools::equalTo('COMPLETED')]" doc:name="run completed" />
+			<munit-tools:assert-that expression="#[vars.writeActive]" is="#[MunitTools::equalTo(false)]" doc:name="write not active in a dry run" />
+			<munit-tools:assert-that expression="#[sizeOf(vars.outcomes)]" is="#[MunitTools::equalTo(1)]" doc:name="one record, one outcome" />
+			<munit-tools:assert-that expression="#[vars.outcomes[0].outcome]" is="#[MunitTools::equalTo('HELD')]" doc:name="held while the client number field is not configured" />
+			<munit-tools:assert-that expression="#[vars.outcomes[0].reason]" is="#[MunitTools::equalTo('CLIENT_MISSING')]" doc:name="reason CLIENT_MISSING" />
+			<munit-tools:assert-that expression="#[vars.runState.counts.received]" is="#[MunitTools::equalTo(1)]" doc:name="report counts the record" />
+			<munit-tools:assert-that expression="#[vars.runState.status]" is="#[MunitTools::equalTo('COMPLETED')]" doc:name="report status" />
+			<munit-tools:verify-call processor="http:request" times="0" doc:name="Emburse never called" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-FLOW-02-real-request-but-write-disabled-still-sends-nothing" doc:name="PF-FLOW-02 write disabled">
+		<munit:behavior>
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Certinia: no records">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[]]" mediaType="application/java" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="runId" value="test-feed-run-2" doc:name="runId" />
+			<set-variable variableName="startedAt" value="2026-12-02T10:00:00Z" doc:name="startedAt" />
+			<set-variable variableName="runReq" value="#[{ dryRun: false, mode: 'ALL', projectIds: [], milestoneIds: [], trigger: 'MANUAL', requestedBy: '', invalid: null }]" doc:name="runReq dryRun=false" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="prc-project-feed-run-subflow" doc:name="Run the feed" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.writeActive]" is="#[MunitTools::equalTo(false)]" doc:name="feed.writeEnabled=false keeps the write off" />
+			<munit-tools:assert-that expression="#[vars.runStatus]" is="#[MunitTools::equalTo('COMPLETED')]" doc:name="run completed" />
+			<munit-tools:verify-call processor="http:request" times="0" doc:name="Emburse never called" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-FLOW-03-start-refuses-an-invalid-request" doc:name="PF-FLOW-03 BAD_REQUEST" expectedErrorType="APP:BAD_REQUEST">
+		<munit:behavior>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-payload value="#[{ mode: 'BY_ID' }]" doc:name="BY_ID without ids" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="prc-project-feed-start-subflow" doc:name="Start" />
+		</munit:execution>
+	</munit:test>
+</mule> <!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->

@@ -574,3 +574,69 @@ certinia_guard:
   # Full-match regular expression tested against certinia.oauth.tokenUrl (so https://<domain>--staging.sandbox.my.salesforce.com/...).
   allowedWriteHostPattern: "https://[^/]*--staging\\.sandbox\\.my\\.salesforce\\.com/.*"
 # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
+
+# start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed
+# ---------------------------------------------------------------------------
+# Certinia -> Emburse project feed (allocations). Every Coalfire confirmation that is still open is a property here,
+# so an answer changes this file, not the code. Blank = not configured (left out of the allocation, never invented).
+# Design: emburse-certinia/emburse-certinia-SDD-project-feed.md. Open questions: ...-open-questions-certinia-to-emburse.md (FQ-nn).
+# ---------------------------------------------------------------------------
+feed:
+  # Safety. Nothing is sent to Emburse unless the request has dryRun=false AND writeEnabled is true AND the Emburse host
+  # (emburse.baseUrl) matches allowedHostPattern. Approval of the first write is FQ-13.
+  dryRun: "true"
+  writeEnabled: "false"
+  allowedHostPattern: "https://qa-service\\.chromeriver\\.com(/.*)?"
+  # PROJECT = one allocation per Certinia project (SPP style, Trent's samples 2026-12-01). MILESTONE = one per milestone
+  # (then allocationNumberField must be a milestone field, for example Emburse_Allocation_ID__c). FQ-01, FQ-23.
+  granularity: "PROJECT"
+  projectObject: "pse__Proj__c"
+  milestoneObject: "pse__Milestone__c"
+  # Extra SOQL condition for mode ALL (our own code only, never external data). Blank = every project.
+  scopeWhere: ""
+  maxRecords: "2000"
+  # Allocations per POST /v3/allocations call. TODO(VERIFY): Emburse bulk limit (FQ-10).
+  batchSize: "50"
+  lockTtlMinutes: "60"
+  # --- source fields (blank = not configured) ---
+  # allocationNumber: SPP project id. Legacy_Project_Id__c holds it on the test projects (91924). FQ-01.
+  allocationNumberField: "Legacy_Project_Id__c"
+  # clientNumber: SPP client id. No Certinia field known yet (FQ-23): records without it are HELD CLIENT_MISSING.
+  clientNumberField: ""
+  clientNameField: "pse__Account__r.Name"
+  projectNameField: "Name"
+  currencyField: "CurrencyIsoCode"
+  # Project close date (Trent: cfProjectCloseDate). Blank = the run date is used when closing. FQ-24.
+  closeDateField: ""
+  # UDF1 = practice id, UDF2 = location id (numeric in the Emburse samples). Sources unknown: blank = omitted. FQ-24.
+  udf1Field: ""
+  udf2Field: ""
+  # --- lifecycle (FQ-04 is open: these are assumed defaults) ---
+  stageField: "pse__Stage__c"
+  activeField: "pse__Is_Active__c"
+  closedForExpenseField: "pse__Closed_for_Expense_Entry__c"
+  sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c"
+  # true = a project whose Send to Third-Party Expenses formula is false is treated as closed
+  useSendFlag: "true"
+  closeOnProjectStages: "Completed,Canceled"
+  milestoneNameField: "Name"
+  milestoneStatusField: "pse__Status__c"
+  milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c"
+  closeOnMilestoneStatuses: "Canceled"
+  # true = also close an allocation this feed never sent (for example one SPP created). Decide at cutover.
+  closeUnknown: "false"
+  # HOLD = a closed allocation that is open again in Certinia is held for a person (FQ-09). Any other value sends it.
+  reopenPolicy: "HOLD"
+  # --- constants seen in the Emburse samples (5 rows, 2026-12-01) ---
+  internalClientNumber: "1"
+  typeInternal: "NC"
+  typeCustomer: "C"
+  # Format of closedDate sent to Emburse. The samples return ISO (2026-11-25T00:00:00Z); the spec example differs. TODO(VERIFY).
+  closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'"
+  # 0 = no limit. TODO(VERIFY): Emburse limit for allocationName (FQ-25).
+  maxNameLength: "0"
+  # --- people (phase 1: off; the Person API is read only) ---
+  personsEnabled: "false"
+  personIdField: ""
+  personNameField: ""
+# end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed

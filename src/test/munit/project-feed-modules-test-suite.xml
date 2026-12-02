@@ -1,0 +1,449 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     DataWeave module tests for the Certinia -> Emburse project feed (CRTN-265/246).
+	     Synthetic data only (no real names, ids or amounts). Catalog IDs: PF-REQ, PF-SQL, PF-MAP, PF-LC, PF-OUT.
+	     The configuration in each test is a test double of the feed.* properties.
+	     ===================================================================== -->
+	<munit:config name="project-feed-modules-test-suite.xml" />
+
+	<munit:test name="PF-REQ-01-defaults-and-validation" doc:name="PF-REQ-01 request validation">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+{
+	empty: AllocationMap::validateRequest(null, true),
+	byIdNoIds: AllocationMap::validateRequest({ mode: "BY_ID" }, true),
+	badId: AllocationMap::validateRequest({ mode: "BY_ID", projectIds: ["bad id"] }, true),
+	explicit: AllocationMap::validateRequest({ dryRun: false, mode: "BY_ID", projectIds: ["a0X000000000001AAA"] }, true),
+	allWithIds: AllocationMap::validateRequest({ mode: "ALL", projectIds: ["a0X000000000001AAA"] }, true)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.empty.dryRun]" is="#[MunitTools::equalTo(true)]" doc:name="dryRun defaults to the property" />
+			<munit-tools:assert-that expression="#[payload.empty.mode]" is="#[MunitTools::equalTo(&quot;ALL&quot;)]" doc:name="mode ALL" />
+			<munit-tools:assert-that expression="#[payload.empty.trigger]" is="#[MunitTools::equalTo(&quot;MANUAL&quot;)]" doc:name="trigger MANUAL" />
+			<munit-tools:assert-that expression="#[payload.empty.invalid]" is="#[MunitTools::nullValue()]" doc:name="empty body is valid" />
+			<munit-tools:assert-that expression="#[payload.byIdNoIds.invalid]" is="#[MunitTools::notNullValue()]" doc:name="BY_ID needs ids" />
+			<munit-tools:assert-that expression="#[payload.badId.invalid]" is="#[MunitTools::notNullValue()]" doc:name="bad id refused" />
+			<munit-tools:assert-that expression="#[payload.explicit.dryRun]" is="#[MunitTools::equalTo(false)]" doc:name="explicit dryRun=false" />
+			<munit-tools:assert-that expression="#[payload.explicit.trigger]" is="#[MunitTools::equalTo(&quot;EVENT&quot;)]" doc:name="BY_ID defaults to EVENT" />
+			<munit-tools:assert-that expression="#[payload.allWithIds.invalid]" is="#[MunitTools::notNullValue()]" doc:name="ALL does not take ids" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-SQL-01-soql-by-granularity" doc:name="PF-SQL-01 SOQL">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+{
+	all: AllocationMap::soql(cfg, { mode: "ALL", projectIds: [], milestoneIds: [] }),
+	byId: AllocationMap::soql(cfg, { mode: "BY_ID", projectIds: ["a0X000000000001AAA"], milestoneIds: ["a0Y000000000002AAA"] }),
+	ms: AllocationMap::soql(cfg update { case .granularity -> "MILESTONE" case .allocationNumberField -> "Emburse_Allocation_ID__c" }, { mode: "BY_ID", projectIds: [], milestoneIds: ["a0Y000000000002AAA"] }),
+	badField: AllocationMap::soql(cfg update { case .udf2Field -> "Bad Field; DROP" }, { mode: "ALL", projectIds: [], milestoneIds: [] }),
+	badGran: AllocationMap::soql(cfg update { case .granularity -> "X" }, { mode: "ALL", projectIds: [], milestoneIds: [] })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.all.invalid]" is="#[MunitTools::nullValue()]" doc:name="valid config" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::startsWith(&quot;SELECT Id, &quot;)]" doc:name="selects Id first" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::containsString(&quot;FROM pse__Proj__c&quot;)]" doc:name="reads projects" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::containsString(&quot;Legacy_Project_Id__c&quot;)]" doc:name="key field in the SELECT" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::not(MunitTools::containsString(&quot;WHERE&quot;))]" doc:name="no WHERE for ALL with no scope" />
+			<munit-tools:assert-that expression="#[payload.byId.soql]" is="#[MunitTools::containsString(&quot;Id IN ('a0X000000000001AAA')&quot;)]" doc:name="project id filter" />
+			<munit-tools:assert-that expression="#[payload.byId.soql]" is="#[MunitTools::containsString(&quot;SELECT pse__Project__c FROM pse__Milestone__c WHERE Id IN&quot;)]" doc:name="milestone event re-evaluates the parent project" />
+			<munit-tools:assert-that expression="#[payload.ms.soql]" is="#[MunitTools::containsString(&quot;FROM pse__Milestone__c&quot;)]" doc:name="MILESTONE reads milestones" />
+			<munit-tools:assert-that expression="#[payload.ms.soql]" is="#[MunitTools::containsString(&quot;pse__Project__r.pse__Stage__c&quot;)]" doc:name="project fields through the lookup" />
+			<munit-tools:assert-that expression="#[payload.badField.invalid]" is="#[MunitTools::notNullValue()]" doc:name="invalid field refused (injection guard)" />
+			<munit-tools:assert-that expression="#[payload.badGran.invalid]" is="#[MunitTools::notNullValue()]" doc:name="invalid granularity refused" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-MAP-01-open-project-allocation-view" doc:name="PF-MAP-01 allocation view">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+do {
+	var a = AllocationMap::toAllocation(rec, cfg, false, runNow)
+	var internal = AllocationMap::toAllocation(rec update { case .Client_No__c -> "1" }, cfg, false, runNow)
+	var closed = AllocationMap::toAllocation((rec ++ { Close_Date__c: "2026-11-25" }), cfg, true, runNow)
+	var closedNoDate = AllocationMap::toAllocation(rec, cfg, true, runNow)
+	---
+	{ a: a, internal: internal, closed: closed, closedNoDate: closedNoDate }
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.a.allocationNumber]" is="#[MunitTools::equalTo(&quot;91924&quot;)]" doc:name="allocationNumber = legacy project id" />
+			<munit-tools:assert-that expression="#[payload.a.clientNumber]" is="#[MunitTools::equalTo(&quot;4140&quot;)]" doc:name="clientNumber from the configured field" />
+			<munit-tools:assert-that expression="#[payload.a.clientName]" is="#[MunitTools::equalTo(&quot;Synthetic Client&quot;)]" doc:name="clientName from the Account" />
+			<munit-tools:assert-that expression="#[payload.a.allocationName]" is="#[MunitTools::equalTo(&quot;Synthetic Project&quot;)]" doc:name="project name" />
+			<munit-tools:assert-that expression="#[payload.a.&quot;type&quot;]" is="#[MunitTools::equalTo(&quot;C&quot;)]" doc:name="customer type" />
+			<munit-tools:assert-that expression="#[payload.a.routeIndependent]" is="#[MunitTools::equalTo(true)]" doc:name="routeIndependent" />
+			<munit-tools:assert-that expression="#[payload.a.locale]" is="#[MunitTools::equalTo(&quot;en&quot;)]" doc:name="locale" />
+			<munit-tools:assert-that expression="#[payload.a.currency]" is="#[MunitTools::equalTo(&quot;USD&quot;)]" doc:name="currency" />
+			<munit-tools:assert-that expression="#[payload.a.closedDate]" is="#[MunitTools::nullValue()]" doc:name="open: no closedDate" />
+			<munit-tools:assert-that expression="#[payload.a.udas[0].name]" is="#[MunitTools::equalTo(&quot;UDF1&quot;)]" doc:name="UDF1 present" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.a.udas)]" is="#[MunitTools::equalTo(1)]" doc:name="UDF2 not configured: omitted" />
+			<munit-tools:assert-that expression="#[payload.internal.&quot;type&quot;]" is="#[MunitTools::equalTo(&quot;NC&quot;)]" doc:name="client 1 is internal: NC" />
+			<munit-tools:assert-that expression="#[payload.closed.closedDate]" is="#[MunitTools::equalTo(&quot;2026-11-25T00:00:00Z&quot;)]" doc:name="closedDate from the configured date field" />
+			<munit-tools:assert-that expression="#[payload.closedNoDate.closedDate]" is="#[MunitTools::equalTo(&quot;2026-12-02T10:00:00Z&quot;)]" doc:name="closedDate falls back to the run time" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-LC-01-close-reasons" doc:name="PF-LC-01 close reasons">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+{
+	open: AllocationLifecycle::closeReason(rec, cfg),
+	stage: AllocationLifecycle::closeReason(rec update { case .pse__Stage__c -> "Completed" }, cfg),
+	inactive: AllocationLifecycle::closeReason(rec update { case .pse__Is_Active__c -> false }, cfg),
+	closedExp: AllocationLifecycle::closeReason(rec update { case .pse__Closed_for_Expense_Entry__c -> true }, cfg),
+	formula: AllocationLifecycle::closeReason(rec update { case .pse__Send_to_Third_Party_Expenses_Application__c -> false }, cfg),
+	formulaOff: AllocationLifecycle::closeReason(rec update { case .pse__Send_to_Third_Party_Expenses_Application__c -> false }, cfg update { case .useSendFlag -> false }),
+	onHold: AllocationLifecycle::closeReason(rec update { case .pse__Stage__c -> "On Hold" }, cfg),
+	nullFields: AllocationLifecycle::closeReason({ Id: "a0X000000000001AAA" }, cfg)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.open]" is="#[MunitTools::nullValue()]" doc:name="open project" />
+			<munit-tools:assert-that expression="#[payload.stage]" is="#[MunitTools::equalTo(&quot;PROJECT_STAGE_COMPLETED&quot;)]" doc:name="Completed closes" />
+			<munit-tools:assert-that expression="#[payload.inactive]" is="#[MunitTools::equalTo(&quot;PROJECT_INACTIVE&quot;)]" doc:name="inactive closes" />
+			<munit-tools:assert-that expression="#[payload.closedExp]" is="#[MunitTools::equalTo(&quot;PROJECT_CLOSED_FOR_EXPENSE&quot;)]" doc:name="closed for expense entry closes" />
+			<munit-tools:assert-that expression="#[payload.formula]" is="#[MunitTools::equalTo(&quot;PROJECT_NOT_SENDABLE&quot;)]" doc:name="formula false closes" />
+			<munit-tools:assert-that expression="#[payload.formulaOff]" is="#[MunitTools::nullValue()]" doc:name="formula ignored when useSendFlag is false" />
+			<munit-tools:assert-that expression="#[payload.onHold]" is="#[MunitTools::nullValue()]" doc:name="On Hold stays open (assumed, FQ-04)" />
+			<munit-tools:assert-that expression="#[payload.nullFields]" is="#[MunitTools::nullValue()]" doc:name="missing values never close" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-LC-02-milestone-close-reasons" doc:name="PF-LC-02 milestone close reasons">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+do {
+	var m = cfg update { case .granularity -> "MILESTONE" case .allocationNumberField -> "Emburse_Allocation_ID__c" }
+	var mrec = {
+		Id: "a0Y000000000002AAA", Emburse_Allocation_ID__c: "91924_1", Name: "Synthetic Milestone", pse__Status__c: "Planned",
+		pse__Closed_for_Expense_Entry__c: false, pse__Project__r: rec
+	}
+	---
+	{
+		open: AllocationLifecycle::closeReason(mrec, m),
+		canceled: AllocationLifecycle::closeReason(mrec update { case .pse__Status__c -> "Canceled" }, m),
+		closedExp: AllocationLifecycle::closeReason(mrec update { case .pse__Closed_for_Expense_Entry__c -> true }, m),
+		projectClosed: AllocationLifecycle::closeReason(mrec update { case .pse__Project__r -> (rec update { case .pse__Stage__c -> "Canceled" }) }, m),
+		key: AllocationMap::keyOf(mrec, m),
+		name: AllocationMap::nameOf(mrec, m)
+	}
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.open]" is="#[MunitTools::nullValue()]" doc:name="open milestone" />
+			<munit-tools:assert-that expression="#[payload.canceled]" is="#[MunitTools::equalTo(&quot;MILESTONE_STATUS_CANCELED&quot;)]" doc:name="Canceled milestone closes" />
+			<munit-tools:assert-that expression="#[payload.closedExp]" is="#[MunitTools::equalTo(&quot;MILESTONE_CLOSED_FOR_EXPENSE&quot;)]" doc:name="milestone closed for expense entry" />
+			<munit-tools:assert-that expression="#[payload.projectClosed]" is="#[MunitTools::equalTo(&quot;PROJECT_STAGE_CANCELED&quot;)]" doc:name="closed project closes its milestones" />
+			<munit-tools:assert-that expression="#[payload.key]" is="#[MunitTools::equalTo(&quot;91924_1&quot;)]" doc:name="milestone key" />
+			<munit-tools:assert-that expression="#[payload.name]" is="#[MunitTools::equalTo(&quot;Synthetic Project - Synthetic Milestone&quot;)]" doc:name="project - milestone name" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-LC-03-decisions" doc:name="PF-LC-03 decisions">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+do {
+	var open = AllocationLifecycle::decide(rec, cfg, null, runNow)
+	var prior = { hash: open.hash, closed: false }
+	var unchanged = AllocationLifecycle::decide(rec, cfg, prior, runNow)
+	var changed = AllocationLifecycle::decide(rec update { case .Name -> "Renamed" }, cfg, prior, runNow)
+	var closing = AllocationLifecycle::decide(rec update { case .pse__Stage__c -> "Completed" }, cfg, prior, runNow)
+	var closedNeverSent = AllocationLifecycle::decide(rec update { case .pse__Stage__c -> "Completed" }, cfg, null, runNow)
+	var closedNeverSentOn = AllocationLifecycle::decide(rec update { case .pse__Stage__c -> "Completed" }, cfg update { case .closeUnknown -> true }, null, runNow)
+	var reopened = AllocationLifecycle::decide(rec, cfg, { hash: "x", closed: true }, runNow)
+	var reopenedOn = AllocationLifecycle::decide(rec, cfg update { case .reopenPolicy -> "SEND" }, { hash: "x", closed: true }, runNow)
+	var noKey = AllocationLifecycle::decide(rec update { case .Legacy_Project_Id__c -> null }, cfg, null, runNow)
+	var noClient = AllocationLifecycle::decide(rec update { case .Client_No__c -> null }, cfg, null, runNow)
+	---
+	{ open: open, unchanged: unchanged, changed: changed, closing: closing, closedNeverSent: closedNeverSent, closedNeverSentOn: closedNeverSentOn, reopened: reopened, reopenedOn: reopenedOn, noKey: noKey, noClient: noClient }
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.open.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="new open project is sent" />
+			<munit-tools:assert-that expression="#[payload.open.closed]" is="#[MunitTools::equalTo(false)]" doc:name="open" />
+			<munit-tools:assert-that expression="#[payload.open.allocationId]" is="#[MunitTools::equalTo(&quot;91924_4140&quot;)]" doc:name="allocationId = number_client" />
+			<munit-tools:assert-that expression="#[payload.unchanged.outcome]" is="#[MunitTools::equalTo(&quot;UNCHANGED&quot;)]" doc:name="same hash: not sent again" />
+			<munit-tools:assert-that expression="#[payload.changed.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="a changed field is sent" />
+			<munit-tools:assert-that expression="#[payload.closing.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="closing a sent allocation is sent" />
+			<munit-tools:assert-that expression="#[payload.closing.closed]" is="#[MunitTools::equalTo(true)]" doc:name="as closed" />
+			<munit-tools:assert-that expression="#[payload.closing.allocation.closedDate]" is="#[MunitTools::notNullValue()]" doc:name="with closedDate" />
+			<munit-tools:assert-that expression="#[payload.closedNeverSent.outcome]" is="#[MunitTools::equalTo(&quot;SKIPPED&quot;)]" doc:name="closed and never sent: skipped" />
+			<munit-tools:assert-that expression="#[payload.closedNeverSent.reason]" is="#[MunitTools::equalTo(&quot;NOT_OPEN_NOT_SENT&quot;)]" doc:name="reason" />
+			<munit-tools:assert-that expression="#[payload.closedNeverSentOn.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="closeUnknown sends the close" />
+			<munit-tools:assert-that expression="#[payload.reopened.outcome]" is="#[MunitTools::equalTo(&quot;HELD&quot;)]" doc:name="reopen is held (FQ-09)" />
+			<munit-tools:assert-that expression="#[payload.reopened.reason]" is="#[MunitTools::equalTo(&quot;REOPEN_NOT_CONFIRMED&quot;)]" doc:name="reason" />
+			<munit-tools:assert-that expression="#[payload.reopenedOn.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="reopen policy SEND sends it" />
+			<munit-tools:assert-that expression="#[payload.noKey.reason]" is="#[MunitTools::equalTo(&quot;KEY_MISSING&quot;)]" doc:name="no key: held" />
+			<munit-tools:assert-that expression="#[payload.noClient.reason]" is="#[MunitTools::equalTo(&quot;CLIENT_MISSING&quot;)]" doc:name="no client: held" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-LC-04-duplicate-keys-held" doc:name="PF-LC-04 duplicate keys">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+do {
+	var other = rec update { case .Id -> "a0X000000000009AAA" }
+	var third = rec update { case .Id -> "a0X000000000008AAA" case .Legacy_Project_Id__c -> "92000" }
+	---
+	AllocationLifecycle::decideAll([rec, other, third], cfg, {}, runNow)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload[0].reason]" is="#[MunitTools::equalTo(&quot;DUPLICATE_KEY&quot;)]" doc:name="first duplicate held" />
+			<munit-tools:assert-that expression="#[payload[1].reason]" is="#[MunitTools::equalTo(&quot;DUPLICATE_KEY&quot;)]" doc:name="second duplicate held" />
+			<munit-tools:assert-that expression="#[payload[2].outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="the unique one is sent" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-OUT-01-outcomes-counts-and-report" doc:name="PF-OUT-01 outcomes and report">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+import modules::AllocationOutcomes
+output application/java
+var cfg = {
+	granularity: "PROJECT", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Legacy_Project_Id__c", clientNumberField: "Client_No__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "Close_Date__c", udf1Field: "Practice_Id__c", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var rec = {
+	Id: "a0X000000000001AAA", Legacy_Project_Id__c: "91924", Client_No__c: "4140", Name: "Synthetic Project", CurrencyIsoCode: "USD",
+	pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, Practice_Id__c: "179"
+}
+---
+do {
+	var d = AllocationLifecycle::decideAll([rec, rec update { case .Id -> "a0X000000000003AAA" case .Legacy_Project_Id__c -> "92001" }, rec update { case .Id -> "a0X000000000004AAA" case .Legacy_Project_Id__c -> null }], cfg, {}, runNow)
+	var dry = AllocationOutcomes::finalize(d, [], true, false)
+	var disabled = AllocationOutcomes::finalize(d, [], false, false)
+	var real = AllocationOutcomes::finalize(d, [{ allocationId: "91924_4140", result: "SUCCESS" }, { allocationId: "92001_4140", result: "FAIL", errorMessage: "Invalid entity1 specified." }], false, true)
+	var none = AllocationOutcomes::finalize(d, [], false, true)
+	var rep = AllocationOutcomes::runState("r1", "COMPLETED", { dryRun: false, mode: "ALL", trigger: "SCHEDULED" }, cfg, true, "s", "f", real, null)
+	---
+	{ dry: dry, disabled: disabled, real: real, none: none, rep: rep, remember: AllocationOutcomes::toRemember(real) }
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.dry[0].outcome]" is="#[MunitTools::equalTo(&quot;WOULD_SEND&quot;)]" doc:name="dry run: would send" />
+			<munit-tools:assert-that expression="#[payload.dry[2].outcome]" is="#[MunitTools::equalTo(&quot;HELD&quot;)]" doc:name="held stays held" />
+			<munit-tools:assert-that expression="#[payload.disabled[0].outcome]" is="#[MunitTools::equalTo(&quot;WOULD_SEND&quot;)]" doc:name="write disabled: would send" />
+			<munit-tools:assert-that expression="#[payload.disabled[0].reason]" is="#[MunitTools::equalTo(&quot;WRITE_DISABLED&quot;)]" doc:name="reason WRITE_DISABLED" />
+			<munit-tools:assert-that expression="#[payload.real[0].outcome]" is="#[MunitTools::equalTo(&quot;SENT&quot;)]" doc:name="SUCCESS is SENT" />
+			<munit-tools:assert-that expression="#[payload.real[1].outcome]" is="#[MunitTools::equalTo(&quot;FAILED&quot;)]" doc:name="FAIL is FAILED" />
+			<munit-tools:assert-that expression="#[payload.real[1].reason]" is="#[MunitTools::equalTo(&quot;Invalid entity1 specified.&quot;)]" doc:name="Emburse message kept" />
+			<munit-tools:assert-that expression="#[payload.none[0].reason]" is="#[MunitTools::equalTo(&quot;NO_RESULT&quot;)]" doc:name="no answer for a sent allocation" />
+			<munit-tools:assert-that expression="#[payload.rep.counts.received]" is="#[MunitTools::equalTo(3)]" doc:name="received" />
+			<munit-tools:assert-that expression="#[payload.rep.counts.sent + payload.rep.counts.closed + payload.rep.counts.wouldSend + payload.rep.counts.wouldClose + payload.rep.counts.unchanged + payload.rep.counts.held + payload.rep.counts.skipped + payload.rep.counts.failed]" is="#[MunitTools::equalTo(3)]" doc:name="counts invariant" />
+			<munit-tools:assert-that expression="#[payload.rep.exceptionsTotal]" is="#[MunitTools::equalTo(2)]" doc:name="held plus failed are exceptions" />
+			<munit-tools:assert-that expression="#[payload.rep.writeActive]" is="#[MunitTools::equalTo(true)]" doc:name="writeActive echoed" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.remember)]" is="#[MunitTools::equalTo(1)]" doc:name="only the SENT one is remembered" />
+		</munit:validation>
+	</munit:test>
+</mule> <!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
