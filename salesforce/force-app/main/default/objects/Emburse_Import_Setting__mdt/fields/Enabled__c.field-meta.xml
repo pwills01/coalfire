@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Enabled__c</fullName>
+    <label>Enabled</label>
+    <description>Master switch of the scheduled run. When false the scheduler returns without creating a run, even if the job is scheduled. Does not affect manual runs.</description>
+    <inlineHelpText>Master switch of the scheduled run.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

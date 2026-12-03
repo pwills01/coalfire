@@ -1,0 +1,291 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:os="http://www.mulesoft.org/schema/mule/os" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+
+	<!-- =====================================================================
+	     prc-project-feed  (process layer: Certinia projects or milestones -> Emburse allocations)
+	     Same shape as prc-expense-import: a start sub-flow answers 202 + Location and runs the work in an async scope;
+	     the run report is read with the EXISTING prc-get-export-run-subflow (it only reads Run_State_Store by runId).
+	       POST /prc-project-feed/api/v1/feed-runs          -> prc-project-feed-start-subflow
+	       GET  /prc-project-feed/api/v1/feed-runs/{runId}  -> prc-get-export-run-subflow (reused)
+	     Orchestrates in-process, no HTTP between layers:
+	       sys-certinia-query-feed-records-subflow     reads projects or milestones (read only)
+	       sys-emburse-upsert-allocations-subflow      POST /v3/allocations (the only Emburse write; gated)
+	     Business rules live in modules/AllocationMap, AllocationLifecycle and AllocationOutcomes (unit tested); every
+	     choice that Coalfire has not confirmed is a feed.* property. State based: the open or closed state is
+	     recomputed from the current Certinia record on every run, whether the run came from the daily reconcile
+	     (mode ALL) or from a project or milestone event (mode BY_ID).
+	     Nothing is sent to Emburse unless the request has dryRun=false AND feed.writeEnabled=true AND the host guard allows it.
+	     ===================================================================== -->
+
+	<!-- POST /feed-runs  body: { "dryRun": true|false, "mode": "ALL"|"BY_ID", "projectIds": [...], "milestoneIds": [...], "trigger": ..., "requestedBy": ... }  ->  202 + Location -->
+	<sub-flow name="prc-project-feed-start-subflow" doc:name="prc-project-feed-start-subflow">
+		<set-variable variableName="startMs" value="#[now() as Number {unit: 'milliseconds'}]" doc:name="startMs" />
+		<ee:transform doc:name="Validate request">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="runReq" resource="dwl/prc-project-feed-request.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid request?">
+			<when expression="#[vars.runReq.invalid != null]">
+				<raise-error type="APP:BAD_REQUEST" description="#[vars.runReq.invalid]" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+
+		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
+		<set-variable variableName="startedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="startedAt" />
+
+		<!-- one feed run at a time: a lock younger than feed.lockTtlMinutes blocks a second run (409). Same lock rule as the expense import. -->
+		<try doc:name="Read run lock">
+			<os:retrieve key="run-lock" objectStore="Project_Feed_State_Store" target="runLock" doc:name="Run lock" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="No lock">
+					<set-variable variableName="runLock" value="#[null]" doc:name="No lock" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<ee:transform doc:name="Is the lock still valid?">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="lockBusy">
+					<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+---
+not ExpenseImport::lockIsStale(
+	if (vars.runLock == null) null else read(vars.runLock as String, "application/json"),
+	vars.startedAt,
+	p('feed.lockTtlMinutes') as Number)]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Another run in progress?">
+			<when expression="#[vars.lockBusy]">
+				<raise-error type="APP:CONFLICT" description="A project feed run is already in progress" doc:name="Raise CONFLICT" />
+			</when>
+		</choice>
+		<os:store key="run-lock" objectStore="Project_Feed_State_Store" doc:name="Take run lock">
+			<os:value>#[write({ runId: vars.runId, at: vars.startedAt }, 'application/json') as String]</os:value>
+		</os:store>
+
+		<set-variable variableName="runStatus" value="QUEUED" doc:name="QUEUED" />
+		<ee:transform doc:name="Build run report">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="runState" resource="dwl/prc-project-feed-run-state.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save run report">
+			<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+		</os:store>
+
+		<logger level="INFO" message="#[vars.correlationId ++ ' prc-project-feed-start accepted runId=' ++ vars.runId ++ ' dryRun=' ++ vars.runReq.dryRun ++ ' mode=' ++ vars.runReq.mode ++ ' trigger=' ++ vars.runReq.trigger]" category="com.coalfire.prc" doc:name="Log run accepted" />
+		<async doc:name="Run in background">
+			<flow-ref name="prc-project-feed-run-subflow" doc:name="run feed" />
+		</async>
+
+		<set-variable variableName="locationHeader" value="#['/prc-project-feed/api/v1/feed-runs/' ++ vars.runId]" doc:name="Location" />
+		<set-variable variableName="httpStatus" value="#[202]" doc:name="202" />
+		<set-payload value="#[{ runId: vars.runId, status: 'QUEUED', dryRun: vars.runReq.dryRun, acceptedAt: vars.startedAt }]" doc:name="RunAccepted" />
+		<logger level="INFO" message="#[vars.correlationId ++ ' prc-project-feed-start done runId=' ++ vars.runId ++ ' status=202 elapsedMs=' ++ ((now() as Number {unit: 'milliseconds'}) - vars.startMs)]" category="com.coalfire.prc" doc:name="Log start done" />
+	</sub-flow>
+
+	<!-- Background worker. Never throws: any failure becomes run status FAILED. Always releases the run lock.
+	     1 read the records (projects or milestones)   2 decide per record (modules)   3 send the records to send, in batches
+	     4 outcomes, remember what was sent, report. A batch Emburse does not accept becomes FAILED records, not a failed run. -->
+	<sub-flow name="prc-project-feed-run-subflow" doc:name="prc-project-feed-run-subflow">
+		<try doc:name="Run">
+			<set-variable variableName="runStatus" value="RUNNING" doc:name="RUNNING" />
+			<ee:transform doc:name="Load feed configuration">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="feedCfg" resource="dwl/prc-project-feed-config.dwl" />
+				</ee:variables>
+			</ee:transform>
+			<!-- A real send needs BOTH the request (dryRun=false) and feed.writeEnabled=true; the host guard is checked again in the system layer -->
+			<set-variable variableName="writeActive" value="#[(not vars.runReq.dryRun) and vars.feedCfg.writeEnabled]" doc:name="writeActive" />
+			<set-variable variableName="outcomes" value="#[[]]" doc:name="outcomes" />
+			<set-variable variableName="runStartMs" value="#[now() as Number {unit: 'milliseconds'}]" doc:name="runStartMs" />
+			<ee:transform doc:name="Build the SOQL">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="feedQuery">
+						<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+---
+AllocationMap::soql(vars.feedCfg, vars.runReq)]]>
+					</ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<choice doc:name="Valid configuration?">
+				<when expression="#[vars.feedQuery.invalid != null]">
+					<raise-error type="APP:BAD_REQUEST" description="#['Invalid feed configuration: ' ++ vars.feedQuery.invalid]" doc:name="Raise BAD_REQUEST (configuration)" />
+				</when>
+			</choice>
+			<ee:transform doc:name="Build run report (RUNNING)">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="runState" resource="dwl/prc-project-feed-run-state.dwl" />
+				</ee:variables>
+			</ee:transform>
+			<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save RUNNING">
+				<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+			</os:store>
+			<logger level="INFO" message="#[vars.correlationId ++ ' prc-project-feed-run started runId=' ++ vars.runId ++ ' dryRun=' ++ vars.runReq.dryRun ++ ' writeActive=' ++ vars.writeActive ++ ' mode=' ++ vars.runReq.mode ++ ' granularity=' ++ vars.feedCfg.granularity]" category="com.coalfire.prc" doc:name="Log run started" />
+
+			<!-- 1. read -->
+			<set-variable variableName="feedSoql" value="#[vars.feedQuery.soql]" doc:name="feedSoql" />
+			<flow-ref name="sys-certinia-query-feed-records-subflow" doc:name="sys-certinia projects or milestones" />
+			<set-variable variableName="feedRecords" value="#[payload]" doc:name="feedRecords" />
+
+			<!-- 2. decide: what was sent last time (hash and closed per key) against what Certinia says now -->
+			<os:retrieve-all objectStore="Project_Feed_State_Store" doc:name="Last sent state" />
+			<ee:transform doc:name="Decide per record">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="decisions">
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+output application/java
+var state = (payload default {}) filterObject ((v, k) -> (k as String) startsWith "alloc:")
+	mapObject ((v, k) -> (k): read(v as String, "application/json"))
+---
+AllocationLifecycle::decideAll(vars.feedRecords, vars.feedCfg, state, (now() >> "UTC"))]]>
+					</ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<ee:transform doc:name="Batches of allocations to send">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="pendingChunks">
+						<![CDATA[%dw 2.0
+import divideBy from dw::core::Arrays
+output application/java
+---
+((vars.decisions filter ((d) -> d.outcome == "PENDING")) map ((d) -> d.allocation)) divideBy vars.feedCfg.batchSize]]>
+					</ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+
+			<!-- 3. send, one batch per call (a dry run or a disabled write sends nothing: the system layer answers DRY_RUN) -->
+			<set-variable variableName="feedResults" value="#[[]]" doc:name="feedResults" />
+			<foreach collection="#[vars.pendingChunks]" doc:name="Each batch of allocations">
+				<set-variable variableName="feedAllocations" value="#[payload]" doc:name="feedAllocations" />
+				<set-variable variableName="feedWriteActive" value="#[vars.writeActive]" doc:name="feedWriteActive" />
+				<try doc:name="Send this batch">
+					<flow-ref name="sys-emburse-upsert-allocations-subflow" doc:name="sys-emburse allocations" />
+					<set-variable variableName="feedResults" value="#[vars.feedResults ++ payload]" doc:name="append results" />
+					<error-handler>
+						<on-error-continue type="ANY" logException="true" doc:name="Batch failed: its allocations become FAILED">
+							<ee:transform doc:name="Batch results as FAIL">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="feedResults"><![CDATA[%dw 2.0
+import modules::AllocationMap
+import modules::AllocationOutcomes
+output application/java
+---
+vars.feedResults ++ (vars.feedAllocations map ((a) -> { allocationId: AllocationMap::allocationId(a), result: "FAIL", errorMessage: AllocationOutcomes::clip((error.errorType.identifier default "ERROR") ++ ": " ++ (error.description default ""), 200) }))]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+						</on-error-continue>
+					</error-handler>
+				</try>
+			</foreach>
+
+			<!-- 4. outcomes, remember the sent hashes (real run only), report -->
+			<ee:transform doc:name="Outcomes">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="outcomes">
+						<![CDATA[%dw 2.0
+import modules::AllocationOutcomes
+output application/java
+---
+AllocationOutcomes::finalize(vars.decisions, vars.feedResults, vars.runReq.dryRun, vars.writeActive)]]>
+					</ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<choice doc:name="Real run?">
+				<when expression="#[vars.writeActive]">
+					<ee:transform doc:name="Records to remember">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="toRemember">
+								<![CDATA[%dw 2.0
+import modules::AllocationOutcomes
+output application/java
+---
+AllocationOutcomes::toRemember(vars.outcomes)]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<foreach collection="#[vars.toRemember]" doc:name="Each sent allocation">
+						<os:store key="#['alloc:' ++ payload.key]" objectStore="Project_Feed_State_Store" doc:name="Remember hash">
+							<os:value>#[write({ hash: payload.hash, closed: payload.closed }, 'application/json') as String]</os:value>
+						</os:store>
+					</foreach>
+				</when>
+			</choice>
+			<set-variable variableName="runStatus" value="#[if (not isEmpty(vars.outcomes filter ($.outcome == 'FAILED'))) 'COMPLETED_WITH_ERRORS' else 'COMPLETED']" doc:name="final status" />
+			<set-variable variableName="finishedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="finishedAt" />
+			<ee:transform doc:name="Build run report (final)">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="runState" resource="dwl/prc-project-feed-run-state.dwl" />
+				</ee:variables>
+			</ee:transform>
+			<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save final report">
+				<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+			</os:store>
+			<try doc:name="Release run lock">
+				<os:remove key="run-lock" objectStore="Project_Feed_State_Store" doc:name="Remove run lock" />
+				<error-handler>
+					<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Lock already gone" />
+				</error-handler>
+			</try>
+			<logger level="INFO" message="#[vars.correlationId ++ ' project feed ' ++ vars.runId ++ ' ' ++ vars.runStatus ++ ' dryRun=' ++ vars.runReq.dryRun ++ ' records=' ++ sizeOf(vars.outcomes) ++ ' elapsedMs=' ++ ((now() as Number {unit: 'milliseconds'}) - vars.runStartMs)]" category="com.coalfire.prc" doc:name="Log run done" />
+
+			<error-handler>
+				<on-error-continue type="ANY" logException="true" doc:name="Run failed">
+					<ee:transform doc:name="runError (code, description)">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="runError"><![CDATA[%dw 2.0
+output application/java
+---
+{ code: ((error.errorType.namespace default 'MULE') ++ ':' ++ (error.errorType.identifier default 'ERROR')), message: (error.description default 'Run failed') }]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<set-variable variableName="runStatus" value="FAILED" doc:name="FAILED" />
+					<set-variable variableName="finishedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="finishedAt" />
+					<try doc:name="Save FAILED and release lock">
+						<ee:transform doc:name="Build run report (FAILED)">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="runState" resource="dwl/prc-project-feed-run-state.dwl" />
+							</ee:variables>
+						</ee:transform>
+						<os:store key="#[vars.runId]" objectStore="Run_State_Store" doc:name="Save FAILED">
+							<os:value>#[write(vars.runState, 'application/json') as String]</os:value>
+						</os:store>
+						<error-handler>
+							<on-error-continue type="ANY" logException="true" doc:name="Could not save FAILED" />
+						</error-handler>
+					</try>
+					<try doc:name="Release run lock after failure">
+						<os:remove key="run-lock" objectStore="Project_Feed_State_Store" doc:name="Remove run lock" />
+						<error-handler>
+							<on-error-continue type="ANY" logException="false" doc:name="Lock already gone" />
+						</error-handler>
+					</try>
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+</mule> <!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->

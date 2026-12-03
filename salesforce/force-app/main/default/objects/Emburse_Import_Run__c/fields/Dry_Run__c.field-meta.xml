@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Dry_Run__c</fullName>
+    <label>Dry Run</label>
+    <description>True when the run only reads, maps and reports and never writes to Certinia. Sent to Mule as dryRun.</description>
+    <inlineHelpText>Dry run: nothing is written to Certinia.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+    <required>false</required>
+</CustomField>

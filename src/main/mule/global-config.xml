@@ -24,11 +24,6 @@
 	     ===================================================================== -->
 	<global-property name="mule.env" value="dev" doc:name="Global Property - default environment" />
 
-	<!-- /sys-certinia/* and /sys-netsuite/* are internal: the process API reaches them in-process via flow-ref, never over HTTP.
-	     Default true so local runs behave as before; the CloudHub deployment sets it to false (pom profile uat-deploy)
-	     and the gateway then answers 404 for those routes. Override locally with -M-Dgateway.sysRoutes.enabled=false to test. -->
-	<global-property name="gateway.sysRoutes.enabled" value="true" doc:name="Global Property - expose system API routes" />
-
 	<configuration defaultErrorHandler-ref="globalErrorHandler" doc:name="Configuration" />
 
 	<configuration-properties file="properties/${mule.env}.config.yaml" doc:name="Configuration properties" />
@@ -126,7 +121,7 @@
 		</on-error-continue>
 	</error-handler>
 
-	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 	<!-- =====================================================================
 	     EMBURSE (Chrome River / Emburse Enterprise REST API, read only)
 	     No prebuilt connector exists, so this is plain HTTP. The host is given on
@@ -139,6 +134,12 @@
 	</http:request-config>
 	<!-- Emburse import state (no expiry): key run-lock = the run in progress, key last-success = last run without FAILED lines -->
 	<os:object-store name="Expense_Import_State_Store" doc:name="Object store - expense import state" persistent="true" />
-	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
+
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
+	<!-- Project feed state (no expiry): key run-lock = the run in progress; key alloc:<allocationNumber> = { hash, closed } of the last allocation
+	     sent successfully, so an unchanged record is not sent again and a reopen can be detected. -->
+	<os:object-store name="Project_Feed_State_Store" doc:name="Object store - project feed state" persistent="true" />
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 
 </mule>

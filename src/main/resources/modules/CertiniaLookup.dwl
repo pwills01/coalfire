@@ -1,6 +1,6 @@
 %dw 2.0
 import every, divideBy from dw::core::Arrays
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file)
 /**
  * Builds the SOQL for "find these records by an external key" lookups.
  * spec = {
@@ -19,13 +19,18 @@ fun isIdentifier(name) = (name default "") matches /^[A-Za-z][A-Za-z0-9_]*$/
 // SOQL string literal: escape backslash first, then the single quote
 fun quote(value) = "'" ++ (((value as String) replace "\\" with "\\\\") replace "'" with "\\'") ++ "'"
 
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (parent field in a SELECT, 2026-12-01)
+// A returned field may also be one parent field (Parent__r.Field), e.g. pse__Salesforce_User__r.IsActive. Object and keyField stay plain names.
+fun isFieldPath(name) = (name default "") matches /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?$/
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (parent field in a SELECT, 2026-12-01)
+
 fun invalidReason(spec) =
 	if (not isIdentifier(spec.object)) "object is not a valid API name"
 	else if (not isIdentifier(spec.keyField)) "keyField is not a valid API name"
-	else if (isEmpty(spec.fields default []) or not ((spec.fields default []) every isIdentifier($))) "fields must be valid API names"
+	else if (isEmpty(spec.fields default []) or not ((spec.fields default []) every isFieldPath($))) "fields must be valid API names"
 	else null
 
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust prefix lookup, 2026-11-25)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust prefix lookup, 2026-11-25)
 // spec.likePrefix = true: every key also matches the lines that start with it (key LIKE 'key%'), so adjustment lines <key>~A1-USD, <key>~V1 are found.
 // LIKE wildcards in a key (% and _) are escaped.
 fun quoteLike(value) = "'" ++ (((((value as String) replace "\\" with "\\\\") replace "'" with "\\'") replace "%" with "\\%") replace "_" with "\\_") ++ "%'"
@@ -33,7 +38,7 @@ fun keyCondition(spec, chunk) =
 	if (spec.likePrefix default false)
 		"(" ++ ((chunk map ((k) -> spec.keyField ++ " LIKE " ++ quoteLike(k))) joinBy " OR ") ++ ")"
 	else spec.keyField ++ " IN (" ++ ((chunk map quote($)) joinBy ",") ++ ")"
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust prefix lookup, 2026-11-25)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust prefix lookup, 2026-11-25)
 
 fun soqlFor(spec, chunk) =
 	"SELECT " ++ (spec.fields joinBy ", ") ++ " FROM " ++ spec.object ++
@@ -50,4 +55,4 @@ fun queries(spec, chunkSize) = do {
 		soql: if (bad != null) [] else (keys divideBy chunkSize) map (chunk) -> soqlFor(spec, chunk)
 	}
 }
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration

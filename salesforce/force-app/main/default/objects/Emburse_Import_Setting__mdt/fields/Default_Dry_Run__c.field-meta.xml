@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Default_Dry_Run__c</fullName>
+    <label>Default Dry Run</label>
+    <description>Dry run flag used by the scheduled run and as the console default. True means read, map and report only; nothing is written to Certinia.</description>
+    <inlineHelpText>Scheduled runs are dry runs when checked.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>true</defaultValue>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

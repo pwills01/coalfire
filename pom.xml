@@ -7,7 +7,7 @@
 	<version>1.0.0-SNAPSHOT</version>
 	<packaging>mule-application</packaging>
 	<name>coalfire-certinia-integration</name>
-	<description>Consolidated Mule app: prc-invoice-to-ledger + prc-expense-import (Emburse to Certinia expense and expense report import, CRTN-234) + sys-certinia-api + sys-netsuite-api + sys-emburse-api (one deployable to stay inside the Integration Starter 50-flow limit)</description>
+	<description>Consolidated Mule app: prc-invoice-to-ledger + prc-expense-import (Emburse to Certinia expense and expense report import, CRTN-234/245) + in-process sys-certinia, sys-netsuite and sys-emburse sub-flows with no HTTP route (one deployable to stay inside the Integration Starter 50-flow limit)</description>
 	<properties>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -72,12 +72,6 @@
 			<groupId>org.mule.connectors</groupId>
 			<artifactId>mule-http-connector</artifactId>
 			<version>1.11.0</version>
-			<classifier>mule-plugin</classifier>
-		</dependency>
-		<dependency>
-			<groupId>org.mule.modules</groupId>
-			<artifactId>mule-apikit-module</artifactId>
-			<version>1.11.17</version>
 			<classifier>mule-plugin</classifier>
 		</dependency>
 		<dependency>
@@ -184,7 +178,6 @@
 								     mule.env must be uat or the app would load dev.config.yaml. -->
 								<properties>
 									<mule.env>uat</mule.env>
-									<gateway.sysRoutes.enabled>false</gateway.sysRoutes.enabled>
 								</properties>
 								<secureProperties>
 									<secure.key>${env.COALFIRE_SECURE_KEY}</secure.key>

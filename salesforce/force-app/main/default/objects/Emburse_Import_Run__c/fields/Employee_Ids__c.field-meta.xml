@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Employee_Ids__c</fullName>
+    <label>Employee Ids</label>
+    <description>Optional employee id filter of a by-report run, comma separated. Applied by Mule in DataWeave, not sent to Emburse. Sent to Mule as employeeIds.</description>
+    <inlineHelpText>Optional employee id filter.</inlineHelpText>
+    <type>Text</type>
+    <length>255</length>
+    <required>false</required>
+</CustomField>

@@ -1,7 +1,8 @@
 %dw 2.0
 /**
  * Maps Mule error types to the API Error schema (code, message, retryable) and HTTP status.
- * APIKIT:* types come from the apikit:router (request validation and routing).
+ * APP:NOT_FOUND, METHOD_NOT_ALLOWED, UNSUPPORTED_MEDIA_TYPE and BAD_REQUEST also come from the gateway routing (modules/RouteTable.dwl).
+ * The APIKIT:* rows are kept for completeness; the app no longer uses the apikit:router.
  * APP:* types are raised by our own flows (raise-error) or by error-mapping on NetSuite calls.
  */
 var table = {
@@ -14,6 +15,8 @@ var table = {
 	"APP:UNAUTHORIZED":    { status: 401, code: "UNAUTHORIZED",         retryable: false },
 	"APP:BAD_REQUEST":     { status: 400, code: "BAD_REQUEST",          retryable: false },
 	"APP:NOT_FOUND":       { status: 404, code: "NOT_FOUND",            retryable: false },
+	"APP:METHOD_NOT_ALLOWED":     { status: 405, code: "METHOD_NOT_ALLOWED",     retryable: false },
+	"APP:UNSUPPORTED_MEDIA_TYPE": { status: 415, code: "UNSUPPORTED_MEDIA_TYPE", retryable: false },
 	"APP:CONFLICT":        { status: 409, code: "CONFLICT",             retryable: false },
 	"APP:NS_REJECTED":     { status: 422, code: "NETSUITE_REJECTED",    retryable: false },
 	"APP:MISSING_ITEM_MAPPING": { status: 422, code: "MISSING_ITEM_MAPPING", retryable: false },
@@ -25,13 +28,13 @@ var table = {
 	"APP:TAX_RESULT_INVALID": { status: 422, code: "TAX_RESULT_INVALID", retryable: false },
 	"APP:NS_UNAVAILABLE":  { status: 503, code: "NETSUITE_UNAVAILABLE", retryable: true },
 	"APP:NS_AUTH":         { status: 500, code: "NETSUITE_AUTH_FAILED", retryable: false },
-	// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
 	"APP:EMBURSE_REJECTED":     { status: 422, code: "EMBURSE_REJECTED",     retryable: false },
 	"APP:EMBURSE_UNAVAILABLE":  { status: 503, code: "EMBURSE_UNAVAILABLE",  retryable: true },
 	"APP:EMBURSE_RATE_LIMITED": { status: 503, code: "EMBURSE_RATE_LIMITED", retryable: true },
 	"APP:EMBURSE_AUTH":         { status: 500, code: "EMBURSE_AUTH_FAILED",  retryable: false },
 	"APP:WRITE_NOT_ALLOWED":    { status: 403, code: "WRITE_NOT_ALLOWED",    retryable: false },
-	// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
 	"SALESFORCE:CONNECTIVITY": { status: 503, code: "CERTINIA_UNAVAILABLE", retryable: true },
 	"SALESFORCE:TIMEOUT":      { status: 503, code: "CERTINIA_UNAVAILABLE", retryable: true },
 	"SALESFORCE:UNAVAILABLE":  { status: 503, code: "CERTINIA_UNAVAILABLE", retryable: true }

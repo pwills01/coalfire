@@ -1,0 +1,123 @@
+/* Emburse Import console. SLDS utilities carry the layout; this file only adds spacing and the few visual accents
+   that no utility covers. Colours use SLDS styling hooks with fallbacks (no hard-coded theme colours). */
+
+:host {
+    display: block;
+}
+
+.tab-body {
+    padding: var(--slds-g-spacing-4, 1rem) var(--slds-g-spacing-1, 0.25rem) var(--slds-g-spacing-2, 0.5rem);
+}
+
+.tab-body ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* Last import tiles and the time zone banner */
+.tab-body .slds-box_x-small {
+    text-align: center;
+    border-radius: var(--slds-g-radius-border-2, 0.25rem);
+}
+
+.tz-banner {
+    padding: var(--slds-g-spacing-3, 0.75rem) var(--slds-g-spacing-4, 1rem);
+    border-radius: var(--slds-g-radius-border-2, 0.25rem);
+    border-left: 0.25rem solid var(--slds-g-color-brand-base-50, #0176d3);
+    background: var(--slds-g-color-neutral-base-95, #f3f3f3);
+    color: var(--slds-g-color-on-surface, #181818);
+}
+
+.tz-banner .slds-media__figure {
+    margin-right: var(--slds-g-spacing-3, 0.75rem);
+}
+
+.tz-name {
+    font-size: var(--slds-g-font-scale-2, 1.125rem);
+    font-weight: var(--slds-g-font-weight-7, 700);
+    color: var(--slds-g-color-on-surface, #181818);
+}
+
+/* Days of the week in one row, name under each circle */
+.day-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--slds-g-spacing-4, 1rem);
+    align-items: flex-start;
+}
+
+.day-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 2.75rem;
+}
+
+.day-label {
+    margin-top: var(--slds-g-spacing-1, 0.25rem);
+    font-size: var(--slds-g-font-scale-neg-1, 0.8125rem);
+    color: var(--slds-g-color-on-surface, #181818);
+}
+
+/* Space between the form and the buttons / panels below it */
+.action-row {
+    margin-top: var(--slds-g-spacing-5, 1.5rem);
+    padding-top: var(--slds-g-spacing-1, 0.25rem);
+}
+
+/* Button rows above a table or form */
+.toolbar-row {
+    margin-bottom: var(--slds-g-spacing-4, 1rem);
+}
+
+/* Status tab: summary sentence and number tiles */
+.run-summary {
+    font-size: var(--slds-g-font-scale-1, 1rem);
+    font-weight: var(--slds-g-font-weight-6, 600);
+}
+
+.count-tile {
+    height: 100%;
+    border-radius: var(--slds-g-radius-border-2, 0.25rem);
+}
+
+.meaning-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.current-schedule {
+    background: var(--slds-g-color-surface-container-2, #f3f3f3);
+    border-left: 0.25rem solid var(--slds-g-color-accent-1, #0176d3);
+}
+
+.current-schedule-title {
+    font-size: var(--slds-g-font-scale-2, 1.125rem);
+    font-weight: var(--slds-g-font-weight-7, 700);
+}
+
+.unsaved {
+    color: var(--slds-g-color-warning-base-30, #8c4b02);
+}
+
+/* Scheduled now and Your time zone: side by side when there is room, stacked when narrow; text wraps inside each box */
+.info-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: var(--slds-g-spacing-3, 0.75rem);
+    align-items: stretch;
+}
+
+.info-row .current-schedule,
+.info-row .tz-banner {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+.info-row .tz-banner .slds-media__body {
+    min-width: 0;
+}

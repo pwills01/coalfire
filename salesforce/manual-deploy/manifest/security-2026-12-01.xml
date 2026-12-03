@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245 2026-12-01: Expense security framework (staging first). New only: custom permission, 4 permission sets, 2 restriction rules. Nothing existing is replaced; Emburse_Certinia_Integration stays until its holders are moved. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>Emburse_Expense_Own_Only</members>
+        <name>CustomPermission</name>
+    </types>
+    <types>
+        <members>Emburse_Expense_Integration</members>
+        <members>Emburse_Expense_Console_Operator</members>
+        <members>Emburse_Expense_Console_Admin</members>
+        <members>Emburse_Expense_Visibility_Own_Only</members>
+        <name>PermissionSet</name>
+    </types>
+    <types>
+        <members>Emburse_Expense_Report_Own_Only</members>
+        <members>Emburse_Expense_Own_Only</members>
+        <name>RestrictionRule</name>
+    </types>
+    <version>68.0</version>
+</Package>

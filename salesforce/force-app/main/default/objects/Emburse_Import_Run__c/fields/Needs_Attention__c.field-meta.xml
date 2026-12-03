@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Needs_Attention__c</fullName>
+    <label>Needs Attention</label>
+    <description>Checked when an admin should look at the run: the run failed, ended with errors, hit a conflict or an unknown state, or has failed or rejected lines. Drives the Needs Attention list view. CRTN-234/245.</description>
+    <inlineHelpText>Checked when the run failed, had errors, or has rejected or failed lines.</inlineHelpText>
+    <type>Checkbox</type>
+    <formula>OR(BLANKVALUE(Failed__c, 0) &gt; 0, BLANKVALUE(Rejected__c, 0) &gt; 0, BLANKVALUE(Failed_Days_Count__c, 0) &gt; 0, ISPICKVAL(Status__c, "FAILED"), ISPICKVAL(Status__c, "COMPLETED_WITH_ERRORS"), ISPICKVAL(Status__c, "CONFLICT"), ISPICKVAL(Status__c, "UNKNOWN"))</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+</CustomField>

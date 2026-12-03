@@ -1,5 +1,5 @@
 %dw 2.0
-// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file)
 /**
  * Run counts and the reconciliation invariant.
  * outcomes: array of { lineKey, outcome, reason } where outcome is one of
@@ -13,9 +13,9 @@ fun counts(outcomes) = do {
 	var c = {
 		created: countOf(list, "CREATED"),
 		updated: countOf(list, "UPDATED"),
-		// start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ADJUSTED outcome, 2026-11-24)
+		// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ADJUSTED outcome, 2026-11-24)
 		adjusted: countOf(list, "ADJUSTED"), // an imported line whose amount changed in Emburse: offset line plus new version (batch 2b)
-		// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (ADJUSTED outcome, 2026-11-24)
+		// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ADJUSTED outcome, 2026-11-24)
 		skippedDuplicate: countOf(list, "SKIPPED_DUPLICATE"),
 		excluded: countOf(list, "EXCLUDED"),
 		rejected: countOf(list, "REJECTED"),
@@ -37,4 +37,4 @@ fun byReason(outcomes) = do {
 
 // Watermark may advance only when nothing FAILED
 fun mayAdvanceWatermark(outcomes) = countOf(outcomes default [], "FAILED") == 0
-// end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration

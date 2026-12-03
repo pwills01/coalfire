@@ -1,0 +1,8 @@
+# CRTN-234: guard against deploying retrieved copies of EXISTING org configuration by accident.
+# These files in force-app are snapshots of existing permission sets and the Admin profile that carry the Emburse field access lines.
+# Deploying them would overwrite the target org's own versions. Deploy only with the manifests in /manifest (never --source-dir force-app).
+**/permissionsets/FFX_FF_PSA_*.permissionset-meta.xml
+**/profiles/Admin.profile-meta.xml
+
+# Jest tests live inside the LWC bundle but are never deployed (CRTN-234)
+**/__tests__/**

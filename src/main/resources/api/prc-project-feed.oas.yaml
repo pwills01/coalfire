@@ -1,0 +1,209 @@
+# start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file)
+# DRAFT contract (2026-12-02), phase 1. Written from the approved plan and the design in
+# emburse-certinia/emburse-certinia-SDD-project-feed.md. Every behaviour that Coalfire has not confirmed is a property
+# (feed.*), not code. Replace, do not extend, if the architect supplies a contract.
+# end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed
+openapi: 3.0.3
+info:
+  title: prc-project-feed-api
+  version: 0.1.0-draft
+  description: >
+    Process API: sends Certinia projects (or milestones, feed.granularity) to Emburse as allocations, and closes the
+    allocation in Emburse when the project or milestone is closed in Certinia. The POST starts a background run and
+    answers 202 at once. Poll GET for the run report. dryRun defaults to true and writes are additionally switched off
+    by feed.writeEnabled (default false): nothing is sent to Emburse until both allow it. The Person API is never
+    written. Calls only the sys-certinia and sys-emburse sub-flows, in-process. Auth: X-APIM-ID on every route.
+servers:
+  - url: https://{host}/prc-project-feed/api/v1
+    description: Mule app behind the API gateway (host is config, not hardcoded)
+    variables:
+      host: { default: "localhost:8081" }
+security:
+  - apimId: []
+paths:
+  /feed-runs:
+    post:
+      operationId: startProjectFeedRun
+      summary: Start a project feed run (asynchronous)
+      description: >
+        Route op feed.start. Validates the body, takes the single run lock (409 if a run is active), saves a QUEUED
+        run report, starts the worker in an async scope and answers 202 with a Location header. mode ALL re-evaluates
+        every project in scope (the daily reconcile). mode BY_ID re-evaluates only the given Salesforce record ids
+        (called by a project or milestone create, close or inactivate event). The desired open or closed state is always
+        recomputed from current Certinia data, never taken from the event.
+      parameters:
+        - $ref: "#/components/parameters/correlationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartFeedRunRequest"
+      responses:
+        "202":
+          description: Run accepted (worker running in background)
+          headers:
+            Location:
+              description: "/prc-project-feed/api/v1/feed-runs/{runId}"
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunAccepted"
+        "400":
+          description: Invalid body (APP:BAD_REQUEST)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Missing or wrong X-APIM-ID (APP:UNAUTHORIZED)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Another run is active (APP:CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /feed-runs/{runId}:
+    get:
+      operationId: getProjectFeedRun
+      summary: Get the run report of one project feed run
+      description: >
+        Route op feed.get, served by the EXISTING prc-get-export-run-subflow (reads Run_State_Store by runId). The
+        report is updated during the run; status moves QUEUED, RUNNING, then a final status.
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/correlationId"
+      responses:
+        "200":
+          description: Run report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedRunReport"
+        "401":
+          description: Missing or wrong X-APIM-ID (APP:UNAUTHORIZED)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: No run with that id (APP:NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    apimId:
+      type: apiKey
+      in: header
+      name: X-APIM-ID
+      description: Compared with secure::apim.sharedSecret.
+  parameters:
+    correlationId:
+      name: x-correlation-id
+      in: header
+      required: false
+      schema: { type: string }
+      description: Optional. Generated as a UUID when absent. Echoed in the X-Correlation-ID response header and sent to Emburse as chain-id.
+  schemas:
+    StartFeedRunRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        dryRun:
+          type: boolean
+          default: true
+          description: "true = read, decide and report, never send to Emburse. Default from feed.dryRun (true). A real send also needs feed.writeEnabled=true and an allow-listed Emburse host."
+        mode:
+          type: string
+          enum: [ALL, BY_ID]
+          default: ALL
+          description: "ALL = every project in scope (feed.scopeWhere). BY_ID = only the ids below."
+        projectIds:
+          type: array
+          maxItems: 200
+          items: { type: string, pattern: "^[A-Za-z0-9]{15,18}$" }
+          description: "Salesforce ids of pse__Proj__c records (BY_ID)."
+        milestoneIds:
+          type: array
+          maxItems: 200
+          items: { type: string, pattern: "^[A-Za-z0-9]{15,18}$" }
+          description: "Salesforce ids of pse__Milestone__c records (BY_ID). With granularity PROJECT the parent projects are re-evaluated."
+        trigger:
+          type: string
+          enum: [SCHEDULED, EVENT, MANUAL]
+          description: "Who started the run. Default MANUAL (BY_ID with ids and no trigger is EVENT). Echoed in the run report."
+        requestedBy:
+          type: string
+          pattern: "^[A-Za-z0-9]{0,18}$"
+          description: "Salesforce user id of the person or job that started the run. An id only, no name or e-mail."
+    RunAccepted:
+      type: object
+      properties:
+        runId: { type: string }
+        status: { type: string, enum: [QUEUED] }
+        dryRun: { type: boolean }
+        acceptedAt: { type: string, format: date-time }
+    FeedRunReport:
+      type: object
+      description: Built by dwl/prc-project-feed-run-state.dwl (AllocationOutcomes::runState).
+      properties:
+        runId: { type: string }
+        status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED] }
+        dryRun: { type: boolean }
+        writeActive: { type: boolean, description: "true only when dryRun is false AND feed.writeEnabled is true." }
+        mode: { type: string, enum: [ALL, BY_ID] }
+        granularity: { type: string, enum: [PROJECT, MILESTONE] }
+        trigger: { type: string, enum: [SCHEDULED, EVENT, MANUAL] }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        counts:
+          $ref: "#/components/schemas/Counts"
+        reasons:
+          type: object
+          additionalProperties: { type: integer }
+          description: "Count per reason code for HELD, SKIPPED and FAILED records."
+        exceptionsTotal: { type: integer }
+        exceptions:
+          type: array
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/RecordOutcome" }
+        error:
+          $ref: "#/components/schemas/Error"
+    Counts:
+      type: object
+      description: "Invariant: received = sent + closed + wouldSend + wouldClose + unchanged + held + skipped + failed"
+      properties:
+        received: { type: integer }
+        sent: { type: integer }
+        closed: { type: integer }
+        wouldSend: { type: integer }
+        wouldClose: { type: integer }
+        unchanged: { type: integer }
+        held: { type: integer }
+        skipped: { type: integer }
+        failed: { type: integer }
+    RecordOutcome:
+      type: object
+      properties:
+        key: { type: string, description: "allocationNumber, or the Certinia record id when the key is missing." }
+        recordId: { type: string, description: "Salesforce record id." }
+        outcome: { type: string, enum: [SENT, CLOSED, WOULD_SEND, WOULD_CLOSE, UNCHANGED, HELD, SKIPPED, FAILED] }
+        reason: { type: string, nullable: true, description: "KEY_MISSING, CLIENT_MISSING, REOPEN_NOT_CONFIRMED, NOT_OPEN_NOT_SENT, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped)." }
+    Error:
+      type: object
+      description: Error body from ErrorMap.dwl and error-response.dwl (existing contract).
+      properties:
+        code: { type: string, example: "CONFLICT" }
+        message: { type: string }
+        retryable: { type: boolean }
+        correlationId: { type: string }

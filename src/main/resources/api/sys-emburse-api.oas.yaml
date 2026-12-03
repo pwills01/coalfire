@@ -1,17 +1,17 @@
-# start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (new file)
+# start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file)
 # DRAFT contract (2026-11-13) written by the developer's assistant until the architect supplies the real
 # *.oas.yaml files (README: projectDocs/api-specs, not in this repo). Replace, do not extend, when it arrives.
 # Status: the operation is called IN-PROCESS by prc-expense-import through
 #   flow-ref sys-emburse-get-expense-reports-subflow. There is no public HTTP route for it (no new flow,
-# start - CRTN-234 - Sudarshan -  header: two paths documented
+# start - CRTN-234/245 - Sudarshan -  header: two paths documented
 #   no new listener). The two paths below document the two Emburse calls the sub-flow makes (report list, line items per report).
-# end - CRTN-234 - Sudarshan -  header: two paths documented
+# end - CRTN-234/245 - Sudarshan -  header: two paths documented
 openapi: 3.0.3
 info:
   title: sys-emburse-api
-  # start - CRTN-234 - Sudarshan -  version bump (operations changed)
+  # start - CRTN-234/245 - Sudarshan -  version bump (operations changed)
   version: 0.2.0-draft
-  # end - CRTN-234 - Sudarshan -  version bump
+  # end - CRTN-234/245 - Sudarshan -  version bump
   description: >
     System layer for Emburse Enterprise (Chrome River) expense data. READ ONLY (GET). Hides authentication
     headers, paging limits and error mapping. Field names come from Emburse's Expense API Swagger
@@ -24,7 +24,7 @@ paths:
   /v3/expense-reports:
     get:
       operationId: getExpenseReports
-      # start - CRTN-234 - Sudarshan -  report list holds lineItemIds only
+      # start - CRTN-234/245 - Sudarshan -  report list holds lineItemIds only
       summary: One page of expense reports submitted on one day (ids of their line items only)
       description: >
         Sub-flow input: vars.emburseWindow = { submitDate, offset }. Offset is capped at 100 by Emburse
@@ -46,7 +46,7 @@ paths:
           }
         - { name: offset, in: query, schema: { type: integer, maximum: 100 } }
         # removed: includeCollections (verified in QA: even with LINE_ITEMS the list held no lines)
-        # end - CRTN-234 - Sudarshan -  report list holds lineItemIds only
+        # end - CRTN-234/245 - Sudarshan -  report list holds lineItemIds only
         - {
             name: x-api-key,
             in: header,
@@ -91,7 +91,7 @@ paths:
           {
             description: "Retried, then APP:EMBURSE_UNAVAILABLE (503, retryable)",
           }
-  # start - CRTN-234 - Sudarshan -  line-items operation added (implemented in sys-emburse.xml, line-items mode)
+  # start - CRTN-234/245 - Sudarshan -  line-items operation added (implemented in sys-emburse.xml, line-items mode)
   /v3/expense-reports/{reportId}/line-items:
     get:
       operationId: getExpenseReportLineItems
@@ -154,7 +154,7 @@ paths:
           {
             description: "Retried, then APP:EMBURSE_UNAVAILABLE (503, retryable)",
           }
-# end - CRTN-234 - Sudarshan -  line-items operation added
+# end - CRTN-234/245 - Sudarshan -  line-items operation added
 components:
   schemas:
     EmburseReport:
@@ -164,21 +164,21 @@ components:
         reportOwner:
           type: object
           properties:
-            # start - CRTN-234 - Sudarshan -  owner id corrected (personUniqueId is the approver's id)
+            # start - CRTN-234/245 - Sudarshan -  owner id corrected (personUniqueId is the approver's id)
             uniquePersonId:
               {
                 type: string,
                 description: "Employee id used to find the Certinia Resource (verified in QA)",
               }
-            # end - CRTN-234 - Sudarshan -  owner id corrected
-        # start - CRTN-234 - Sudarshan -  report list holds ids only
+            # end - CRTN-234/245 - Sudarshan -  owner id corrected
+        # start - CRTN-234/245 - Sudarshan -  report list holds ids only
         lineItemIds:
           {
             type: array,
             items: { type: string },
             description: "Line ids; read the lines with the line-items operation",
           }
-        # end - CRTN-234 - Sudarshan -  report list holds ids only
+        # end - CRTN-234/245 - Sudarshan -  report list holds ids only
     EmburseLine:
       type: object
       properties:
@@ -224,4 +224,4 @@ components:
               udaName: { type: string }
               entityValue: { type: object }
               stringValue: { type: string }
-# end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration
+# end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration

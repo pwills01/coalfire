@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245 2026-11-30: error reasons on the run record, duration in the console. Deploy check-only first. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>Emburse_Import_Run__c.Reasons_Json__c</members>
+        <members>Emburse_Import_Run__c.Exceptions_Json__c</members>
+        <name>CustomField</name>
+    </types>
+    <types>
+        <members>EmburseImportService</members>
+        <members>EmburseImportController</members>
+        <members>EmburseImportCallout</members>
+        <members>EmburseImportPoller</members>
+        <members>EmburseImportServiceTest</members>
+        <members>EmburseImportControllerTest</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>emburseImportConsole</members>
+        <name>LightningComponentBundle</name>
+    </types>
+    <types>
+        <members>Emburse_Certinia_Integration</members>
+        <name>PermissionSet</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Run__c-Expense Import Run Layout</members>
+        <name>Layout</name>
+    </types>
+    <version>68.0</version>
+</Package>

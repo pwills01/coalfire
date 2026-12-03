@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:http="http://www.mulesoft.org/schema/mule/http"
+	xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+	xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- End-to-end through the real HTTP listener of api-gateway-flow (table-driven dispatch, no APIkit).
+	     The X-APIM-ID check is mocked so the tests need no shared secret; everything else is the real gateway.
+	     Dispatch is proven against real sub-flows that answer without touching NetSuite or Certinia:
+	       GET  /prc-fx-rates/api/v1/syncs/{runId}   -> 404 "No sync {runId}"            (prc-fx-rates-get-subflow, id captured)
+	       POST /prc-project-sync/api/v1/project-syncs {"maxProjects":500} -> 400 from the sub-flow's own validation -->
+
+	<munit:config name="gateway-http-test-suite.xml" />
+
+	<http:request-config name="Gateway_Test_Request_config" doc:name="HTTP Request config - gateway under test">
+		<http:request-connection host="localhost" port="${http.listener.port}" />
+	</http:request-config>
+
+	<!-- vars in: method, path, contentType (optional), reqBody (optional). Out: vars.status, payload = parsed JSON response -->
+	<sub-flow name="gateway-test-call">
+		<http:request config-ref="Gateway_Test_Request_config" method="#[vars.method]" path="#[vars.path]" doc:name="Call gateway">
+			<http:body><![CDATA[#[vars.reqBody]]]></http:body>
+			<http:headers><![CDATA[#[if (vars.contentType != null) { 'Content-Type': vars.contentType } else {}]]]></http:headers>
+			<http:response-validator>
+				<http:success-status-code-validator values="0..599" />
+			</http:response-validator>
+		</http:request>
+		<set-variable variableName="status" value="#[attributes.statusCode]" />
+	</sub-flow>
+
+	<munit:before-test name="gateway-http-before">
+		<munit-tools:mock-when processor="mule:flow-ref">
+			<munit-tools:with-attributes>
+				<munit-tools:with-attribute attributeName="name" whereValue="common-authenticate-subflow" />
+			</munit-tools:with-attributes>
+		</munit-tools:mock-when>
+	</munit:before-test>
+
+	<munit:test name="gateway-http-health-test" doc:name="GET health: 200, no auth">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="GET" />
+			<set-variable variableName="path" value="/prc-invoice-to-ledger/api/v1/health" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(200)]" />
+			<munit-tools:assert-that expression="#[payload.status]" is="#[MunitTools::equalTo('UP')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-unknown-api-test" doc:name="Unknown api: 404">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="GET" />
+			<set-variable variableName="path" value="/prc-nope/api/v1/syncs" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(404)]" />
+			<munit-tools:assert-that expression="#[payload.code]" is="#[MunitTools::equalTo('NOT_FOUND')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-unknown-path-test" doc:name="Known api, unknown path: 404">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="GET" />
+			<set-variable variableName="path" value="/prc-fx-rates/api/v1/nope" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(404)]" />
+			<munit-tools:assert-that expression="#[payload.code]" is="#[MunitTools::equalTo('NOT_FOUND')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-wrong-method-test" doc:name="Wrong method: 405">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="PUT" />
+			<set-variable variableName="path" value="/prc-fx-rates/api/v1/syncs" />
+			<set-variable variableName="contentType" value="application/json" />
+			<set-variable variableName="reqBody" value="{}" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(405)]" />
+			<munit-tools:assert-that expression="#[payload.code]" is="#[MunitTools::equalTo('METHOD_NOT_ALLOWED')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-get-dispatch-test" doc:name="GET run dispatches to its sub-flow with the id">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="GET" />
+			<set-variable variableName="path" value="/prc-fx-rates/api/v1/syncs/abc-1" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(404)]" />
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::equalTo('No sync abc-1')]" message="reached prc-fx-rates-get-subflow with vars.route.id" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-bad-id-test" doc:name="Bad id in path: 400 before dispatch">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="GET" />
+			<set-variable variableName="path" value="/prc-fx-rates/api/v1/syncs/abc%20" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(400)]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-post-dispatch-test" doc:name="POST dispatches to its sub-flow (sub-flow's own 400)">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="POST" />
+			<set-variable variableName="path" value="/prc-project-sync/api/v1/project-syncs" />
+			<set-variable variableName="contentType" value="application/json" />
+			<set-variable variableName="reqBody" value='{"maxProjects":500}' />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(400)]" />
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::equalTo('maxProjects must be between 1 and 100')]" message="reached prc-project-sync-start-subflow" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-wrong-content-type-test" doc:name="POST text/plain: 415">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="POST" />
+			<set-variable variableName="path" value="/prc-fx-rates/api/v1/syncs" />
+			<set-variable variableName="contentType" value="text/plain" />
+			<set-variable variableName="reqBody" value="dryRun=true" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(415)]" />
+			<munit-tools:assert-that expression="#[payload.code]" is="#[MunitTools::equalTo('UNSUPPORTED_MEDIA_TYPE')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-malformed-json-test" doc:name="POST malformed JSON: 400">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="POST" />
+			<set-variable variableName="path" value="/prc-fx-rates/api/v1/syncs" />
+			<set-variable variableName="contentType" value="application/json" />
+			<set-variable variableName="reqBody" value='{"dryRun":' />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(400)]" />
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::containsString('not valid JSON')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-missing-required-test" doc:name="POST missing required fields: 400">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="POST" />
+			<set-variable variableName="path" value="/prc-invoice-to-ledger/api/v1/invoice-exports" />
+			<set-variable variableName="contentType" value="application/json" />
+			<set-variable variableName="reqBody" value='{"trigger":"MANUAL"}' />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(400)]" />
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::equalTo('Missing required field(s): documentType')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-http-unknown-field-test" doc:name="POST unknown field on a closed spec: 400">
+		<munit:enable-flow-sources>
+			<munit:enable-flow-source value="api-gateway-flow" />
+		</munit:enable-flow-sources>
+		<munit:behavior>
+			<set-variable variableName="method" value="POST" />
+			<set-variable variableName="path" value="/prc-project-feed/api/v1/feed-runs" />
+			<set-variable variableName="contentType" value="application/json" />
+			<set-variable variableName="reqBody" value='{"dryRun":true,"bogus":1}' />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.status]" is="#[MunitTools::equalTo(400)]" />
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::equalTo('Unknown field(s): bogus')]" />
+		</munit:validation>
+	</munit:test>
+</mule>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>pse__Expense__c.Emburse_Line_ID__c</members>
+        <members>pse__Expense_Report__c.Emburse_Report_ID__c</members>
+        <name>CustomField</name>
+    </types>
+    <version>68.0</version>
+</Package>

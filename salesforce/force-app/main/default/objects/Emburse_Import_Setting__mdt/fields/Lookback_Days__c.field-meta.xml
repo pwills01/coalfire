@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Lookback_Days__c</fullName>
+    <label>Look-back Days</label>
+    <description>Submit-date look-back window in days sent to Mule as lookbackDays (design default 90; Mule accepts a configured maximum).</description>
+    <inlineHelpText>Look-back window in days.</inlineHelpText>
+    <type>Number</type>
+    <defaultValue>90</defaultValue>
+    <precision>3</precision>
+    <scale>0</scale>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <required>false</required>
+</CustomField>

@@ -16,7 +16,7 @@
 	     (INVOICE | CREDIT_NOTE) selects the Salesforce object, so supporting a
 	     new document type is data (modules/CertiniaModel.dwl), not new flows.
 
-	     Contract inputs (set by the APIkit resource flows, or by the process layer when it
+	     Contract inputs (set by the gateway route table (api-gateway-flow), or by the process layer when it
 	     flow-refs in-process):  vars.route = { op, kind, id }.
 	     ===================================================================== -->
 
@@ -244,7 +244,7 @@ output application/java
 		<set-variable variableName="httpStatus" value="#[204]" doc:name="204" />
 	</sub-flow>
 
-	<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 	<!-- =====================================================================
 	     Emburse expense import: two GENERIC sub-flows (no change to the invoice / credit note ones above).
 	     Used in-process by prc-expense-import. Names of objects and fields come from properties and from
@@ -325,7 +325,7 @@ CertiniaWrite::guardAllows(p('certinia.oauth.tokenUrl'), p('certinia_guard.allow
 						<raise-error type="APP:WRITE_NOT_ALLOWED" description="Certinia writes are only allowed to the sandbox host matching certinia_guard.allowedWriteHostPattern" doc:name="Raise WRITE_NOT_ALLOWED" />
 					</when>
 					<otherwise>
-						<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (date fields as Date, 2026-11-18) -->
+						<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (date fields as Date, 2026-11-18) -->
 						<ee:transform doc:name="Type the date fields">
 							<ee:message />
 							<ee:variables>
@@ -338,7 +338,7 @@ CertiniaWrite::typedRecords(vars.sfRecords)]]>
 								</ee:set-variable>
 							</ee:variables>
 						</ee:transform>
-						<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (date fields as Date, 2026-11-18) -->
+						<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (date fields as Date, 2026-11-18) -->
 						<salesforce:upsert config-ref="Certinia_Salesforce_Config" objectType="#[vars.sfObject]" externalIdFieldName="#[vars.sfExternalId]" target="upsertResult" doc:name="Upsert">
 							<salesforce:records>
 								<![CDATA[#[vars.sfRecordsTyped]]]>
@@ -348,8 +348,8 @@ CertiniaWrite::typedRecords(vars.sfRecords)]]>
 				</choice>
 			</when>
 			<otherwise>
-				<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (null-safe skipped-write log: correlationId may be null, parts coerced to String) -->
-				<logger level="INFO" message="#[(vars.correlationId default '') ++ ' certinia upsert skipped for ' ++ (vars.sfObject default '') ++ ' (dryRun=' ++ ((vars.writeDryRun default false) as String) ++ ', records=' ++ (sizeOf(vars.sfRecords default []) as String) ++ ')']" category="com.coalfire.certinia" doc:name="Log skipped write" /> <!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (null-safe skipped-write log: correlationId may be null, parts coerced to String) -->
+				<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (null-safe skipped-write log: correlationId may be null, parts coerced to String) -->
+				<logger level="INFO" message="#[(vars.correlationId default '') ++ ' certinia upsert skipped for ' ++ (vars.sfObject default '') ++ ' (dryRun=' ++ ((vars.writeDryRun default false) as String) ++ ', records=' ++ (sizeOf(vars.sfRecords default []) as String) ++ ')']" category="com.coalfire.certinia" doc:name="Log skipped write" /> <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (null-safe skipped-write log: correlationId may be null, parts coerced to String) -->
 			</otherwise>
 		</choice>
 		<ee:transform doc:name="Normalize per-record results">
@@ -363,7 +363,7 @@ CertiniaWrite::results(vars.sfRecords, vars.upsertResult.items, vars.sfExternalI
 				</ee:set-payload>
 			</ee:message>
 		</ee:transform>
-		<!-- start - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (log failed upsert records, 2026-11-18) -->
+		<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (log failed upsert records, 2026-11-18) -->
 		<!-- Failed records are grouped by Salesforce error code and message (message clipped to 300 characters), with a count and
 		     the first record key. No record contents are logged. -->
 		<ee:transform doc:name="Summarize failed records">
@@ -386,8 +386,35 @@ fun clip(s: String) = if (sizeOf(s) > 300) s[0 to 299] else s
 				<logger level="WARN" message="#[(vars.correlationId default '') ++ ' certinia upsert FAILED for ' ++ (vars.sfObject default '') ++ ': ' ++ vars.upsertFailures]" category="com.coalfire.certinia" doc:name="Log failed upsert records" />
 			</when>
 		</choice>
-		<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration (log failed upsert records, 2026-11-18) -->
+		<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (log failed upsert records, 2026-11-18) -->
 	</sub-flow>
-	<!-- end - CRTN-234 - Sudarshan -  Emburse - Certinia Integration -->
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (read projects or milestones for the feed) -->
+	<!-- Read-only query used in-process by prc-project-feed. The SOQL is built by AllocationMap::soql from feed.* properties and validated
+	     ids (own code only, never external text). Input : vars.feedSoql (String). Output: payload = list of records (Java maps). -->
+	<sub-flow name="sys-certinia-query-feed-records-subflow" doc:name="sys-certinia-query-feed-records-subflow">
+		<choice doc:name="SOQL given?">
+			<when expression="#[isEmpty(vars.feedSoql default '')]">
+				<raise-error type="APP:BAD_REQUEST" description="feedSoql is required" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query projects or milestones for the feed">
+			<salesforce:salesforce-query>
+				<![CDATA[#[vars.feedSoql]]]>
+			</salesforce:salesforce-query>
+		</salesforce:query>
+		<ee:transform doc:name="Records as Java list">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload as Array]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<logger level="INFO" message="#[(vars.correlationId default '') ++ ' certinia feed query records=' ++ (sizeOf(payload) as String)]" category="com.coalfire.certinia" doc:name="Log feed query" />
+	</sub-flow>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 </mule>

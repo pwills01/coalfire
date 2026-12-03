@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-234/245 2026-11-30: read-only details component for the run record page (no edit control, administrators included) and the page that uses it. Deploy the bundle and the page together. -->
+<Package xmlns="http://soap.sforce.com/2006/04/metadata">
+    <types>
+        <members>emburseImportRunDetails</members>
+        <name>LightningComponentBundle</name>
+    </types>
+    <types>
+        <members>Emburse_Import_Run_Record_Page</members>
+        <name>FlexiPage</name>
+    </types>
+    <version>68.0</version>
+</Package>

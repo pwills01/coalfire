@@ -1,39 +1,36 @@
 # coalfire-certinia-netsuite-integration
 
-One Mule 4.9 app that implements all three layers for the Certinia → NetSuite invoice export:
+One Mule 4.9 app for the Certinia → NetSuite invoice export. The process APIs are served over HTTP; the system logic (`sys-certinia.xml`, `sys-netsuite.xml`, `sys-emburse.xml`) is sub-flows only, called in-process, with no HTTP route:
 
 | Layer | Contract (`src/main/resources/api`) | Base path |
 |---|---|---|
 | Process | `prc-invoice-to-ledger.oas.yaml` | `/prc-invoice-to-ledger/api/v1` |
-| System | `sys-certinia-api.oas.yaml` | `/sys-certinia/api/v1` |
-| System | `sys-netsuite-api.oas.yaml` | `/sys-netsuite/api/v1` |
 | Process | `prc-expense-import.oas.yaml` | `/prc-expense-import/api/v1` (Emburse to Certinia expense import, CRTN-234) |
-| System | `sys-emburse-gateway.oas.yaml` | `/sys-emburse/api/v1` (read-only test route; 404 when `gateway.sysRoutes.enabled` is false) |
 | Docs only | `sys-emburse-api.oas.yaml` | not routed: documents the upstream Emburse calls |
 
 Auth on every route except `GET /prc-invoice-to-ledger/api/v1/health`: `X-APIM-ID` = `secure::apim.sharedSecret`.
 
-**The OAS files are the contracts and drive the routing.** They live in `src/main/resources/api` (the single source; `projectDocs/api-specs` only points here). The gateway serves them with one `apikit:router` per spec, so APIkit validates the request (path, method, content type, body schema) and answers 404/405/406/415/400 itself; `tools/check-api-specs.py` checks that every spec operation has its resource flow and the reverse (method and path, not fields). Any change to a route, request or response shape, error code or header must update the matching OAS file in the same change (see `CLAUDE.md`). All three are at 1.2.0. There is no spec yet for `prc-workday-skills` (`POST /prc-workday-skills/api/v1/runs`), which stays a plain route in the gateway.
+**The OAS files are the contracts; `modules/RouteTable.dwl` does the routing.** The specs live in `src/main/resources/api` (the single source; `projectDocs/api-specs` only points here) and are no longer loaded at runtime. The gateway resolves each request against the route table (`api` + method + path), answers 404 (unknown path) or 405 (wrong method) itself, and checks POST bodies in `dwl/gateway-validate-body.dwl` (415 content type, 400 JSON syntax, required fields, unknown fields when the spec has `additionalProperties: false`). `tools/check-api-specs.py` checks that every spec operation has a route table entry and the reverse (method, path, body rule, required and allowed fields, sub-flow exists and has a dispatch branch; not field types). Any change to a route, request or response shape, error code or header must update the matching OAS file in the same change (see `CLAUDE.md`). Field-level rules beyond that stay in the sub-flows (`dwl/prc-*-request.dwl`).
 
 ## Flow budget (Integration Starter, 50 flows across prod + non-prod)
 
-Only flows with an event source (HTTP listener, scheduler) count against the limit; flows without one (sub-flows, and the resource flows APIkit generates) are free. Design:
+Usage-based licence: a flow counts if it has a Mule event source (HTTP listener, scheduler) **or routes an APIkit request**. Sub-flows do not. The app no longer uses APIkit routing, so it has no resource flows. Counted per deployment: **3** event-source flows (36 before the `sys-*` HTTP routes were removed, then 18 with 15 APIkit resource flows). Design:
 
-- **One deployable, one HTTP listener.** `api-gateway-flow` listens on `/{api}/api/v1/*` and, after request init, authentication and id validation, hands each API to its `apikit:router` (one `apikit:config` per spec). The Workday scheduler is the only other flow with an event source.
-- **APIkit resource flows** (`src/main/mule/api-resources.xml`, 17 of them, named `get:\sales-invoices\(id):sys-certinia-config` and so on) have no event source. Each sets `vars.route` and `flow-ref`s the existing sub-flow, so the business logic is unchanged.
+- **One deployable, one HTTP listener.** `api-gateway-flow` listens on `/{api}/api/v1/*` and, after request init, authentication and id validation, resolves the route in `modules/RouteTable.dwl`, validates the body, sets `vars.route` and dispatches with a static `choice` of `flow-ref`s (one branch per sub-flow; a dynamic `flow-ref` cannot find sub-flows that nothing references literally). The two schedulers (FX rates, payment status) are the only other flows with an event source.
+- **Route table instead of resource flows.** Each operation is one entry in `RouteTable.dwl` (`api`, `method`, `path`, `op`, `flow`, body rule). A new route costs no licensed flow. There are no routes for the `sys-*` layers: the sub-flows are called in-process.
 - **Process calls system in-process** via `flow-ref`, so it needs no listeners, HTTP hops or extra flows.
 - **Invoice and credit note share every subflow.** `vars.route.kind` selects the object/record type (`modules/CertiniaModel.dwl`, `modules/NetSuiteModel.dwl`).
 - **Run worker is a sub-flow in an `async` scope**, not a message-source flow. No scheduler for the export: the hourly fallback is the existing Salesforce callout (spec trigger `FALLBACK`).
 
-Counted per deployment: **3** (the listener flow, `prc-fx-rates-scheduler-flow`, the daily NetSuite to Certinia exchange rate sync, see `docs/fx-rate-sync-design.md`, and `prc-payment-status-scheduler-flow`, the hourly NetSuite to Certinia payment status sync, see `docs/payment-status-design.md`; the Workday scheduler was removed when the middleware took over the Workday extract). `prc-revenue-journal` (Certinia revenue recognition to NetSuite journals, see `docs/revenue-journal-design.md`) adds no flow with an event source: its run is an `async` scope. `prc-expense-import` (Emburse to Certinia expenses, merged in from Sudarshan's app, run on demand with `POST /prc-expense-import/api/v1/expense-imports`) also adds none: it is routed through the gateway like the others, so the merged app still counts **3**. Adding a route means a spec path plus a resource flow, not a new listener. Add the next integrations (Ironclad, Workday certifications) as new routes and sub-flows in this same app rather than new apps.
+Event-source flows per deployment: **3** (the listener flow, `prc-fx-rates-scheduler-flow`, the daily NetSuite to Certinia exchange rate sync, see `docs/fx-rate-sync-design.md`, and `prc-payment-status-scheduler-flow`, the hourly NetSuite to Certinia payment status sync, see `docs/payment-status-design.md`; the Workday scheduler was removed when the middleware took over the Workday extract). `prc-revenue-journal` (Certinia revenue recognition to NetSuite journals, see `docs/revenue-journal-design.md`) adds no flow with an event source: its run is an `async` scope. `prc-expense-import` (Emburse to Certinia expenses, merged in from Sudarshan's app, run on demand with `POST /prc-expense-import/api/v1/expense-imports`) also adds none: it is routed through the gateway like the others, so the merged app still has **3** event sources. Adding a route means a spec path, a `RouteTable.dwl` entry and a dispatch branch in `api-gateway-flow`; it costs no licensed flow. Do not add `sys-*` HTTP routes (call the sub-flows with `flow-ref`) and no new listeners or schedulers. Add the next integrations (Ironclad, Workday certifications) as new routes and sub-flows in this same app rather than new apps.
 
 ## Layout
 
 ```
 src/main/mule/
   global-config.xml          properties, secure props, HTTP listener, Salesforce + NetSuite configs, object stores, default error handler
-  api-gateway.xml            the listener flow, APIkit configs and routers, request init/auth sub-flows
-  api-resources.xml          APIkit resource flows (one per spec operation), each flow-refs a sub-flow
+  api-gateway.xml            the listener flow (route resolution, body validation, dispatch), request init/auth/health sub-flows
+  (modules/RouteTable.dwl)   the route table: one entry per spec operation
   sys-certinia.xml           read documents, write integration status, write tax result
   sys-netsuite.xml           token, get document, upsert document, get customer
   prc-invoice-to-ledger.xml  start run, get run, background worker, per-document pipeline

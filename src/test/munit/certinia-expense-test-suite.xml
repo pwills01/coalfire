@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+	xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     Tests for the Certinia side of the Emburse import. Synthetic data, Salesforce calls mocked.
+	       CL-*  modules/CertiniaLookup.dwl     CW-*  modules/CertiniaWrite.dwl
+	       SC-*  sys-certinia-query-records-subflow / sys-certinia-upsert-records-subflow
+	     ===================================================================== -->
+	<munit:config name="certinia-expense-test-suite.xml" />
+
+	<munit:test name="CL-01-escapes-keys-and-removes-duplicates" doc:name="CL-01 escaping">
+		<munit:execution>
+			<ee:transform doc:name="Build">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::CertiniaLookup
+output application/java
+var spec = { object: "Contact", fields: ["Id", "Employee_ID__c"], keyField: "Employee_ID__c", keys: ["A", "B'C", "A"], extraWhere: "pse__Is_Resource__c = true" }
+var q = CertiniaLookup::queries(spec, 100)
+---
+{
+	invalid: q.invalid,
+	chunks: sizeOf(q.soql),
+	startsOk: q.soql[0] startsWith "SELECT Id, Employee_ID__c FROM Contact WHERE Employee_ID__c IN (",
+	escaped: q.soql[0] contains "'B\\'C'",
+	twoKeysOnly: sizeOf(q.soql[0] splitBy "','") == 2,
+	hasExtra: q.soql[0] endsWith " AND (pse__Is_Resource__c = true)"
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.invalid]" is="#[MunitTools::nullValue()]" doc:name="valid" />
+			<munit-tools:assert-that expression="#[payload.chunks]" is="#[MunitTools::equalTo(1)]" doc:name="one chunk" />
+			<munit-tools:assert-that expression="#[payload.startsOk]" is="#[MunitTools::equalTo(true)]" doc:name="select clause" />
+			<munit-tools:assert-that expression="#[payload.escaped]" is="#[MunitTools::equalTo(true)]" doc:name="quote escaped" />
+			<munit-tools:assert-that expression="#[payload.twoKeysOnly]" is="#[MunitTools::equalTo(true)]" doc:name="duplicate removed" />
+			<munit-tools:assert-that expression="#[payload.hasExtra]" is="#[MunitTools::equalTo(true)]" doc:name="extra where" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="CL-02-refuses-bad-api-names" doc:name="CL-02 injection guard">
+		<munit:execution>
+			<ee:transform doc:name="Build">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::CertiniaLookup
+output application/java
+var ok = { object: "Contact", fields: ["Id"], keyField: "Employee_ID__c", keys: ["A"] }
+---
+{
+	badObject: CertiniaLookup::queries(ok mergeWith { object: "Contact; DELETE" }, 100).invalid,
+	badField: CertiniaLookup::queries(ok mergeWith { fields: ["Id", "Name FROM User--"] }, 100).invalid,
+	badKeyField: CertiniaLookup::queries(ok mergeWith { keyField: "x' OR '1'='1" }, 100).invalid,
+	noFields: CertiniaLookup::queries(ok mergeWith { fields: [] }, 100).invalid,
+	badQueries: sizeOf(CertiniaLookup::queries(ok mergeWith { object: "Bad Object" }, 100).soql)
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.badObject]" is="#[MunitTools::notNullValue()]" doc:name="object refused" />
+			<munit-tools:assert-that expression="#[payload.badField]" is="#[MunitTools::notNullValue()]" doc:name="field refused" />
+			<munit-tools:assert-that expression="#[payload.badKeyField]" is="#[MunitTools::notNullValue()]" doc:name="key field refused" />
+			<munit-tools:assert-that expression="#[payload.noFields]" is="#[MunitTools::notNullValue()]" doc:name="no fields refused" />
+			<munit-tools:assert-that expression="#[payload.badQueries]" is="#[MunitTools::equalTo(0)]" doc:name="no query built" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="CL-03-splits-keys-into-chunks-and-skips-empty-lookups" doc:name="CL-03 chunks">
+		<munit:execution>
+			<ee:transform doc:name="Build">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import mergeWith from dw::core::Objects
+import modules::CertiniaLookup
+output application/java
+var spec = { object: "Contact", fields: ["Id"], keyField: "Employee_ID__c", keys: ["1", "2", "3", "4", "5"] }
+---
+{
+	chunks: sizeOf(CertiniaLookup::queries(spec, 2).soql),
+	noKeys: sizeOf(CertiniaLookup::queries(spec mergeWith { keys: [] }, 2).soql),
+	blankKeys: sizeOf(CertiniaLookup::queries(spec mergeWith { keys: ["", null] }, 2).soql)
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.chunks]" is="#[MunitTools::equalTo(3)]" doc:name="5 keys in chunks of 2" />
+			<munit-tools:assert-that expression="#[payload.noKeys]" is="#[MunitTools::equalTo(0)]" doc:name="no keys, no query" />
+			<munit-tools:assert-that expression="#[payload.blankKeys]" is="#[MunitTools::equalTo(0)]" doc:name="blank keys ignored" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="CW-01-write-guard-allows-only-the-sandbox" doc:name="CW-01 write guard">
+		<munit:execution>
+			<ee:transform doc:name="Build">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::CertiniaWrite
+output application/java
+var pattern = "https://[^/]*--staging\\.sandbox\\.my\\.salesforce\\.com/.*"
+---
+{
+	sandbox: CertiniaWrite::guardAllows("https://acme--staging.sandbox.my.salesforce.com/services/oauth2/token", pattern),
+	production: CertiniaWrite::guardAllows("https://acme.my.salesforce.com/services/oauth2/token", pattern),
+	lookalike: CertiniaWrite::guardAllows("https://evil.example.com/x--staging.sandbox.my.salesforce.com/", pattern),
+	emptyPattern: CertiniaWrite::guardAllows("https://acme--staging.sandbox.my.salesforce.com/x", ""),
+	nullUrl: CertiniaWrite::guardAllows(null, pattern)
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.sandbox]" is="#[MunitTools::equalTo(true)]" doc:name="sandbox allowed" />
+			<munit-tools:assert-that expression="#[payload.production]" is="#[MunitTools::equalTo(false)]" doc:name="production blocked" />
+			<munit-tools:assert-that expression="#[payload.lookalike]" is="#[MunitTools::equalTo(false)]" doc:name="look-alike host blocked" />
+			<munit-tools:assert-that expression="#[payload.emptyPattern]" is="#[MunitTools::equalTo(false)]" doc:name="empty pattern blocks" />
+			<munit-tools:assert-that expression="#[payload.nullUrl]" is="#[MunitTools::equalTo(false)]" doc:name="no url blocks" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="CW-02-normalizes-results-in-request-order" doc:name="CW-02 results">
+		<munit:execution>
+			<ee:transform doc:name="Build">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::CertiniaWrite
+output application/java
+var records = [{ Emburse_Line_ID__c: "K1" }, { Emburse_Line_ID__c: "K2" }]
+var items = [
+	{ id: "a01", successful: true, created: true, errors: [] },
+	{ id: null, successful: false, created: false, errors: [{ statusCode: "FIELD_CUSTOM_VALIDATION_EXCEPTION", message: "Expense Line Project must match Expense Report Project." }] }
+]
+---
+{
+	real: CertiniaWrite::results(records, items, "Emburse_Line_ID__c", false),
+	dry: CertiniaWrite::results(records, null, "Emburse_Line_ID__c", true),
+	none: CertiniaWrite::results([], null, "Emburse_Line_ID__c", false)
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.real[0].key]" is="#[MunitTools::equalTo('K1')]" doc:name="first key" />
+			<munit-tools:assert-that expression="#[payload.real[0].created]" is="#[MunitTools::equalTo(true)]" doc:name="first created" />
+			<munit-tools:assert-that expression="#[payload.real[1].successful]" is="#[MunitTools::equalTo(false)]" doc:name="second failed" />
+			<munit-tools:assert-that expression="#[payload.real[1].errorCode]" is="#[MunitTools::equalTo('FIELD_CUSTOM_VALIDATION_EXCEPTION')]" doc:name="error code" />
+			<munit-tools:assert-that expression="#[payload.dry[1].dryRun]" is="#[MunitTools::equalTo(true)]" doc:name="dry flag" />
+			<munit-tools:assert-that expression="#[payload.dry[1].successful]" is="#[MunitTools::equalTo(true)]" doc:name="dry run reports success" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.none)]" is="#[MunitTools::equalTo(0)]" doc:name="empty in, empty out" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SC-01-query-subflow-returns-matching-records" doc:name="SC-01 query sub-flow">
+		<munit:behavior>
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Salesforce query">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ Id: '003x', Employee_ID__c: 'E1' }]]" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="certiniaQuery" value="#[{ object: 'Contact', fields: ['Id', 'Employee_ID__c'], keyField: 'Employee_ID__c', keys: ['E1'] }]" doc:name="certiniaQuery" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-query-records-subflow" doc:name="Call query sub-flow" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(1)]" doc:name="one record" />
+			<munit-tools:assert-that expression="#[payload[0].Employee_ID__c]" is="#[MunitTools::equalTo('E1')]" doc:name="right record" />
+			<munit-tools:verify-call processor="salesforce:query" times="1" doc:name="queried once" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SC-02-query-subflow-without-keys-makes-no-call" doc:name="SC-02 no keys">
+		<munit:behavior>
+			<set-variable variableName="certiniaQuery" value="#[{ object: 'Contact', fields: ['Id'], keyField: 'Employee_ID__c', keys: [] }]" doc:name="certiniaQuery" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-query-records-subflow" doc:name="Call query sub-flow" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload)]" is="#[MunitTools::equalTo(0)]" doc:name="empty result" />
+			<munit-tools:verify-call processor="salesforce:query" times="0" doc:name="no Salesforce call" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SC-03-query-subflow-rejects-bad-api-name" doc:name="SC-03 bad name" expectedErrorType="APP:BAD_REQUEST">
+		<munit:behavior>
+			<set-variable variableName="certiniaQuery" value="#[{ object: 'Contact; DELETE', fields: ['Id'], keyField: 'Employee_ID__c', keys: ['E1'] }]" doc:name="certiniaQuery" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-query-records-subflow" doc:name="Call query sub-flow" />
+		</munit:execution>
+	</munit:test>
+
+	<munit:test name="SC-04-upsert-subflow-dry-run-does-not-write" doc:name="SC-04 dry run">
+		<munit:behavior>
+			<set-variable variableName="sfObject" value="pse__Expense__c" doc:name="sfObject" />
+			<set-variable variableName="sfExternalId" value="Emburse_Line_ID__c" doc:name="sfExternalId" />
+			<set-variable variableName="sfRecords" value="#[[{ Emburse_Line_ID__c: 'K1', pse__Amount__c: 10 }]]" doc:name="sfRecords" />
+			<set-variable variableName="dryRun" value="#[true]" doc:name="dryRun" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="Call upsert sub-flow" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload[0].dryRun]" is="#[MunitTools::equalTo(true)]" doc:name="reported as dry run" />
+			<munit-tools:assert-that expression="#[payload[0].key]" is="#[MunitTools::equalTo('K1')]" doc:name="key" />
+			<munit-tools:verify-call processor="salesforce:upsert" times="0" doc:name="nothing sent to Salesforce" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SC-05-upsert-subflow-refuses-more-than-200-records" doc:name="SC-05 batch cap" expectedErrorType="APP:BAD_REQUEST">
+		<munit:behavior>
+			<set-variable variableName="sfObject" value="pse__Expense__c" doc:name="sfObject" />
+			<set-variable variableName="sfExternalId" value="Emburse_Line_ID__c" doc:name="sfExternalId" />
+			<set-variable variableName="sfRecords" value="#[(1 to 201) map { Emburse_Line_ID__c: $ as String }]" doc:name="201 records" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="Call upsert sub-flow" />
+		</munit:execution>
+	</munit:test>
+
+	<munit:test name="SC-06-upsert-subflow-requires-object-and-key-field" doc:name="SC-06 missing input" expectedErrorType="APP:BAD_REQUEST">
+		<munit:behavior>
+			<set-variable variableName="sfRecords" value="#[[{ Emburse_Line_ID__c: 'K1' }]]" doc:name="sfRecords" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="Call upsert sub-flow" />
+		</munit:execution>
+	</munit:test>
+</mule>
+<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
