@@ -32,10 +32,15 @@
 
 	<!-- POST /prc-revenue-journal/api/v1/postings -> 202 + Location -->
 	<sub-flow name="prc-revenue-journal-start-subflow" doc:name="prc-revenue-journal-start-subflow">
-		<set-variable variableName="rjRun" value="#[{ trigger: 'MANUAL', dryRun: ((payload.dryRun default true) as Boolean), period: payload.period, subsidiaryIds: (payload.subsidiaryIds default []), transactionNames: (payload.transactionNames default []), maxJournals: payload.maxJournals }]" doc:name="rjRun" />
+		<set-variable variableName="rjRun" value="#[{ trigger: 'MANUAL', dryRun: ((payload.dryRun default true) as Boolean), period: payload.period, subsidiaryIds: (payload.subsidiaryIds default []), transactionNames: (payload.transactionNames default []), maxJournals: payload.maxJournals, reversalPeriod: payload.reversalPeriod }]" doc:name="rjRun" />
 		<choice doc:name="Valid period?">
 			<when expression="#[not ((vars.rjRun.period default '') matches /^[0-9]{4}-(0[1-9]|1[0-2])$/)]">
 				<raise-error type="APP:BAD_REQUEST" description="period must be a month as YYYY-MM, for example 2026-08" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<choice doc:name="Valid reversal period?">
+			<when expression="#[(vars.rjRun.reversalPeriod != null) and (not (vars.rjRun.reversalPeriod matches /^[0-9]{4}-(0[1-9]|1[0-2])$/))]">
+				<raise-error type="APP:BAD_REQUEST" description="reversalPeriod must be a month as YYYY-MM, for example 2026-12" doc:name="Raise BAD_REQUEST" />
 			</when>
 		</choice>
 		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
@@ -207,6 +212,57 @@ payload]]></ee:set-variable>
 			</when>
 		</choice>
 
+		<!-- 1b. reversals: Discarded or Replaced headers that were ACKNOWLEDGED (any month), with their Income Statement lines -->
+		<set-variable variableName="rjRevHeaders" value="#[[]]" doc:name="No reversal headers" />
+		<set-variable variableName="rjRevLines" value="#[[]]" doc:name="No reversal lines" />
+		<choice doc:name="Reversals requested?">
+			<when expression="#[vars.rjRun.reversalPeriod != null]">
+				<ee:transform doc:name="Reversal filter">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjWhere" resource="dwl/rj-rev-where.dwl" />
+					</ee:variables>
+				</ee:transform>
+				<ee:transform doc:name="Reversal header query">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjRevHeaderQuery" resource="dwl/rj-header-query.dwl" />
+						<ee:set-variable variableName="rjRevLineQuery" resource="dwl/rj-line-query.dwl" />
+					</ee:variables>
+				</ee:transform>
+				<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query reversal headers">
+					<salesforce:salesforce-query><![CDATA[#[vars.rjRevHeaderQuery]]]></salesforce:salesforce-query>
+				</salesforce:query>
+				<ee:transform doc:name="Materialise reversal headers">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjRevHeaders"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query reversal lines">
+					<salesforce:salesforce-query><![CDATA[#[vars.rjRevLineQuery]]]></salesforce:salesforce-query>
+				</salesforce:query>
+				<ee:transform doc:name="Materialise reversal lines">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjRevLines"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<choice doc:name="Too many reversal lines?">
+					<when expression="#[sizeOf(vars.rjRevLines) > vars.rjProps.maxLines]">
+						<raise-error type="APP:TOO_MANY_CANDIDATES" description="#['More than ' ++ vars.rjProps.maxLines ++ ' lines to reverse: narrow the run with transactionNames, or raise rj.run.maxLines']" doc:name="Raise TOO_MANY_CANDIDATES" />
+					</when>
+				</choice>
+				<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' revenue journal reversals headers=' ++ sizeOf(vars.rjRevHeaders) ++ ' lines=' ++ sizeOf(vars.rjRevLines) ++ ' reversalPeriod=' ++ vars.rjRun.reversalPeriod]" category="com.coalfire.rj" doc:name="Log reversal selection" />
+			</when>
+		</choice>
+
 		<!-- 2a. projects: NetSuite job, class and location keys -->
 		<ee:transform doc:name="Project ids">
 			<ee:message />
@@ -214,7 +270,7 @@ payload]]></ee:set-variable>
 				<ee:set-variable variableName="rjProjectIds"><![CDATA[%dw 2.0
 output application/java
 ---
-((vars.rjLines default []) map ((l) -> (if (l[vars.rjProps.lf.project] != null) l[vars.rjProps.lf.project] else l[vars.rjProps.lf.milestoneRel][vars.rjProps.lf.milestoneProject])) filter ((i) -> i != null)) distinctBy ((i) -> i)]]></ee:set-variable>
+(((vars.rjLines default []) ++ (vars.rjRevLines default [])) map ((l) -> (if (l[vars.rjProps.lf.project] != null) l[vars.rjProps.lf.project] else l[vars.rjProps.lf.milestoneRel][vars.rjProps.lf.milestoneProject])) filter ((i) -> i != null)) distinctBy ((i) -> i)]]></ee:set-variable>
 				<ee:set-variable variableName="rjProjectRows"><![CDATA[%dw 2.0
 output application/java
 ---
@@ -294,7 +350,36 @@ output application/java
 			</ee:variables>
 		</ee:transform>
 
-		<!-- 3. plan -->
+		<!-- 3. plan: reversals first (they count against maxJournals), then the month -->
+		<set-variable variableName="rjRevPlan" value="#[{ journals: [], allActions: [], skipped: [] }]" doc:name="No reversals planned" />
+		<choice doc:name="Plan reversals?">
+			<when expression="#[vars.rjRun.reversalPeriod != null]">
+				<set-variable variableName="rjPeriodMonth" value="#[vars.rjRun.reversalPeriod]" doc:name="Reversal month" />
+				<ee:transform doc:name="Reversal period query">
+					<ee:message>
+						<ee:set-payload resource="dwl/rj-ns-period-query.dwl" />
+					</ee:message>
+				</ee:transform>
+				<flow-ref name="prc-payment-status-ns-query-subflow" doc:name="NetSuite reversal posting period" />
+				<ee:transform doc:name="Reversal posting period">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjRevPeriod"><![CDATA[%dw 2.0
+output application/java
+---
+(payload.items default [])[0] default null]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<set-variable variableName="rjMode" value="reversal" doc:name="Reversal mode" />
+				<ee:transform doc:name="Plan reversals">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjRevPlan" resource="dwl/rj-plan.dwl" />
+					</ee:variables>
+				</ee:transform>
+			</when>
+		</choice>
+		<set-variable variableName="rjMode" value="post" doc:name="Month mode" />
 		<ee:transform doc:name="Plan: group, map, validate">
 			<ee:message />
 			<ee:variables>
@@ -305,8 +390,12 @@ output application/java
 		<!-- 4. post (live only) -->
 		<set-variable variableName="rjOutcomes" value="#[[]]" doc:name="No outcomes yet" />
 		<choice doc:name="Post to NetSuite?">
-			<when expression="#[(not vars.rjRun.dryRun) and (not isEmpty(vars.rjPlan.journals filter ((j) -> j.action == 'post')))]">
-				<foreach collection="#[vars.rjPlan.journals filter ((j) -> j.action == 'post')]" doc:name="Each journal">
+			<when expression="#[(not vars.rjRun.dryRun) and (not isEmpty(((vars.rjRevPlan.journals default []) ++ vars.rjPlan.journals) filter ((j) -> j.action == 'post')))]">
+				<foreach collection="#[((vars.rjRevPlan.journals default []) ++ vars.rjPlan.journals) filter ((j) -> j.action == 'post')]" doc:name="Each journal">
+					<!-- renew the month lock before every journal: its entries expire after prc.documentLockMinutes, a long month would otherwise lose it mid-run. Storing the same key again resets the expiry. -->
+					<os:store key="#['rj-' ++ vars.rjRun.period]" objectStore="Document_Lock_Store" doc:name="Renew the month lock">
+						<os:value>#[vars.runId]</os:value>
+					</os:store>
 					<flow-ref name="prc-revenue-journal-post-subflow" doc:name="post journal" />
 				</foreach>
 			</when>
@@ -324,6 +413,9 @@ output application/java
 				<choice doc:name="Any line links?">
 					<when expression="#[not isEmpty(vars.rjWriteback.lines)]">
 						<foreach collection="#[vars.rjWriteback.lines]" batchSize="200" doc:name="Update lines in batches of 200">
+							<os:store key="#['rj-' ++ vars.rjRun.period]" objectStore="Document_Lock_Store" doc:name="Renew the month lock">
+								<os:value>#[vars.runId]</os:value>
+							</os:store>
 							<salesforce:update config-ref="Certinia_Salesforce_Config" type="#[vars.rjProps.lineObject]" target="rjBatch" doc:name="Update lines">
 								<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
 							</salesforce:update>
@@ -334,6 +426,9 @@ output application/java
 				<choice doc:name="Any headers?">
 					<when expression="#[not isEmpty(vars.rjWriteback.headers)]">
 						<foreach collection="#[vars.rjWriteback.headers]" batchSize="200" doc:name="Update headers in batches of 200">
+							<os:store key="#['rj-' ++ vars.rjRun.period]" objectStore="Document_Lock_Store" doc:name="Renew the month lock">
+								<os:value>#[vars.runId]</os:value>
+							</os:store>
 							<salesforce:update config-ref="Certinia_Salesforce_Config" type="#[vars.rjProps.headerObject]" target="rjBatch" doc:name="Update headers">
 								<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
 							</salesforce:update>

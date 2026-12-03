@@ -286,6 +286,9 @@ rj:
     status: "Committed"
     processes: "Revenue Recognition"  # comma separated ffrr__OriginatingProcess__c values that are posted; a blank process (the usual case in staging) is posted too; others are listed as skipped
     accountType: "Income Statement"   # only these lines are used: Certinia writes an equal and opposite Balance Sheet line for each
+  reversal:
+    statuses: "Discarded,Replaced"      # comma separated header statuses that are reversed when the header was ACKNOWLEDGED (sent to NetSuite) first
+    syncStatus: "REVERSED"             # sync status set on the header once all its reversing journals are posted (restricted picklist value to deploy)
   ns:
     customForm: "118"                 # custom journal form used by the legacy feed (sandbox); blank = the integration role's preferred form
     approved: "true"                  # journals post immediately; the dry run is reviewed before each live month
@@ -307,6 +310,7 @@ rj:
         nsJournalNumber: "NetSuite_Journal_Number__c"
         nsJournalDate: "NetSuite_Journal_Date__c"
         nsPeriod: "NetSuite_Period__c"
+        nsReversal: "NetSuite_Reversal_Journal__c"   # text: "<journal id> / <journal number>" of the reversing journal
     line:
       object: "ffrr__RevenueRecognitionTransactionLine__c"
       field:

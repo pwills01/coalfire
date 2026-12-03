@@ -15,12 +15,38 @@ fun done(a) = (a.action == "posted") or (okBy[a.externalId] != null)
 fun failed(a) = (a.action == "error") or (failBy[a.externalId] != null)
 fun txtMax(v, n) = if (sizeOf(v default "") > n) ((v default "")[0 to (n - 1)]) else (v default "")
 var headerIds = (plan.allActions flatMap ((a) -> a.headerIds)) distinctBy ((h) -> h)
+// reversing journals (Discarded/Replaced headers): a header is REVERSED once every one of its reversing journals is posted. A failure leaves the header
+// ACKNOWLEDGED (so the next run tries again) and records the reason in lastError.
+var rplan = vars.rjRevPlan default { journals: [], allActions: [] }
+var rplanBy = idx(rplan.journals, "externalId")
+var revHeaderIds = (rplan.allActions flatMap ((a) -> a.headerIds)) distinctBy ((h) -> h)
+var reversalHeaders = flatten(revHeaderIds map ((hid) -> do {
+	var js = rplan.allActions filter ((a) -> a.headerIds contains hid)
+	var allDone = isEmpty(js filter ((a) -> okBy[a.externalId] == null))
+	var bad = js filter ((a) -> (a.action == "error") or (failBy[a.externalId] != null))
+	var firstBad = if (isEmpty(bad)) null else bad[0]
+	var badMessage = if (firstBad == null) "" else (if (failBy[firstBad.externalId] != null) (failBy[firstBad.externalId].code ++ ": " ++ failBy[firstBad.externalId].message) else ((rplanBy[firstBad.externalId].problems joinBy ", ") ++ " (see the run result)"))
+	var ref = js map ((a) -> (okBy[a.externalId].id as String) ++ " / " ++ (okBy[a.externalId].tranId as String))
+	---
+	if (allDone) [{
+		Id: hid,
+		(p.hf.syncStatus): p.reversedSyncStatus,
+		(p.hf.lastSync): stamp,
+		(p.hf.nsReversal): txtMax(ref joinBy ", ", 250)
+	}]
+	else if (not isEmpty(bad)) [{
+		Id: hid,
+		(p.hf.lastSync): stamp,
+		(p.hf.lastError): txtMax("REVERSAL: " ++ badMessage, 250)
+	}]
+	else []
+}))
 ---
 {
 	lines: if (isEmpty(p.lf.link)) [] else flatten(outcomes filter ((o) -> o.ok) map ((o) ->
 		(planBy[o.externalId].lineIds default []) map ((id) -> { Id: id, (p.lf.link): (p.journalUrl replace "{id}" with (o.id as String)) })
 	)),
-	headers: flatten(headerIds map ((hid) -> do {
+	headers: reversalHeaders ++ flatten(headerIds map ((hid) -> do {
 		var js = plan.allActions filter ((a) -> a.headerIds contains hid)
 		var bad = js filter ((a) -> failed(a))
 		var allDone = isEmpty(js filter ((a) -> not done(a)))

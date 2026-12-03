@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-revenue-journal
-  version: 1.0.5
+  version: 1.1.0
   description: |
     Process API. Posts Certinia revenue recognition to NetSuite as journal entries: credit the revenue account, debit the deferred revenue
     account (a negative recognition swaps the sides). Journals only; Coalfire does not use NetSuite ARM.
@@ -29,7 +29,15 @@ info:
     **Asynchronous.** `POST /postings` returns 202 with a `runId`; poll `GET /postings/{runId}` (status QUEUED, RUNNING, COMPLETED or FAILED;
     results are kept for 7 days). Only one live run per month at a time (409 CONFLICT); dry runs never conflict.
 
-    **Not built yet.** Reversals of headers discarded or replaced after they were acknowledged.
+    **Reversals.** Certinia does not create a reversing transaction when a committed transaction is discarded: the header turns Discarded (or Replaced) and
+    keeps its lines, while the NetSuite journal stays posted. Send `reversalPeriod` (YYYY-MM) to also reverse those headers: every header with status in
+    `rj.reversal.statuses` (default Discarded, Replaced) whose sync status is ACKNOWLEDGED (any month, not limited to `period`). The same Income Statement lines are
+    grouped per header, subsidiary and project, with the amounts negated (debit revenue, credit deferred revenue), one journal each, dated the first day of `reversalPeriod`
+    and posted in that NetSuite period (PERIOD_CLOSED when it is closed). External id `CRJ-REV-<header name>-<subsidiary>-<NetSuite project>`, so a repeat replaces the same
+    journal. Reversals are planned first and count against `maxJournals`. When all of a header's reversing journals are posted the header gets sync status
+    `rj.reversal.syncStatus` (REVERSED) and the reversing journal id and number in `NetSuite_Reversal_Journal__c`; the original journal fields stay. A failure leaves the header
+    ACKNOWLEDGED with the reason in `lastError` and the next run tries again. A header with no lines to reverse is listed under `reversals.skipped` (NO_LINES_TO_REVERSE).
+    Without `reversalPeriod` nothing is reversed.
 
     **Auth.** Every operation requires the `X-APIM-ID` header.
 servers:
@@ -146,7 +154,11 @@ components:
           type: integer
           minimum: 1
           maximum: 5000
-          description: Live runs only. Post at most this many journals (default `rj.run.maxJournals`); the rest are reported as deferred.
+          description: Live runs only. Post at most this many journals, reversals first (default `rj.run.maxJournals`); the rest are reported as deferred.
+        reversalPeriod:
+          type: string
+          pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
+          description: Also reverse Discarded or Replaced headers that were acknowledged, in this month (YYYY-MM), which must be an open NetSuite period. Omit to reverse nothing.
     RunAccepted:
       type: object
       required: [runId, status]
@@ -205,6 +217,81 @@ components:
             headersAcknowledged: { type: integer }
             headersMarkedError: { type: integer }
             headersFailed: { type: integer }
+            headersReversed: { type: integer }
+        reversals:
+          type: object
+          nullable: true
+          description: Present (not null) only when the request had `reversalPeriod`.
+          properties:
+            period:
+              type: object
+              nullable: true
+              description: The NetSuite posting period of `reversalPeriod`; null when none was found.
+              properties:
+                id: { type: string }
+                name: { type: string }
+                closed: { type: boolean }
+                locked: { type: boolean }
+            summary:
+              type: object
+              properties:
+                headers: { type: integer, description: 'Discarded or Replaced, acknowledged headers found.' }
+                journals: { type: integer }
+                toPost: { type: integer }
+                deferred: { type: integer }
+                errors: { type: integer }
+                posted: { type: integer }
+                failed: { type: integer }
+            journals:
+              type: array
+              description: At most 200, in external id order.
+              items:
+                type: object
+                properties:
+                  externalId: { type: string }
+                  subsidiary: { type: string, nullable: true }
+                  nsProject: { type: string }
+                  tranDate: { type: string }
+                  action: { type: string, enum: [post, posted-now, deferred, error, failed] }
+                  headers: { type: array, items: { type: string } }
+                  headerStatus: { type: string }
+                  originalJournals:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        header: { type: string }
+                        journalId: { type: string, nullable: true }
+                        journalNumber: { type: string, nullable: true }
+                  debitTotal: { type: number }
+                  creditTotal: { type: number }
+                  problems: { type: array, items: { type: string } }
+                  nsLines:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        account: { type: string }
+                        role: { type: string, enum: [revenue, deferred] }
+                        debit: { type: number }
+                        credit: { type: number }
+                  netsuite:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: string }
+                      tranId: { type: string }
+                      tranDate: { type: string }
+                      postingPeriod: { type: string, nullable: true }
+            skipped:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  process: { type: string }
+                  reason: { type: string }
         journals:
           type: array
           description: At most 200, in external id order.
