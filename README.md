@@ -1,6 +1,6 @@
 # coalfire-certinia-netsuite-integration
 
-One Mule 4.9 app that implements all three layers for the Certinia → NetSuite invoice export:
+One Mule 4.13 app that implements all three layers for the Certinia → NetSuite invoice export:
 
 | Layer | Contract (`src/main/resources/api`) | Base path |
 |---|---|---|
@@ -9,6 +9,7 @@ One Mule 4.9 app that implements all three layers for the Certinia → NetSuite 
 | System | `sys-netsuite-api.oas.yaml` | `/sys-netsuite/api/v1` |
 | Process | `prc-expense-import.oas.yaml` | `/prc-expense-import/api/v1` (Emburse to Certinia expense import, CRTN-234) |
 | System | `sys-emburse-gateway.oas.yaml` | `/sys-emburse/api/v1` (read-only test route; 404 when `gateway.sysRoutes.enabled` is false) |
+| Process | `prc-project-feed.oas.yaml` | `/prc-project-feed/api/v1` (Certinia to Emburse project feed, CRTN-265/246; dry run only, see `docs/project-feed.md`) |
 | Docs only | `sys-emburse-api.oas.yaml` | not routed: documents the upstream Emburse calls |
 
 Auth on every route except `GET /prc-invoice-to-ledger/api/v1/health`: `X-APIM-ID` = `secure::apim.sharedSecret`.
@@ -25,7 +26,7 @@ Only flows with an event source (HTTP listener, scheduler) count against the lim
 - **Invoice and credit note share every subflow.** `vars.route.kind` selects the object/record type (`modules/CertiniaModel.dwl`, `modules/NetSuiteModel.dwl`).
 - **Run worker is a sub-flow in an `async` scope**, not a message-source flow. No scheduler for the export: the hourly fallback is the existing Salesforce callout (spec trigger `FALLBACK`).
 
-Counted per deployment: **3** (the listener flow, `prc-fx-rates-scheduler-flow`, the daily NetSuite to Certinia exchange rate sync, see `docs/fx-rate-sync-design.md`, and `prc-payment-status-scheduler-flow`, the hourly NetSuite to Certinia payment status sync, see `docs/payment-status-design.md`; the Workday scheduler was removed when the middleware took over the Workday extract). `prc-revenue-journal` (Certinia revenue recognition to NetSuite journals, see `docs/revenue-journal-design.md`) adds no flow with an event source: its run is an `async` scope. `prc-expense-import` (Emburse to Certinia expenses, merged in from Sudarshan's app, run on demand with `POST /prc-expense-import/api/v1/expense-imports`) also adds none: it is routed through the gateway like the others, so the merged app still counts **3**. Adding a route means a spec path plus a resource flow, not a new listener. Add the next integrations (Ironclad, Workday certifications) as new routes and sub-flows in this same app rather than new apps.
+Counted per deployment: **3** (the listener flow, `prc-fx-rates-scheduler-flow`, the daily NetSuite to Certinia exchange rate sync, see `docs/fx-rate-sync-design.md`, and `prc-payment-status-scheduler-flow`, the hourly NetSuite to Certinia payment status sync, see `docs/payment-status-design.md`; the Workday scheduler was removed when the middleware took over the Workday extract). `prc-revenue-journal` (Certinia revenue recognition to NetSuite journals, see `docs/revenue-journal-design.md`) adds no flow with an event source: its run is an `async` scope. `prc-expense-import` (Emburse to Certinia expenses, merged in from Sudarshan's app, run on demand with `POST /prc-expense-import/api/v1/expense-imports`) also adds none: it is routed through the gateway like the others, so the merged app still counts **3**. `prc-project-feed` (Certinia to Emburse allocations, `POST /prc-project-feed/api/v1/feed-runs`) is the same: two resource flows and sub-flows, no listener or scheduler. Design notes: `docs/emburse-expense-import.md`, `docs/project-feed.md`. Adding a route means a spec path plus a resource flow, not a new listener. Add the next integrations (Ironclad, Workday certifications) as new routes and sub-flows in this same app rather than new apps.
 
 ## Layout
 
@@ -37,6 +38,13 @@ src/main/mule/
   sys-certinia.xml           read documents, write integration status, write tax result
   sys-netsuite.xml           token, get document, upsert document, get customer
   prc-invoice-to-ledger.xml  start run, get run, background worker, per-document pipeline
+  sys-emburse.xml            Emburse reads (reports, line items) and the allocation upsert (the feed's only Emburse write, off by default)
+  prc-expense-import.xml     Emburse to Certinia expense import: start, run, per-page processing
+  prc-project-feed.xml       Certinia to Emburse project feed: start, run
+salesforce/
+  force-app/main/default     Salesforce source: item and GL mapping CMDT, Emburse import console (Apex, LWC, objects, permission sets)
+  manifest/                  package-*.xml deploy manifests
+  manual-deploy/             items never deployed as a whole (profile, managed permission sets), see its README
 src/main/resources/
   api/*.oas.yaml             the three OAS contracts
   properties/<env>.config.yaml  (dev / qa / prod; secrets inline as ![ciphertext])
@@ -62,6 +70,9 @@ Fields: `Product_Id__c` (18-char Product2 Id), `Offering_Component__c`, `NetSuit
 - `certinia.oauth.clientSecret` (encrypted) and `clientId` (plain): Salesforce Connected App, Client Credentials flow. Also set `certinia.oauth.tokenUrl` in `<env>.config.yaml`.
 - `netsuite.oauth.privateKey` (encrypted); `clientId` and `certificateId` are plain identifiers: NetSuite Integration record (Client Credentials M2M) and the certificate mapped to it. Also set `netsuite.host` (`<account-with-dashes>.suitetalk.api.netsuite.com`).
 - `apim.sharedSecret`.
+- `emburse.apiKey` and `emburse.customerCode` (both encrypted, sent as `x-api-key` and `customer-code`) and `emburse.baseUrl` (QA host for dev and UAT; a production key does not work on QA). Details: `docs/emburse-expense-import.md`.
+
+Line endings: the repo stores LF (`.gitattributes`), so Mac and Windows checkouts do not show phantom changes.
 
 ## Open items before this runs end to end
 
