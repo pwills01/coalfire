@@ -16,7 +16,7 @@
 	     (INVOICE | CREDIT_NOTE) selects the Salesforce object, so supporting a
 	     new document type is data (modules/CertiniaModel.dwl), not new flows.
 
-	     Contract inputs (set by the APIkit resource flows, or by the process layer when it
+	     Contract inputs (set by the gateway route table (api-gateway-flow), or by the process layer when it
 	     flow-refs in-process):  vars.route = { op, kind, id }.
 	     ===================================================================== -->
 

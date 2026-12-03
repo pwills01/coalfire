@@ -35,7 +35,7 @@ paths:
         Salesforce scheduler (10:00 AM Eastern) and by the Salesforce console (manual run).
       parameters:
         - $ref: "#/components/parameters/correlationId"
-      # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (APIkit merge 2026-11-24: was required: false; the APIkit resource flow is matched by media type, so callers send a JSON body, {} for all defaults)
+      # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (APIkit merge 2026-11-24: was required: false; the gateway requires a JSON body, so callers send one, {} for all defaults)
       requestBody:
         required: true
       # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration

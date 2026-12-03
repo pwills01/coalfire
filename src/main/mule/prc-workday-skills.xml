@@ -15,7 +15,7 @@
 	     Skill rows from the Coalfire middleware -> Certinia pse__Skill_Certification_Rating__c.
 	     Mule does not call Workday: the middleware reads Snowflake, applies its Workday-to-SPP skill
 	     mapping and POSTs the rows (contract: api/prc-workday-skills.oas.yaml).
-	       1. read dryRun/runId/batch and the rows       (APIkit has already checked the schema)
+	       1. read dryRun/runId/batch and the rows       (the gateway has checked content type, JSON and the required rows field)
 	       2. load Certinia resources, skill catalog and existing ratings
 	       3. plan: filter, match, map rating, diff      (modules/WorkdaySkills.dwl)
 	       4. write creates (and updates if enabled) unless dryRun
@@ -24,7 +24,7 @@
 	     Skills only. Certifications are a separate operation (needs Employee ID and issuer in the data).
 	     ===================================================================== -->
 
-	<!-- POST /prc-workday-skills/api/v1/skill-loads -> 200 result (synchronous). Called from the resource flow in api-resources.xml. -->
+	<!-- POST /prc-workday-skills/api/v1/skill-loads -> 200 result (synchronous). Dispatched by api-gateway-flow (modules/RouteTable.dwl). -->
 	<sub-flow name="prc-workday-skills-run-subflow" doc:name="prc-workday-skills-run-subflow">
 		<ee:transform doc:name="Read request">
 			<ee:message />
