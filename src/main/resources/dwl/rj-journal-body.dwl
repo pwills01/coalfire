@@ -8,7 +8,7 @@ var j = payload
 	(customForm: { id: p.customForm }) if (not isEmpty(p.customForm)),
 	subsidiary: { id: j.subsidiary },
 	tranDate: j.tranDate,
-	postingPeriod: { id: vars.rjPeriod.id as String },
+	postingPeriod: { id: j.periodId as String },
 	approved: p.approved,
 	memo: j.memo,
 	line: {

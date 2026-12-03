@@ -19,6 +19,13 @@ fun writeFailures(label, records, items) = ((records map ((r, i) -> { record: r,
 })
 var headerFailures = writeFailures("header", wb.headers, headerItems)
 var lineFailures = (writeFailures("line", wb.lines, lineItems)) filter ($$ < 20)
+var rplan = vars.rjRevPlan default { journals: [], skipped: [], summary: { headers: 0 }, period: null }
+var rev = rplan.journals
+var planBy = idx(plan.journals, "externalId")
+var rplanBy = idx(rplan.journals, "externalId")
+var revOn = vars.rjRun.reversalPeriod != null
+var revHeaders = vars.rjRevHeaders default []
+var revHeaderBy = idx(revHeaders, "Id")
 var good = plan.journals filter ((j) -> j.action != "error")
 var bySub = good groupBy ((j) -> j.subsidiary default "NA")
 ---
@@ -32,8 +39,8 @@ var bySub = good groupBy ((j) -> j.subsidiary default "NA")
 	finishedAt: now() as String { format: "yyyy-MM-dd'T'HH:mm:ss'Z'" },
 	netsuitePeriod: if (plan.period == null) null else { id: plan.period.id, name: plan.period.periodname, closed: plan.period.closed == "T", locked: plan.period.alllocked == "T" },
 	summary: plan.summary ++ {
-		posted: sizeOf(outcomes filter ((o) -> o.ok)),
-		failed: sizeOf(outcomes filter ((o) -> not o.ok))
+		posted: sizeOf(outcomes filter ((o) -> (o.ok) and (planBy[o.externalId] != null))),
+		failed: sizeOf(outcomes filter ((o) -> (not o.ok) and (planBy[o.externalId] != null)))
 	},
 	written: {
 		journalsPosted: sizeOf(outcomes filter ((o) -> o.ok)),
@@ -42,7 +49,8 @@ var bySub = good groupBy ((j) -> j.subsidiary default "NA")
 		linesFailed: sizeOf(failedItems(lineItems)),
 		headersAcknowledged: sizeOf(wb.headers filter ((h) -> h[vars.rjProps.hf.syncStatus] == "ACKNOWLEDGED")),
 		headersMarkedError: sizeOf(wb.headers filter ((h) -> h[vars.rjProps.hf.syncStatus] == "ERROR")),
-		headersFailed: sizeOf(failedItems(headerItems))
+		headersFailed: sizeOf(failedItems(headerItems)),
+		headersReversed: sizeOf(wb.headers filter ((h) -> h[vars.rjProps.hf.syncStatus] == vars.rjProps.reversedSyncStatus))
 	},
 	journals: (plan.journals filter ($$ < 200)) map ((j) -> {
 		externalId: j.externalId,
@@ -65,8 +73,37 @@ var bySub = good groupBy ((j) -> j.subsidiary default "NA")
 		problems: j.problems,
 		message: "Not sent: " ++ (j.problems joinBy ", "),
 		lines: (j.problemLines default []) filter ($$ < 5)
-	})) ++ (outcomes filter ((o) -> not o.ok) map ((o) -> { externalId: o.externalId, code: o.code, message: o.message })) ++ headerFailures ++ lineFailures,
+	})) ++ ((rev filter ((j) -> j.action == "error")) map ((j) -> {
+	externalId: j.externalId,
+	code: j.problems[0],
+	problems: j.problems,
+	message: "Reversal not sent: " ++ (j.problems joinBy ", "),
+	lines: (j.problemLines default []) filter ($$ < 5)
+})) ++ (outcomes filter ((o) -> not o.ok) map ((o) -> { externalId: o.externalId, code: o.code, message: o.message })) ++ headerFailures ++ lineFailures,
 	skipped: plan.skipped filter ($$ < 200),
+reversals: if (not revOn) null else {
+	period: if (vars.rjRevPeriod == null) null else { id: vars.rjRevPeriod.id, name: vars.rjRevPeriod.periodname, closed: vars.rjRevPeriod.closed == "T", locked: vars.rjRevPeriod.alllocked == "T" },
+	summary: rplan.summary ++ {
+		posted: sizeOf(outcomes filter ((o) -> o.ok and (rplanBy[o.externalId] != null))),
+		failed: sizeOf(outcomes filter ((o) -> (not o.ok) and (rplanBy[o.externalId] != null)))
+	},
+	journals: (rev filter ($$ < 200)) map ((j) -> {
+		externalId: j.externalId,
+		subsidiary: j.subsidiary,
+		nsProject: j.nsProject,
+		tranDate: j.tranDate,
+		action: if (okBy[j.externalId] != null) "posted-now" else if (failBy[j.externalId] != null) "failed" else j.action,
+		headers: j.headerNames,
+		headerStatus: j.headerStatus,
+		originalJournals: j.headerIds map ((hid) -> { header: revHeaderBy[hid].Name, journalId: revHeaderBy[hid][vars.rjProps.hf.nsId], journalNumber: revHeaderBy[hid][vars.rjProps.hf.nsNumber] }),
+		debitTotal: j.debitTotal,
+		creditTotal: j.creditTotal,
+		nsLines: j.nsLines,
+		problems: j.problems,
+		netsuite: if (okBy[j.externalId] != null) { id: okBy[j.externalId].id, tranId: okBy[j.externalId].tranId, tranDate: okBy[j.externalId].tranDate, postingPeriod: okBy[j.externalId].postingPeriod } else null
+	}),
+	skipped: rplan.skipped filter ($$ < 200)
+},
 	reconciliation: bySub pluck ((js, sub) -> {
 		subsidiary: sub,
 		journals: sizeOf(js),

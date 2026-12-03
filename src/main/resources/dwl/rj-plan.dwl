@@ -5,7 +5,14 @@ output application/java
 // rjGla (normalised GLA text -> {revenue, deferred}), rjPeriod, rjProps, rjRun.
 var p = vars.rjProps
 var run = vars.rjRun
-var period = vars.rjPeriod
+// mode "reversal" (vars.rjMode) plans the reversing journals of Discarded/Replaced headers: the same lines with the amounts negated, one journal per
+// header x subsidiary x project, dated in the reversal period (vars.rjRevPeriod, first day of run.reversalPeriod). Inputs are then rjRevHeaders and rjRevLines.
+var rev = (vars.rjMode default "post") == "reversal"
+var period = if (rev) vars.rjRevPeriod else vars.rjPeriod
+var inHeaders = if (rev) (vars.rjRevHeaders default []) else (vars.rjHeaders default [])
+var inLines = if (rev) (vars.rjRevLines default []) else (vars.rjLines default [])
+var sign = if (rev) -1 else 1
+var revDate = if (rev) (run.reversalPeriod ++ "-01") else ""
 fun r2(n) = round(n * 100) / 100
 fun idx(arr, field) = (arr groupBy ((x) -> x[field] as String)) mapObject ((v, k) -> { (k): v[0] })
 // ids from numeric Salesforce fields can arrive as 756224.0: drop the ".0"
@@ -14,13 +21,13 @@ fun norm(v) = lower(trim(((v default "") as String) replace /\s+/ with " "))
 fun sumOf(a) = (a reduce ((x, acc = 0) -> acc + x))
 fun uniq(a) = (a distinctBy ((x) -> x))
 
-var headersById = idx((vars.rjHeaders default []), "Id")
+var headersById = idx(inHeaders, "Id")
 // a header with no originating process (Certinia leaves it blank on ordinary recognition) is eligible
 fun isEligible(h) = isEmpty(txt(h[p.hf.process])) or (p.eligibleProcesses contains txt(h[p.hf.process]))
-var eligibleHeaders = (vars.rjHeaders default []) filter ((h) -> isEligible(h))
-var skippedHeaders = (vars.rjHeaders default []) filter ((h) -> not isEligible(h))
+var eligibleHeaders = inHeaders filter ((h) -> isEligible(h))
+var skippedHeaders = inHeaders filter ((h) -> not isEligible(h))
 var eligibleById = idx(eligibleHeaders, "Id")
-var lines = (vars.rjLines default []) filter ((l) -> eligibleById[txt(l[p.lf.header])] != null)
+var lines = inLines filter ((l) -> eligibleById[txt(l[p.lf.header])] != null)
 
 var periodProblem =
 	if (period == null) "PERIOD_NOT_FOUND"
@@ -45,7 +52,7 @@ var enriched = lines map ((l) -> do {
 	// home amount; when it is blank (single-currency orgs) the document amount stands in if the line is in the home currency
 	var homeAmt = l[p.lf.amount]
 	var amountOk = (homeAmt != null) or ((l[p.lf.amountDoc] != null) and (txt(l[p.lf.currency]) == p.homeCurrency))
-	var amount = r2((if (homeAmt != null) homeAmt else (l[p.lf.amountDoc] default 0)) as Number)
+	var amount = r2(((if (homeAmt != null) homeAmt else (l[p.lf.amountDoc] default 0)) as Number) * sign)
 	var problems = []
 		++ (if (not amountOk) ["MISSING_HOME_AMOUNT"] else [])
 		++ (if (subsidiary == null) ["UNMAPPED_COMPANY"] else [])
@@ -56,7 +63,8 @@ var enriched = lines map ((l) -> do {
 		lineId: l.Id,
 		headerId: h.Id,
 		headerName: h.Name,
-		date: txt(h[p.hf.recDate]),
+		headerStatus: txt(h[p.hf.status]),
+		date: if (rev) revDate else txt(h[p.hf.recDate]),
 		amount: amount,
 		project: projectId,
 		nsProject: nsProject,
@@ -72,7 +80,7 @@ var enriched = lines map ((l) -> do {
 	}
 })
 
-var groups = enriched groupBy ((l) -> (l.subsidiary default "NA") ++ "|" ++ l.project)
+var groups = enriched groupBy ((l) -> (l.subsidiary default "NA") ++ "|" ++ l.project ++ (if (rev) ("|" ++ l.headerId) else ""))
 
 var journals = (groups pluck ((ls, key) -> do {
 	var first = ls[0]
@@ -82,16 +90,16 @@ var journals = (groups pluck ((ls, key) -> do {
 	var pairs = ls filter ((l) -> isEmpty(l.problems)) groupBy ((l) -> l.revenue ++ "|" ++ l.deferred)
 	var nsLines = flatten(pairs pluck ((pl, pk) -> do {
 		var net = r2(sumOf(pl map ((l) -> l.amount)))
-		var rev = pl[0].revenue
+		var revAcc = pl[0].revenue
 		var def = pl[0].deferred
 		---
 		if (net == 0) []
 		else if (net > 0) [
-			{ account: rev, credit: net, role: "revenue" },
+			{ account: revAcc, credit: net, role: "revenue" },
 			{ account: def, debit: net, role: "deferred" }
 		]
 		else [
-			{ account: rev, debit: abs(net), role: "revenue" },
+			{ account: revAcc, debit: abs(net), role: "revenue" },
 			{ account: def, credit: abs(net), role: "deferred" }
 		]
 	}))
@@ -100,7 +108,8 @@ var journals = (groups pluck ((ls, key) -> do {
 	// revenue booked in NetSuite, signed like the Certinia amount: credits to revenue minus debits to revenue
 	var revenueEffect = r2(sumOf((nsLines filter ((x) -> x.role == "revenue")) map ((x) -> (x.credit default 0) - (x.debit default 0))))
 	var allProblems = problems ++ (if ((isEmpty(problems)) and (abs(debitTotal - creditTotal) > 0.005)) ["UNBALANCED_JOURNAL"] else [])
-	var ext = p.externalIdPrefix ++ "-" ++ (run.period replace "-" with "") ++ "-" ++ (first.subsidiary default "NA") ++ "-" ++ (if (isEmpty(first.nsProject)) "X" else first.nsProject) ++ "-" ++ headerNames[0]
+	var ext = if (rev) (p.externalIdPrefix ++ "-REV-" ++ headerNames[0] ++ "-" ++ (first.subsidiary default "NA") ++ "-" ++ (if (isEmpty(first.nsProject)) "X" else first.nsProject))
+		else (p.externalIdPrefix ++ "-" ++ (run.period replace "-" with "") ++ "-" ++ (first.subsidiary default "NA") ++ "-" ++ (if (isEmpty(first.nsProject)) "X" else first.nsProject) ++ "-" ++ headerNames[0])
 	---
 	{
 		externalId: ext,
@@ -110,7 +119,11 @@ var journals = (groups pluck ((ls, key) -> do {
 		practice: first.practice,
 		location: first.location,
 		tranDate: ((ls map ((l) -> l.date)) orderBy ((d) -> d))[-1],
-		memo: headerNames[0] ++ (if (sizeOf(headerNames) > 1) (" +" ++ (sizeOf(headerNames) - 1)) else "") ++ " / " ++ run.period,
+		kind: if (rev) "reversal" else "journal",
+		periodId: if (period == null) null else (period.id as String),
+		headerStatus: first.headerStatus,
+		memo: if (rev) ("Reversal of " ++ headerNames[0] ++ " (" ++ first.headerStatus ++ ") / " ++ run.reversalPeriod)
+			else (headerNames[0] ++ (if (sizeOf(headerNames) > 1) (" +" ++ (sizeOf(headerNames) - 1)) else "") ++ " / " ++ run.period),
 		headerIds: headerIds,
 		headerNames: headerNames,
 		lineIds: ls map ((l) -> l.lineId),
@@ -123,14 +136,17 @@ var journals = (groups pluck ((ls, key) -> do {
 		problems: allProblems,
 		problemLines: (ls filter ((l) -> not isEmpty(l.problems))) map ((l) -> { lineId: l.lineId, account: l.accountText, company: l.companyText, project: l.project, problems: l.problems }),
 		allLinked: isEmpty(ls filter ((l) -> not l.linked)),
-		action: if (not isEmpty(allProblems)) "error" else if (isEmpty(ls filter ((l) -> not l.linked))) "posted" else "post"
+		action: if (not isEmpty(allProblems)) "error" else if ((not rev) and isEmpty(ls filter ((l) -> not l.linked))) "posted" else "post"
 	}
 })) orderBy ((j) -> j.externalId)
 
 var subsetIds = (run.subsidiaryIds default [])
 var scoped = if (isEmpty(subsetIds)) journals else (journals filter ((j) -> subsetIds contains (j.subsidiary default "")))
 var postable = scoped filter ((j) -> j.action == "post")
-var cap = if (run.dryRun) sizeOf(postable) else (run.maxJournals default p.maxJournals)
+// reversals are planned first and count against maxJournals
+var revPosts = if (rev) 0 else sizeOf((vars.rjRevPlan.journals default []) filter ((j) -> j.action == "post"))
+var limit = (run.maxJournals default p.maxJournals) as Number
+var cap = if (run.dryRun) sizeOf(postable) else (if (rev) limit else (if (limit - revPosts < 0) 0 else (limit - revPosts)))
 var postableIds = (postable filter ($$ < cap)) map ((j) -> j.externalId)
 var finalJournals = scoped map ((j) -> if ((j.action == "post") and (not (postableIds contains j.externalId))) ((j - "action") ++ { action: "deferred" }) else j)
 
@@ -144,13 +160,14 @@ var allActions = journals map ((j) -> {
 })
 var headerLineCounts = enriched groupBy ((l) -> l.headerId)
 var noLines = eligibleHeaders filter ((h) -> headerLineCounts[h.Id] == null)
+var noLinesReason = if (rev) "NO_LINES_TO_REVERSE" else "NO_LINES"
 ---
 {
 	journals: finalJournals,
 	skipped: (skippedHeaders map ((h) -> { id: h.Id, name: h.Name, process: txt(h[p.hf.process]), reason: "PROCESS_NOT_ELIGIBLE" }))
-		++ (noLines map ((h) -> { id: h.Id, name: h.Name, process: txt(h[p.hf.process]), reason: "NO_LINES" })),
+		++ (noLines map ((h) -> { id: h.Id, name: h.Name, process: txt(h[p.hf.process]), reason: noLinesReason })),
 	summary: {
-		headers: sizeOf(vars.rjHeaders default []),
+		headers: sizeOf(inHeaders),
 		eligibleHeaders: sizeOf(eligibleHeaders),
 		lines: sizeOf(lines),
 		journals: sizeOf(finalJournals),
