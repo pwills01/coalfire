@@ -21,8 +21,12 @@ upsert and query sub-flows in `sys-certinia.xml`, and the rules in `modules/Expe
    setting sent with the run overrides it). Unknown rules hold the line with a reason code, never a guess.
 3. Resolves Resource (`Contact.Employee_ID__c`), Project (`pse__Proj__c.Legacy_Project_Id__c`, Emburse `allocations[].number`)
    and the Assignment; with `import.ownerFromResource` the Expense and Report are owned by the Resource's Salesforce user.
-4. Upserts one Certinia report per Emburse report (`Emburse_Report_ID__c`) and the Expenses on `Emburse_Line_ID__c`
-   (`<lineItemId>-<emburse.lineKeyField>`). Replays create no duplicates. Recipe `import.recipe=REOPEN_ADD_REAPPROVE`.
+4. Upserts one Certinia report per Emburse report and project (`Emburse_Report_ID__c`; Certinia allows one Project per
+   Expense Report, so a report with several projects is split, the extra projects keyed `<report id>-<project key>`) and the
+   Expenses on `Emburse_Line_ID__c` (`<lineItemId>-<emburse.lineKeyField>`). The report `Name` is
+   `<report number>-<report name>-<project key>`, for example `PR2222-Chicago Kinetic Workshop-91924` (80 characters at most).
+   Replays create no duplicates. Recipe `import.recipe=REOPEN_ADD_REAPPROVE`.
+   Personal and zero-amount expenses are excluded (`import.excludePersonal`, `import.excludeZeroAmount`).
 5. Amount and currency follow `import.currencyMode`. Mule does no FX math.
 
 Every line ends as `CREATED`, `UPDATED`, `SKIPPED_DUPLICATE`, `EXCLUDED`, `REJECTED` or `FAILED`; received = the sum of

@@ -87,6 +87,11 @@
                                         onclick={handleDryRun}
                                     ></lightning-button>
                                 </template>
+                                <!-- CRTN-234/245 2026-12-03: no report status filter any more, so a run takes longer; tell the user to wait -->
+                                <p class="slds-text-body_small slds-var-m-top_small" data-id="run-wait-note">
+                                    <lightning-icon icon-name="utility:clock" size="xx-small" alternative-text="Time" class="slds-var-m-right_xx-small"></lightning-icon>
+                                    An import can take a few minutes. Please hang tight and keep this page open.
+                                </p>
                                 <p class="slds-text-body_small slds-text-color_weak slds-var-m-top_small">
                                     Expenses that are already in Certinia are not created twice. If an amount was changed in Emburse, Certinia receives a correcting line.
                                 </p>
@@ -243,7 +248,7 @@
                             </template>
                             <template lwc:if={isPolling}>
                                 <p class="slds-text-color_weak" data-id="polling-note">
-                                    Refreshing every 15 seconds until the import finishes.
+                                    Refreshing every 15 seconds until the import finishes. This can take a few minutes, so please hang tight.
                                 </p>
                             </template>
                             <template lwc:if={isConflict}>

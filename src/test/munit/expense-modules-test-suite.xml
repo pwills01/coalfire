@@ -662,7 +662,7 @@ var ready = prepared.candidates map (c) -> { lineKey: c.lineKey, reportKey: c.re
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (test DW-MAP-07, report number, 2026-11-17) -->
 
 	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2: report key, report name, targeted run, request fields, 2026-11-24) -->
-	<munit:test name="DW-MAP-08-one-certinia-report-per-emburse-report" doc:name="DW-MAP-08 report key = Emburse report id, Name = reportName">
+	<munit:test name="DW-MAP-08-one-certinia-report-per-emburse-report" doc:name="DW-MAP-08 report key = Emburse report id, Name = PR number-reportName-project key">
 		<munit:execution>
 			<ee:transform doc:name="Map and build report records">
 				<ee:message>
@@ -691,7 +691,7 @@ var reports = [
 fun readyOf(cfg) = do {
 	var prepared = ExpenseImport::prepare(reports, cfg, { "Parking": "Miscellaneous" })
 	---
-	prepared.candidates map (c) -> { lineKey: c.lineKey, reportKey: c.reportKey, reportName: c.reportName, reportNumber: c.reportNumber, record: c.record, resourceId: "RES", projectId: "PRJ", assignmentId: "ASG" }
+	prepared.candidates map (c) -> { lineKey: c.lineKey, reportKey: c.reportKey, reportName: c.reportName, reportNumber: c.reportNumber, projectKey: c.projectKey, record: c.record, resourceId: "RES", projectId: "PRJ", assignmentId: "ASG" }
 }
 ---
 {
@@ -709,10 +709,10 @@ fun readyOf(cfg) = do {
 			<munit-tools:assert-that expression="#[payload.newKeys]" is="#[MunitTools::equalTo('PR0053897312,PR0053897312-200,PR0053897313,PR0053897314')]" doc:name="report key is the Emburse report id; only the second project of a multi-project report gets -projectKey" />
 			<munit-tools:assert-that expression="#[sizeOf(payload.newRecords)]" is="#[MunitTools::equalTo(4)]" doc:name="four Certinia reports: PR...312 spans two projects, the others one" />
 			<munit-tools:assert-that expression="#[payload.newRecords[0].Emburse_Report_ID__c]" is="#[MunitTools::equalTo('PR0053897312')]" doc:name="Emburse_Report_ID__c = report id" />
-			<munit-tools:assert-that expression="#[payload.newRecords[0].Name]" is="#[MunitTools::equalTo('Bellevue Office - October 2026')]" doc:name="Name = reportName" />
-			<munit-tools:assert-that expression="#[payload.newRecords[1].Name]" is="#[MunitTools::equalTo('Bellevue Office - October 2026')]" doc:name="split report keeps the same Name" />
-			<munit-tools:assert-that expression="#[payload.newRecords[2].Name]" is="#[MunitTools::equalTo('Trip to St. Louis')]" doc:name="reportName cleaned" />
-			<munit-tools:assert-that expression="#[payload.newRecords[3].Name]" is="#[MunitTools::equalTo('PR0053897314')]" doc:name="no reportName: the key is the Name" />
+			<munit-tools:assert-that expression="#[payload.newRecords[0].Name]" is="#[MunitTools::equalTo('PR0053897312-Bellevue Office - October 2026-100')]" doc:name="Name = PR number-reportName-project key (CRTN-234/245 2026-12-03)" />
+			<munit-tools:assert-that expression="#[payload.newRecords[1].Name]" is="#[MunitTools::equalTo('PR0053897312-Bellevue Office - October 2026-200')]" doc:name="split report: same PR number and name, its own project key" />
+			<munit-tools:assert-that expression="#[payload.newRecords[2].Name]" is="#[MunitTools::equalTo('PR0053897313-Trip to St. Louis-100')]" doc:name="reportName cleaned" />
+			<munit-tools:assert-that expression="#[payload.newRecords[3].Name]" is="#[MunitTools::equalTo('PR0053897314-100')]" doc:name="no reportName: PR number-project key, no double hyphen" />
 			<munit-tools:assert-that expression="#[payload.newRecords[0].pse__Project__c]" is="#[MunitTools::notNullValue()]" doc:name="Project on the report (Q-95, 2026-11-25: Certinia refuses a report without one)" />
 			<munit-tools:assert-that expression="#[payload.newRecords[0].pse__Assignment__c]" is="#[MunitTools::notNullValue()]" doc:name="Assignment on the report (first line's)" />
 			<munit-tools:assert-that expression="#[payload.newRecords[0].pse__Resource__c]" is="#[MunitTools::equalTo('RES')]" doc:name="Resource stays" />
@@ -720,6 +720,37 @@ fun readyOf(cfg) = do {
 			<munit-tools:assert-that expression="#[payload.oldRecords[0].Name]" is="#[MunitTools::equalTo('EMB-E1-100')]" doc:name="older model: Name = key" />
 			<munit-tools:assert-that expression="#[payload.oldRecords[0].pse__Project__c]" is="#[MunitTools::equalTo('PRJ')]" doc:name="older model: Project on the report" />
 			<munit-tools:assert-that expression="#[payload.lineKeys]" is="#[MunitTools::equalTo('L1-100,L2-200,L3-100,L4-100')]" doc:name="line key unchanged: lineItemId-allocation number" />
+		</munit:validation>
+	</munit:test>
+	<munit:test name="DW-MAP-08b-report-name-is-clipped-to-80-keeping-pr-and-project" doc:name="DW-MAP-08b long report name keeps PR number and project key">
+		<munit:execution>
+			<ee:transform doc:name="Build the Name of a report with a very long name">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { reportModel: "PER_EMBURSE_REPORT" }
+var longName = "A very long Emburse report name that goes on and on and on and on and on and on and on and on"
+var nameOf = ExpenseImport::reportDisplayName({ reportKey: "PR9", reportNumber: "PR9", reportName: longName, projectKey: "91924" }, cfg)
+---
+{
+	name: nameOf,
+	startsOk: nameOf[0 to 14] == "PR9-A very long",
+	endsOk: nameOf[-6 to -1] == "-91924",
+	noParts: ExpenseImport::reportDisplayName({ reportKey: "EMB-1", reportName: "", projectKey: null }, cfg),
+	oldModel: ExpenseImport::reportDisplayName({ reportKey: "EMB-E1-100", reportNumber: "PR9", reportName: "Trip", projectKey: "100" }, { reportModel: "OPEN_ENDED" })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.name)]" is="#[MunitTools::equalTo(80)]" doc:name="Name is 80 characters" />
+			<munit-tools:assert-that expression="#[payload.startsOk]" is="#[MunitTools::equalTo(true)]" doc:name="starts with the PR number" />
+			<munit-tools:assert-that expression="#[payload.endsOk]" is="#[MunitTools::equalTo(true)]" doc:name="ends with the project key" />
+			<munit-tools:assert-that expression="#[payload.noParts]" is="#[MunitTools::equalTo('EMB-1')]" doc:name="nothing known: the key is the Name" />
+			<munit-tools:assert-that expression="#[payload.oldModel]" is="#[MunitTools::equalTo('EMB-E1-100')]" doc:name="older model: Name = key" />
 		</munit:validation>
 	</munit:test>
 
