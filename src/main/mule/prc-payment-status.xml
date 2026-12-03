@@ -27,7 +27,7 @@
 	       5. store and return the result (GET /syncs/{runId} reads it back)
 
 	     One flow with an event source: prc-payment-status-scheduler-flow (counts 1 against the licence).
-	     The POST /syncs resource flow (api-resources.xml) calls the same sub-flow, so manual and scheduled runs are identical.
+	     The POST /syncs route (modules/RouteTable.dwl) calls the same sub-flow, so manual and scheduled runs are identical.
 	     No watermark: the run compares NetSuite with Certinia and writes only differences, so it is idempotent and also
 	     catches deleted or unapplied payments.
 	     ===================================================================== -->

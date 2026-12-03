@@ -28,7 +28,7 @@
 	       6. store and return the result (GET /syncs/{runId} reads it back)
 
 	     One flow with an event source: prc-fx-rates-scheduler-flow (counts 1 against the licence).
-	     The POST /syncs resource flow (api-resources.xml) calls the same sub-flow, so manual and scheduled runs are identical.
+	     The POST /syncs route (modules/RouteTable.dwl) calls the same sub-flow, so manual and scheduled runs are identical.
 	     ===================================================================== -->
 
 	<flow name="prc-fx-rates-scheduler-flow" initialState="${fx.sync.scheduler.initialState}" doc:name="prc-fx-rates-scheduler-flow">

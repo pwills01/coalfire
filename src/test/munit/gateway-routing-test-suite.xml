@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+	xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- Gateway table-driven dispatch: modules/RouteTable.dwl (path and method resolution) and
+	     dwl/gateway-validate-body.dwl (content type, JSON syntax, required and unknown fields).
+	     No Salesforce, NetSuite or listener connection needed. -->
+
+	<munit:config name="gateway-routing-test-suite.xml" />
+
+	<!-- helper: runs the body validation script the way api-gateway-flow does and returns its result as the payload -->
+	<sub-flow name="gateway-test-validate-helper">
+		<ee:transform doc:name="Validate request body">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="bodyError" resource="dwl/gateway-validate-body.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<set-payload value="#[vars.bodyError]" />
+	</sub-flow>
+
+	<!-- ============================ route resolution ============================ -->
+
+	<munit:test name="gateway-resolve-routes-test" doc:name="Route resolution">
+		<munit:execution>
+			<ee:transform doc:name="Resolve">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::RouteTable
+output application/java
+---
+{
+	getRun:      RouteTable::resolve("prc-fx-rates", "GET", "/prc-fx-rates/api/v1/syncs/run-1"),
+	postStart:   RouteTable::resolve("prc-fx-rates", "POST", "/prc-fx-rates/api/v1/syncs"),
+	trailing:    RouteTable::resolve("prc-fx-rates", "POST", "/prc-fx-rates/api/v1/syncs/"),
+	sameShape:   RouteTable::resolve("prc-payment-status", "GET", "/prc-payment-status/api/v1/syncs/run-2"),
+	wrongMethod: RouteTable::resolve("prc-fx-rates", "DELETE", "/prc-fx-rates/api/v1/syncs/run-1"),
+	postOnRun:   RouteTable::resolve("prc-fx-rates", "POST", "/prc-fx-rates/api/v1/syncs/run-1"),
+	unknownPath: RouteTable::resolve("prc-fx-rates", "GET", "/prc-fx-rates/api/v1/nope"),
+	tooDeep:     RouteTable::resolve("prc-fx-rates", "GET", "/prc-fx-rates/api/v1/syncs/run-1/extra"),
+	health:      RouteTable::resolve("prc-invoice-to-ledger", "GET", "/prc-invoice-to-ledger/api/v1/health"),
+	noHealthElsewhere: RouteTable::resolve("prc-fx-rates", "GET", "/prc-fx-rates/api/v1/health"),
+	sharedGet:   RouteTable::resolve("prc-expense-import", "GET", "/prc-expense-import/api/v1/expense-imports/run-3"),
+	feedGet:     RouteTable::resolve("prc-project-feed", "GET", "/prc-project-feed/api/v1/feed-runs/run-4"),
+	rootOnly:    RouteTable::resolve("prc-fx-rates", "GET", "/prc-fx-rates/api/v1"),
+	uniqueKeys:  sizeOf(RouteTable::table) == sizeOf(RouteTable::table distinctBy ($.api ++ " " ++ $.method ++ " " ++ $.path))
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.getRun.route.op]" is="#[MunitTools::equalTo('fx.sync.get')]" message="GET run op" />
+			<munit-tools:assert-that expression="#[payload.getRun.id]" is="#[MunitTools::equalTo('run-1')]" message="runId captured" />
+			<munit-tools:assert-that expression="#[payload.getRun.route.flow]" is="#[MunitTools::equalTo('prc-fx-rates-get-subflow')]" message="GET run flow" />
+			<munit-tools:assert-that expression="#[payload.postStart.route.op]" is="#[MunitTools::equalTo('fx.sync.start')]" message="POST start op" />
+			<munit-tools:assert-that expression="#[payload.postStart.id]" is="#[MunitTools::nullValue()]" message="no id on collection POST" />
+			<munit-tools:assert-that expression="#[payload.trailing.route.op]" is="#[MunitTools::equalTo('fx.sync.start')]" message="trailing slash tolerated" />
+			<munit-tools:assert-that expression="#[payload.sameShape.route.op]" is="#[MunitTools::equalTo('ps.sync.get')]" message="same path under another api resolves to its own op" />
+			<munit-tools:assert-that expression="#[payload.wrongMethod.error]" is="#[MunitTools::equalTo('METHOD_NOT_ALLOWED')]" message="wrong method" />
+			<munit-tools:assert-that expression="#[payload.wrongMethod.allow]" is="#[MunitTools::equalTo(['GET'])]" message="allowed methods" />
+			<munit-tools:assert-that expression="#[payload.postOnRun.error]" is="#[MunitTools::equalTo('METHOD_NOT_ALLOWED')]" message="POST on a run path" />
+			<munit-tools:assert-that expression="#[payload.unknownPath.error]" is="#[MunitTools::equalTo('NOT_FOUND')]" message="unknown path" />
+			<munit-tools:assert-that expression="#[payload.tooDeep.error]" is="#[MunitTools::equalTo('NOT_FOUND')]" message="extra segment" />
+			<munit-tools:assert-that expression="#[payload.health.route.flow]" is="#[MunitTools::equalTo('common-health-subflow')]" message="health" />
+			<munit-tools:assert-that expression="#[payload.noHealthElsewhere.error]" is="#[MunitTools::equalTo('NOT_FOUND')]" message="health exists only under prc-invoice-to-ledger" />
+			<munit-tools:assert-that expression="#[payload.sharedGet.route.flow]" is="#[MunitTools::equalTo('prc-get-export-run-subflow')]" message="expense get reuses the shared run reader" />
+			<munit-tools:assert-that expression="#[payload.feedGet.route.op]" is="#[MunitTools::equalTo('feed.get')]" message="feed get" />
+			<munit-tools:assert-that expression="#[payload.rootOnly.error]" is="#[MunitTools::equalTo('NOT_FOUND')]" message="no resource segment" />
+			<munit-tools:assert-that expression="#[payload.uniqueKeys]" is="#[MunitTools::equalTo(true)]" message="api+method+path unique in the table" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- ============================ body validation ============================ -->
+
+	<munit:test name="gateway-body-required-missing-test" doc:name="Required body missing">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value="#[null]" />
+				<munit:attributes value="#[{ headers: {} }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'required' } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.'type']" is="#[MunitTools::equalTo('BAD_REQUEST')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-optional-missing-test" doc:name="Optional body missing is fine">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value="#[null]" />
+				<munit:attributes value="#[{ headers: {} }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'optional' } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload]" is="#[MunitTools::nullValue()]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-get-no-check-test" doc:name="GET skips body checks">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value="#[null]" />
+				<munit:attributes value="#[{ headers: {} }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: null } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload]" is="#[MunitTools::nullValue()]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-wrong-content-type-test" doc:name="Wrong content type is 415">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value="trigger=MANUAL" mediaType="text/plain" />
+				<munit:attributes value="#[{ headers: { 'content-type': 'text/plain', 'content-length': '14' } }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'required' } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.'type']" is="#[MunitTools::equalTo('UNSUPPORTED_MEDIA_TYPE')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-malformed-json-test" doc:name="Malformed JSON is 400">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value='{"trigger":' mediaType="application/json" />
+				<munit:attributes value="#[{ headers: { 'content-type': 'application/json', 'content-length': '11' } }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'required' } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.'type']" is="#[MunitTools::equalTo('BAD_REQUEST')]" />
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::containsString('not valid JSON')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-not-object-test" doc:name="JSON array is 400">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value="[1,2]" mediaType="application/json" />
+				<munit:attributes value="#[{ headers: { 'content-type': 'application/json', 'content-length': '5' } }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'required' } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::containsString('must be a JSON object')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-missing-field-test" doc:name="Missing required field is 400">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value='{"trigger":"MANUAL"}' mediaType="application/json" />
+				<munit:attributes value="#[{ headers: { 'content-type': 'application/json; charset=utf-8', 'content-length': '20' } }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'required', required: ['trigger', 'documentType'] } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.'type']" is="#[MunitTools::equalTo('BAD_REQUEST')]" />
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::equalTo('Missing required field(s): documentType')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-unknown-field-test" doc:name="Unknown field is 400 when the spec is closed">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value='{"dryRun":true,"foo":1}' mediaType="application/json" />
+				<munit:attributes value="#[{ headers: { 'content-type': 'application/json', 'content-length': '23' } }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'required', allowed: ['dryRun', 'mode'] } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.message]" is="#[MunitTools::equalTo('Unknown field(s): foo')]" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="gateway-body-valid-test" doc:name="Valid body passes">
+		<munit:behavior>
+			<munit:set-event>
+				<munit:payload value='{"trigger":"MANUAL","documentType":"INVOICE","extra":1}' mediaType="application/json" />
+				<munit:attributes value="#[{ headers: { 'content-type': 'application/json', 'content-length': '55' } }]" />
+				<munit:variables>
+					<munit:variable key="routeLookup" value="#[{ route: { body: 'required', required: ['trigger', 'documentType'] } }]" />
+				</munit:variables>
+			</munit:set-event>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="gateway-test-validate-helper" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload]" is="#[MunitTools::nullValue()]" message="extra fields are allowed when the spec is open" />
+		</munit:validation>
+	</munit:test>
+</mule>
