@@ -1,0 +1,8 @@
+# Line endings: the repo stores LF. Mac and Windows checkouts both work; autocrlf is no longer needed.
+* text=auto eol=lf
+
+# Keep as they are (data exports and binaries)
+*.csv -text
+*.xlsx binary
+*.zip binary
+*.jar binary
