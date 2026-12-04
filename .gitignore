@@ -4,3 +4,5 @@ target/
 .project
 .settings/
 .DS_Store
+# DataWeave playground folders created by Anypoint Code Builder / Studio (Playground/inputs/payload.json)
+src/test/resources/embedded-dw_*/
