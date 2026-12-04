@@ -349,9 +349,11 @@ emburse:
   # HTTP request timeout in milliseconds
   timeoutMs: "30000"
   # Sent as header x-api-key. Encrypted: ![ciphertext], read as ${secure::emburse.apiKey}
-  apiKey: "![lAWvFEY1HQY0DwMh8oVxy0r+p9df3uLgnNAeFtGX+slo/TKHnzlMz1T+zoyWpbc4tFpB8prmuEI4k31UZKk4wA==]"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (re-encrypted with the UAT secure.key, 2026-12-04)
+  apiKey: "![+Lv+KMAhbHLdNoLrDyg2/mDXEIjH3uk+VqODHtNE6J022JEwv8G1UgDmfcsjMyWtQOIBYF9HTMw7iSNcRyfTEw==]"
   # Sent as header customer-code. Encrypted: ![ciphertext], read as ${secure::emburse.customerCode}
-  customerCode: "![mfrBbPV4k7beXNwrOZ2Zkqt0GIySbEdQpmY6iBjbR5I=]"
+  customerCode: "![93z8mARSMikAnP5siAtzAkrpQ02YE2mMC52nSP/Ppwo=]"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
   # Line status QUERY filter for /v3/expense-reports/{id}/line-items. Per the SDD ("approved expenses") and the
   # swagger filter enum: Approved. Verified in QA on 2026-11-13: both lineItemStatus=Approved and
   # lineItemStatus=Approved%20For%20Payment return the same line, whose response field lineItemStatus is "Approved".
