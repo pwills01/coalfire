@@ -1,0 +1,646 @@
+# TEST ONLY (src/test/resources): copy of dev.config.yaml with every encrypted ![...] value replaced by a plain placeholder,
+# so the end-to-end MUnit suites can start the whole app without the real secure.key. Select it with -Dmule.env=local:
+#   mvn test -Dmule.env=local -Dsecure.key=0123456789abcdef
+# Never deployed: src/test/resources is not packaged into the application.
+# One file per environment: dev.config.yaml / qa.config.yaml / prod.config.yaml (selected by mule.env).
+# Plain values are read as ${key}. Credentials are stored encrypted as ![ciphertext] and read as ${secure::key}.
+# Encrypt with the Secure Properties Tool (AES, CBC, random IVs); algorithm and mode must match global-config.xml:
+#   java -cp secure-properties-tool.jar com.mulesoft.tools.SecurePropertiesTool string encrypt AES CBC <16-or-32-char-key> "<value>" --use-random-iv
+#   (check the flag names against your tool version)
+# The values marked ENCRYPT_ME are plain-text placeholders that work locally only. Replace each with ![ciphertext].
+# The key (runtime property secure.key) is never committed and differs per environment.
+
+apim:
+  sharedSecret: "test-placeholder"
+
+http:
+  listener:
+    host: "0.0.0.0"
+    port: "8081"
+
+# ---------------------------------------------------------------------------
+# Salesforce / Certinia
+# ---------------------------------------------------------------------------
+certinia:
+  oauth:
+    # TODO: coalfire-staging My Domain, e.g. https://<mydomain>--staging.sandbox.my.salesforce.com/services/oauth2/token
+    tokenUrl: "https://coalfire--staging.sandbox.my.salesforce.com/services/oauth2/token"
+    # Salesforce Connected App (Client Credentials flow) in the Certinia org.
+    clientId: "3MVG9_kYmCjo4BGdIjRGoSGfP.kXBCUE8wwkOSNWq06pf0y4a8VF5WuYlC2_QQQi5gepWvXMdASiNW1f5w_lH"     # identifier, plain text
+    clientSecret: "test-placeholder"
+  # Write-back fields flagged x-gap in sys-certinia-api.oas.yaml (not in the org yet).
+  # Verified against coalfire-staging 2026-11-09: same API names exist on invoice and credit note (lineTaxAmount__c on both line objects).
+  # Leave blank to skip that field on write-back.
+  field:
+    syncStatus: "syncStatus__c"
+    lastSyncTime: "lastSyncTime__c"
+    lastError: "lastError__c"
+    avalaraTaxTotal: "avalaraTaxTotal__c"
+    lineTaxAmount: "lineTaxAmount__c"
+    # Project / class source for each export line (line -> ffpsai__BillingEventItem__r.pse__Project__r -> pse__Practice__r).
+    # API names on pse__Practice__c / pse__Proj__c. Blank = not queried, so a field the org does not have yet cannot break the query.
+    # practiceClassId: NetSuite class internal id on the Practice (new field on pse__Practice__c, Text 18, created 2026-11-25; the 125 values are being loaded).
+    practiceClassId: "NetSuite_Class_ID__c"
+    # Relationship from an export line to the Practice behind its own Dimension 2 (Certinia PSA sets Dimension 2 = Practice; the Dimension 2
+    # object has a ffpsai__Practice__c lookup). The class is read from there first, then from the project Practice above.
+    # Blank = the line dimension is not read. Staging has no Dimension 2 records yet, so the project Practice always applies there.
+    lineDimensionPracticeRel: "c2g__Dimension2__r.ffpsai__Practice__r"
+    projectNetsuiteId: "NetSuite_Project_ID__c"
+    # Optional customer PO held per project (no such field exists in staging yet). Blank = the invoice PO is the only source.
+    projectPurchaseOrder: ""
+    # pse__Proj__c field holding the opportunity product line id (fallback for the line opportunity product when the invoice
+    # line's own c2g__OpportunityProduct__c is empty, which it is in staging). Staging field: Salesforce_Opportunity_Product_Line_ID__c.
+    # Blank = not queried.
+    projectOpportunityProductId: "Salesforce_Opportunity_Product_Line_ID__c"
+    # Project sync (docs/project-sync-design.md). pse__Proj__c fields: SPP/OpenAir id (-> job custentity_cfs_oaid) and customer PO.
+    # Blank = not read, not sent.
+    projectLegacyId: "Legacy_Project_Id__c"
+    projectCustomerPo: "Customer_PO__c"
+    # Ship-to address on each export line (docs/ship-to-address-design.md): the invoice line's compound address, read as
+    # <prefix>Street__s, City__s, StateCode__s, PostalCode__s, CountryCode__s. Credit note lines read the credited invoice line's.
+    # Blank = not read, so no ship-to is sent or warned about.
+    lineAddressPrefix: "Address__"
+    # The real Avalara tax on each Certinia line: this is what the Certinia invoice total, tax total and the customer
+    # document use. Both line objects have these (staging 2026-11-20). Blank = not written.
+    lineTaxValue: "c2g__TaxValue1__c"
+    lineTaxCode: "c2g__TaxCode1__c"
+    # Invoice lines only (credit note lines do not have them): set to false in the same update so Certinia keeps the
+    # Avalara value instead of recalculating from the code's rate. Comma separated; only used when lineTaxValue is set.
+    lineTaxHoldFlags: "c2g__CalculateTaxValue1FromRate__c,c2g__DeriveTaxRate1FromCode__c"
+  # Id of the Avalara c2g__codaTaxCode__c record written to lineTaxCode. Blank = the code is not written.
+  # Staging: "AVATAX" (created 2026-11-20). Create one per company in prod and put its Id here.
+  taxCodeId: "aFOiW000000001dWAA"
+  # NetSuite write-back fields on the CREDIT NOTE object. The invoice ones are named in the OAS
+  # (NetSuite_Sales_Invoice_ID__c etc.); the credit note equivalents are not confirmed. Blank = skipped.
+  creditNote:
+    field:
+      netsuiteId: "NetSuite_Credit_Note_ID__c"
+      netsuiteNumber: "NetSuite_Credit_Note_Number__c"
+      netsuiteTotal: "NetSuite_Credit_Note_Total__c"
+  # Child relationship names for the line sub-queries. Unverified: confirm with describe-sobject.
+  relationship:
+    invoiceLines: "c2g__InvoiceLineItems__r"
+    creditNoteLines: "c2g__CreditNoteLineItems__r"
+
+# ---------------------------------------------------------------------------
+# NetSuite (SuiteTalk REST)
+# ---------------------------------------------------------------------------
+netsuite:
+  host: "1094088-sb1.suitetalk.api.netsuite.com"
+  restBasePath: "/services/rest/record/v1"
+  # Saving a record can run NetSuite scripts (Avalara tax, SPP) and take over a minute, so wait up to 3 minutes.
+  responseTimeoutMs: "180000"
+  tokenPath: "/services/rest/auth/oauth2/v1/token"
+  oauth:
+    # NetSuite Integration record "Mulesoft Integration", OAuth 2.0 Client Credentials (M2M).
+    # The assertion is signed with the private key of the certificate uploaded under
+    # Setup > Integration > OAuth 2.0 Client Credentials (M2M) Setup. No client secret or refresh token.
+    clientId: "71870770de49580a3c2780a293c533cabc1a04a1c5b23bb4da0d08d4e1c90004"     # identifier, plain text
+    certificateId: "KiOm_yGyPyygOaGbptTUBxisbjcbWqxtgBdLsio4Ymk"   # plain text; the "Certificate ID" NetSuite shows after mapping; sent as JWT kid
+    privateKey: "test-placeholder"          # unencrypted PKCS#8, base64
+    scope: "rest_webservices"
+    signingAlgorithm: "PS256"                              # PS256 | RS256 | ES256; must match the certificate's key type
+  defaults:
+    # Form per record type. Only controls the NetSuite record (fields, required, numbering): the NS copies are not
+    # sent to clients (SPP layouts / Conga do that); Cash Apps just apply payments to them. Blank = not sent, so
+    # NetSuite uses the integration role's preferred form.
+    # Per Coalfire finance: SPP invoices default to "CFS US T&M Invoice Multi Ship" (150) and credit memos to
+    # "CFS Credit Memo". 150 is multi-ship: if a sandbox upsert fails on ship-to fields, fall back to a simpler form.
+    customForm:
+      invoice: "150"
+      creditMemo: "128"      # "CFS Credit Memo" (confirmed on a sandbox credit memo)
+    location: "21"           # "Ops Admin : Ops Admin" (as on sample invoice 4478044)
+    class: ""                # blank = not sent. Sample line used class 428 (Legion AI - Pro Services); no Certinia source decided yet
+    taxCode: "418"           # AVATAX
+  # Internal ids of NetSuite currencies. Placeholders, verify in the sandbox.
+  currency:
+    USD: "1"
+    GBP: "2"
+    EUR: "4"
+  # false = every document uses netsuite.defaults.customForm. true = pick the form by subsidiary from mappings/subsidiary-form.json
+  # (production setting; retest in the sandbox first).
+  formBySubsidiary:
+    enabled: "true"
+  # NetSuite project (job) created by prc-project-sync. Field names are job custentity ids (blank = not sent); status ids are
+  # jobstatus ids: 1 Closed, 2 In Progress, 3 Not Awarded, 4 Pending, 5 Awarded.
+  job:
+    customForm: "105"                       # DCAA Project Form (Billing) - Updated, the form of the SPP-created jobs
+    field:
+      legacyId: "custentity_cfs_oaid"       # OpenAir Internal ID (pse__Proj__c.Legacy_Project_Id__c)
+      customerPo: "custentity_cfs_customerponum"
+    status:
+      completed: "1"
+      inProgress: "2"                       # In Progress and Active
+      planned: "5"                          # Planned: Awarded (5). Eddie Koman 25 Nov 2026: create the job once the contract is signed (Planned); Awarded first instinct, stages not used in NS so far
+  project:
+    # true = send the header Project (job) when every line has the same NetSuite project id. NetSuite rejects a job that
+    # does not belong to the invoice customer, so leave false until a sandbox invoice has been saved with it.
+    header: "false"
+    # true = a document whose project has no NetSuite id (header Project__c, or lines without a NetSuite project when the header
+    # has none) is rejected with 422 MISSING_PROJECT_MAPPING, also on a dry run. false = exported without it, warning in the run result.
+    required: "false"
+  shipTo:
+    # true = send each line's complete PO ship-to address in the netsuite.field.lineShip* columns and warn when it is missing or
+    # incomplete. false = send nothing (NetSuite then uses the customer's default shipping address); the warnings follow
+    # certinia.field.lineAddressPrefix (blank = line addresses are not read, so no warnings).
+    enabled: "true"
+  po:
+    # true = a line with no project PO carries the invoice's Purchase_Order_Number__c in netsuite.field.linePurchaseOrder.
+    # Needs that custom column to exist in the account (blank field name = nothing sent).
+    lineFallbackToHeader: "false"
+  avalara:
+    # custbody_avalara_status text (customlist_ava_statuslist) that means Avalara calculated the tax. Any other value
+    # rejects the document before tax is written to Certinia. Blank = not checked. Only "Processed" (id 2) is confirmed;
+    # list the other values in the sandbox and revisit.
+    okStatus: "Processed"
+  field:
+    # Service Order # body field. Neither production nor the sandbox has custbody_cfs_sosrvordernum (checked 2026-11-19/20); both have custbodycustbody_inv_sonum.
+    serviceOrder: "custbodycustbody_inv_sonum"
+    # NetSuite custom column ids sent on each line. Blank = not sent. Production has none of these three (checked 2026-11-19):
+    # create custcol_certinia_line_id there (needed to trace lines) and leave the other two blank unless they are created too.
+    lineExternalId: "custcol_certinia_line_id"
+    linePurchaseOrder: "custcol_spp_po"
+    # NetSuite custom column that carries the line's project (NetSuite job internal id). Blank = not sent. Unverified: invoices
+    # have a header Project (job) but no standard line project; confirm the column in the account before naming it.
+    lineProject: ""
+    # Text field on the invoice / credit memo body for the Salesforce Opportunity Id (c2g__Opportunity__c), and text column on each
+    # line for the opportunity product id. Blank = not sent. Names still needed (search metadata-catalog/invoice for "opportunity").
+    headerOpportunity: ""
+    lineOpportunityProduct: ""
+    # More text fields to create on the NetSuite invoice / credit memo (names still needed from Ted; blank = not sent):
+    # opportunity name, Certinia billing event number (header), billing event item number and milestone name (each line).
+    headerOpportunityName: ""
+    headerBillingEvent: ""
+    lineBillingEventItem: ""
+    lineMilestone: ""
+    lineAvalaraItem: "custcol_ava_item"
+    lineAvalaraUdf1: "custcol_ava_udf1"
+    # Line ship-to columns (legacy OpenAir "OA Project Address" columns; sandbox 2026-11-28: sending only these makes NetSuite
+    # create a custom line address that Avalara taxes). Blank = that part is not sent. Confirm they exist in production.
+    lineShipAddr1: "custcol_pro_addr1"
+    lineShipAddr2: "custcol_pro_addr2"
+    lineShipCity: "custcol_pro_city"
+    lineShipState: "custcol_pro_state"
+    lineShipZip: "custcol_pro_zip"
+    lineShipCountry: "custcol_pro_country"
+    # Customer custom field holding the Salesforce Account Id (5,503 sandbox customers carry it). Used to find the customer.
+    customerSalesforceId: "custentity_oa_sfa_id"
+
+# ---------------------------------------------------------------------------
+# Workday skills (rows posted by the Coalfire middleware; Mule does not call Workday)
+# ---------------------------------------------------------------------------
+workday:
+  skills:
+    # Workday rating (2-5) -> pse__Skill_Certification_Rating__c.pse__Rating__c picklist label.
+    # Same-number map (Workday 2-5 -> Certinia 2-5). Proposed 2026-11-11, pending practice-lead confirmation (open item 8).
+    # Values verified against the coalfire-staging picklist. Workday 0 and 1 are not synced.
+    # A blank entry sends that rating to the exception report.
+    rating:
+      w2: "2 - Some Familiarity"
+      w3: "3 - Comfortable"
+      w4: "4 - Strong"
+      w5: "5 - Expert"
+    approvalStatus: ""        # pse__Approval_Status__c value to write (open item 11). Blank = not sent.
+    allowUpdate: "true"      # true = overwrite the rating on an existing resource+skill row (open item 10)
+
+# ---------------------------------------------------------------------------
+# Certinia project to NetSuite project sync (prc-project-sync)
+# ---------------------------------------------------------------------------
+pj:
+  # pse__Stage__c values that make a billable project eligible when the request names no projectIds
+  stages: "Planned,In Progress,Active"
+
+# ---------------------------------------------------------------------------
+# Process API
+# ---------------------------------------------------------------------------
+prc:
+  maxDocumentsDefault: "50"
+  documentLockMinutes: "15"
+
+# ---------------------------------------------------------------------------
+# FX rate sync: NetSuite currencyrate (Xignite) -> Certinia c2g__codaExchangeRate__c
+# (design: docs/fx-rate-sync-design.md, contract: api/prc-fx-rates.oas.yaml)
+# ---------------------------------------------------------------------------
+fx:
+  sync:
+    cron: "0 0 6 * * ?"               # Quartz cron (seconds first): every day at 06:00 in timeZone
+    timeZone: "UTC"
+    scheduler:
+      initialState: "stopped"              # started | stopped. stopped = the scheduler flow does not run; POST /prc-fx-rates/api/v1/syncs still works
+      dryRun: "true"                  # the scheduled run only reads and reports until this is "false"
+    initialLookbackDays: "7"          # first run (no watermark): rates effective in the last N days
+    maxRows: "1000"                   # NetSuite page size (max 1000); a larger backlog is taken over the next runs
+  netsuite:
+    # NetSuite currency internal id = ISO code. Only these currencies are synced. USD=1, GBP=2, EUR=4 confirmed in the sandbox.
+    currencies: "1=USD,2=GBP,4=EUR"
+  rate:
+    invert: "true"                    # NetSuite = home units per 1 foreign unit; Certinia = foreign units per 1 home unit
+    scale: "1000000"                  # rounding: 1000000 = 6 decimal places
+  externalIdPrefix: "NS"              # c2g__ExternalId__c = <prefix>-<accounting currency id>-<yyyymmdd> (max 32 characters)
+  certinia:
+    rate:
+      object: "c2g__codaExchangeRate__c"
+      field:
+        rate: "c2g__Rate__c"
+        startDate: "c2g__StartDate__c"
+        externalId: "c2g__ExternalId__c"
+        accountingCurrency: "c2g__ExchangeRateCurrency__c"
+        company: "c2g__OwnerCompany__c"
+    currency:
+      object: "c2g__codaAccountingCurrency__c"
+      field:
+        name: "Name"
+        company: "c2g__OwnerCompany__c"
+        home: "c2g__Home__c"
+      companyRelationship: "c2g__OwnerCompany__r"
+ps:
+  sync:
+    cron: "0 0 * * * ?"               # Quartz cron (seconds first): every hour on the hour in timeZone
+    timeZone: "UTC"
+    scheduler:
+      initialState: "stopped"              # started | stopped. stopped = the scheduler flow does not run; POST /prc-payment-status/api/v1/syncs still works
+      dryRun: "true"                  # the scheduled run only reads and reports until this is "false"
+    recheckDays: "7"                  # a Paid In Full invoice is rechecked while it changed within the last N days (mode FULL checks all)
+    chunkSize: "100"                  # invoices per NetSuite query
+    maxInvoices: "2000"               # a run with more candidates stops with 422 TOO_MANY_CANDIDATES
+  netsuite:
+    statusLabels: "A=Open,B=Paid In Full"   # NetSuite invoice status code -> text stored in Certinia; other codes pass through
+    paidLabel: "Paid In Full"
+    cashTypes: "CustPymt,DepAppl"           # applied transaction types counted as cash
+    creditTypes: "CustCred"                 # counted as credits applied
+  certinia:
+    invoice:
+      object: "c2g__codaInvoice__c"
+      field:
+        nsId: "NetSuite_Sales_Invoice_ID__c"
+        status: "NetSuite_Sales_Invoice_Payment_Status__c"
+        outstanding: "NetSuite_Sales_Invoice_Outstanding__c"
+        cash: "NetSuite_Cash_Paid__c"
+        credits: "NetSuite_Credits_Applied__c"
+        lastDate: "NetSuite_Last_Payment_Date__c"
+        lastNumber: "NetSuite_Last_Payment_Number__c"
+
+rj:
+  run:
+    maxJournals: "200"                # a live call posts at most this many journals (request maxJournals overrides); the rest are deferred
+    maxLines: "60000"                 # more recognition lines than this stops the run with 422 TOO_MANY_CANDIDATES (a legacy-sized month is about 53,000)
+  eligible:
+    status: "Committed"
+    processes: "Revenue Recognition"  # comma separated ffrr__OriginatingProcess__c values that are posted; a blank process (the usual case in staging) is posted too; others are listed as skipped
+    accountType: "Income Statement"   # only these lines are used: Certinia writes an equal and opposite Balance Sheet line for each
+  ns:
+    customForm: "118"                 # custom journal form used by the legacy feed (sandbox); blank = the integration role's preferred form
+    approved: "true"                  # journals post immediately; the dry run is reviewed before each live month
+    homeCurrency: "USD"               # currency of the document amount that stands in for a blank home amount
+    defaultLocation: "21"             # used when the project has no NS_Cost_Center_ID__c ("Ops Admin" in every legacy journal)
+    externalIdPrefix: "CRJ"           # external id = CRJ-<yyyymm>-<subsidiary>-<NetSuite project>-<lowest header name>
+    journalUrl: "https://1094088-sb1.app.netsuite.com/app/accounting/transactions/journal.nl?id={id}"   # stored on each posted line; {id} = journal internal id
+  certinia:
+    header:
+      object: "ffrr__RevenueRecognitionTransaction__c"
+      field:
+        recognizedDate: "ffrr__RecognizedDate__c"
+        process: "ffrr__OriginatingProcess__c"
+        status: "ffrr__Status__c"
+        syncStatus: "syncStatus__c"
+        lastSyncTime: "lastSyncTime__c"
+        lastError: "lastError__c"
+        nsJournalId: "NetSuite_Journal_ID__c"
+        nsJournalNumber: "NetSuite_Journal_Number__c"
+        nsJournalDate: "NetSuite_Journal_Date__c"
+        nsPeriod: "NetSuite_Period__c"
+    line:
+      object: "ffrr__RevenueRecognitionTransactionLine__c"
+      field:
+        header: "ffrr__RevenueRecognitionMaster__c"   # lookup to the recognition transaction (verified on staging 26 Nov 2026)
+        accountType: "ffrr__AccountType__c"
+        milestoneRelationship: "Milestone__r"          # milestone lines have no Project__c: the project comes from the milestone
+        milestoneProject: "pse__Project__c"
+        account: "ffrr__Account__c"
+        company: "ffrr__Company__c"
+        amount: "ffrr__AmountRecognizedHome__c"   # home currency; blank on single-currency lines in staging
+        amountDocument: "ffrr__AmountRecognized__c"   # used when the home amount is blank and the line currency is rj.ns.homeCurrency
+        currency: "CurrencyIsoCode"
+        project: "Project__c"
+        link: "NetSuite_Journal_Link__c"          # blank = lines are not marked, and maxJournals cannot skip posted journals
+    project:
+      object: "pse__Proj__c"
+      field:
+        nsId: "NetSuite_Project_ID__c"
+        practiceRelationship: "pse__Practice__r"   # class = the project's practice, field below (same as the invoice export)
+        practiceClass: "NetSuite_Class_ID__c"
+        practice: "NS_Practice_ID__c"             # fallback when the practice has no class id
+        costCenter: "NS_Cost_Center_ID__c"
+        companyRelationship: "pse__Company__r"     # fallback for the subsidiary when the line has no company text: the project's company, matched by name
+        companyName: "Name"
+    company:
+      object: "c2g__codaCompany__c"
+
+# start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
+# ---------------------------------------------------------------------------
+# Emburse (Chrome River) - source of approved expense lines (read only, GET)
+# ---------------------------------------------------------------------------
+emburse:
+  # Emburse QA service host only; the API version (/v1, /v3) is part of each request path.
+  # Production key does not work on the QA host and vice versa. Change per environment file.
+  baseUrl: "https://qa-service.chromeriver.com"
+  # HTTP request timeout in milliseconds
+  timeoutMs: "30000"
+  # Sent as header x-api-key. Encrypted: ![ciphertext], read as ${secure::emburse.apiKey}
+  apiKey: "test-placeholder"
+  # Sent as header customer-code. Encrypted: ![ciphertext], read as ${secure::emburse.customerCode}
+  customerCode: "test-placeholder"
+  # Line status QUERY filter for /v3/expense-reports/{id}/line-items. Per the SDD ("approved expenses") and the
+  # swagger filter enum: Approved. Verified in QA on 2026-11-13: both lineItemStatus=Approved and
+  # lineItemStatus=Approved%20For%20Payment return the same line, whose response field lineItemStatus is "Approved".
+  # Other filter values: Draft, Pending Approval, Returned, Exported, Paid. Change here if Coalfire decides otherwise.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # Blank = no status filter on the line-items call. The swagger filter enum has no "Partially Paid" and Trent Reese (2026-11-05) selects
+  # Exported, Paid and Partially Paid, so the status list is applied in the code (importLineStatuses below). Was "Approved" before 2026-11-17.
+  lineStatus: ""
+  # Date filter of the report list: submitDate (proven in QA) or exportDate (in the swagger, Trent selects by exportDate; prove in QA first).
+  reportDateFilter: "submitDate"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
+  # Report date filters, one scan pass each: submitDate (whole look-back window) and exportDate (only exportDateLookbackDays, catches a report submitted long ago and exported recently).
+  # A report found by both passes is read once. Use "submitDate" alone to switch the exportDate pass off. Prove exportDate in QA (probe script) before the real run.
+  # Latest decision 2026-12-02: submitDate only (the exportDate pass is off). Was "submitDate,exportDate".
+  reportDateFilters: "submitDate"
+  # Days each pass looks back. The run's lookbackDays (Salesforce setting Lookback Days, 90) is the ceiling for both. Blank = submitDate uses the run's lookbackDays, exportDate uses 7.
+  submitDateLookbackDays: "90"
+  exportDateLookbackDays: "7"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27)
+  # true: a run narrowed to report owners (employeeIds) asks Emburse for each owner's reports (ownerUniqueId, no date, proven in QA 2026-11-27)
+  # and applies the submitDate look-back afterwards, instead of reading every report of every day. false: the day scan as before.
+  ownerScanEnabled: "true"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner scan, Q-114, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (scan by submitDate and exportDate, G3, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
+  # Lines per report requested from /line-items (Emburse cap 100). A report with more Approved lines needs paging (open item).
+  lineItemsLimit: "100"
+  # Maximum line-items pages read per report in one run (the loop also stops at emburse.maxOffset). 20 is a safety bound.
+  lineItemsMaxPages: "20"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
+  # Value the RESPONSE field lineItemStatus must have for a line to be imported (seen in QA: "Approved"nes whose status is null, are excluded with a reason code.).
+  # Lines with another value, and parent (hotel) li
+  importLineStatus: "Approved"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # Importable lineItemStatus values (comma separated). Trent Reese email 2026-11-05, filter F-01. Overrides importLineStatus when not blank.
+  # Confirm with Coalfire whether a line that is only Approved (not yet exported) may ever be eligible (workbook Q F-01).
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Approved, Exported, Paid and Partially Paid, latest decision 2026-12-02; was "Approved" only since 2026-11-24)
+  importLineStatuses: "Approved,Exported,Paid,Partially Paid"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line statuses per run, 2026-11-26)
+  # Statuses a MANUAL run imports (console, import by report id, report quick action). Blank = same as importLineStatuses. The Salesforce setting
+  # Emburse Import Setting (Manual Line Statuses) is sent with every request and overrides this. Example for a test: "Approved,Paid".
+  manualImportLineStatuses: ""
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (line statuses per run, 2026-11-26)
+  # Report status filter, applied in DataWeave only (ExpenseImport::reportsToRead); the Emburse report list is asked for the submitDate day only.
+  # Comma separated reportStatus values whose lines are read. Emburse sets "Multiple Statuses" when a report's lines differ in status.
+  # BLANK = no report status filter (every report of the window is read). Caution: a report still in "Pending Approval" can hold Approved lines
+  # (QA observation); developer decision 2026-11-24: keep this default and keep only Approved lines at line level.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status blank = all reports, 2026-11-27)
+  # Developer decision 2026-11-27: blank = every report of the window is read; the line status (importLineStatuses) still decides what is imported.
+  # Q-109 closed by this decision. Set a list (for example "Approved,Multiple Statuses") to read only those report statuses.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report statuses that can hold Approved lines, 2026-11-27, Q-109/Q-116)
+  # Blank was too slow: it read every report of every status (4,088 lines in 7 minutes, 3,863 of them not Approved). A line can only be Approved on a report that is:
+  #   Approved (all lines approved, not yet exported), Multiple Statuses (lines in different stages, for example one Approved and one Paid),
+  #   Pending Approval (Emburse routes line by line, so some lines may already be Approved).
+  # Census of the Emburse QA data, last 120 days (probe, 2026-11-27): Paid 504 reports / 4,517 line ids, Exported 37 / 135, Pending Approval 31 / 179, Multiple Statuses 8 / 99,
+  #   Returned 7 / 15, Approved 2 / 9. These are the only values seen; "Pending" does not occur. The list reads 41 reports / 287 line ids instead of 589 / 4,987.
+  # Left out on purpose: Draft, New, Deleted, Returned (no approved lines), Exported, Paid, Partially Paid (past Approved). If the client also wants Exported or Paid lines
+  # imported (Q-52), add Exported, Paid and Partially Paid here AND to the line statuses. Matching ignores case. Confirm the real values with the probe: node probe-emburse-qa.mjs census 30.
+  # Latest decision 2026-12-02: no report status filter (blank = every report of the window is read; the line statuses above decide what is imported). Was "Approved,Multiple Statuses,Pending Approval".
+  reportStatuses: ""
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report statuses that can hold Approved lines, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report status blank = all reports, 2026-11-27)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Approved lines only, 2026-11-24)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # Optional extra filter on the line's exportStatus (comma separated). Blank = no filter (default).
+  # Values Emburse can send: In Export, Waiting for Export (seen in QA), Exported, Paid, Partially Paid.
+  # Example if needed: "Waiting for Export". Lines outside the list are excluded as EXPORT_STATUS_NOT_ELIGIBLE.
+  importExportStatuses: ""
+  # Which allocation field is matched to the Certinia project key (developer decision 2026-11-13:
+  # allocationId, e.g. "19104_1" = number "19104" + "_" + clientNumber "1"). Assumption, may change.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # Trent Reese 2026-11-05: allocations[].number = SPP project id (allocationId is number_clientNumber). Was "allocationId" (developer decision 2026-11-13).
+  allocationKeyField: "number"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  # Developer decision 2026-11-25: allocations[].allocationId (for example "65556_1") is the Certinia MILESTONE id; allocations[].number stays the project (SPP) number.
+  milestoneKeyField: "allocationId"
+  # Allocation field used as the second part of the line key <lineItemId>-<value> (Q-98, developer decision 2026-11-25; was the project number). Blank = use allocationKeyField.
+  lineKeyField: "allocationId"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # Where the employee ID is read: reportOwner.uniquePersonId on the report (verified in QA; earlier notes said personUniqueId) on the
+  # report (the line-items response carries no owner; personUniqueId inside it belongs to approvers).
+  employeeIdPath: "reportOwner.uniquePersonId"
+  # Page size per request. Swagger: default 10 and offset is capped at 100, so never page deeper than
+  # offset 100: narrow the date window (exportDate / submitDate) instead.
+  pageSize: "50"
+  # Retries for transient Emburse errors (timeouts, 5xx, 429) inside sys-emburse; delay in milliseconds.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (a 90-day scan failed on day 78 with EMBURSE_UNAVAILABLE after 3 tries 2 s apart, 2026-11-27; was 3 and 2000)
+  retryMaxAttempts: "5"
+  retryDelayMs: "5000"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (retry budget, 2026-11-27)
+  maxOffset: "100"
+
+# ---------------------------------------------------------------------------
+# Expense import (Emburse -> Certinia) switches. All undecided items are config, not code.
+# ---------------------------------------------------------------------------
+import:
+  # SAFETY: true = read, map and report only, never write to Certinia. Keep true until the
+  # write recipe is confirmed in the staging sandbox.
+  dryRun: "true"
+  # Window = [watermark - overlapHours, now). The overlap re-reads recent lines; duplicates are skipped by line ID.
+  overlapHours: "24"
+  # Approved lines can appear days after their report was submitted and Emburse has no approval-date filter, so each
+  # run also scans reports submitted in the last N days and keeps only Approved lines (duplicates are skipped by line key).
+  # Developer decision 2026-11-13: 60 as a starting value; confirm with Coalfire how late a line can be approved.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (90-day submitDate look-back, 2026-11-24; was "60")
+  # Scheduled and manual runs both look back 90 days from the submit date (developer decision 2026-11-24). No watermark (updateDate is unreliable).
+  lookbackDays: "90"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (90-day submitDate look-back, 2026-11-24)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)
+  # Client answer 2026-11-23: import all Approved lines regardless of other attributes. These exclusions are kept as switches, off by default.
+  # requireExported true = a line with no export date (empty, missing or 1900-01-01) is excluded as NOT_EXPORTED. Approved lines are normally not exported yet, so keep false.
+  requireExported: "false"
+  # true = personal lines and allocations are excluded (EXCLUDED PERSONAL), as in Trent Reese's rule F-07.
+  excludePersonal: "false"
+  # true = allocations with amount 0 are excluded (EXCLUDED ZERO_AMOUNT), as in Trent Reese's rule F-04.
+  excludeZeroAmount: "false"
+  # true = firm-paid internal (clientNumber = internalClientNumber) allocations are excluded unless the owner is on eltPersonIds (EXCLUDED INTERNAL_CARD_SPEND), rule F-05.
+  excludeInternalCard: "false"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)
+  # Write recipe for how the report and expenses are created in Certinia (open decision, see verify-log S-C2..S-C7):
+  #   APPROVED_ON_INSERT = created already Approved, Submitted and Included in Financials (story acceptance criterion 1)
+  #   DRAFT              = no approval fields (another step approves later)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (staging test: DRAFT recipe first, 2026-11-18; original value "APPROVED_ON_INSERT")
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b, 2026-11-24: recipe REOPEN_ADD_REAPPROVE; was "DRAFT". dryRun stays true, so no write happens until it is switched off)
+  #   REOPEN_ADD_REAPPROVE = a locked report is moved to Draft (Submitted, Approved, Include In Financials off), the lines are added, then every report of the page is set back to Approved
+  recipe: "REOPEN_ADD_REAPPROVE"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (staging test: DRAFT recipe first, 2026-11-18)
+  # A run lock older than this many minutes is treated as a dead run and can be taken over.
+  lockTtlMinutes: "60"
+  # true = lines that are firm-paid or personal are held (REJECTED FILTER_UNDECIDED) until Coalfire decides filters F-02..F-05.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # Trent Reese 2026-11-05 decides firm-paid lines (filter F-05, flag FL-05), so no blanket hold any more; personal lines are excluded. Was "true".
+  holdFirmPaidPersonal: "false"
+  # amount and currency written to Certinia. REIMBURSEMENT = allocations[].amountSpentApproved + currencySpentConverted (Trent Reese).
+  # INCURRED = allocations[].amount + currencySpent (SDD wording). OPEN decision Q-48 (Coalfire Accounting).
+  # 2026-11-25: ORIGINAL_AND_REIMBURSEMENT = line in the original currency/amount, plus the converted reimbursement currency, amount and rate (Certinia guide). Was "REIMBURSEMENT".
+  currencyMode: "ORIGINAL_AND_REIMBURSEMENT"
+  # clientNumber that means Coalfire internal (Trent Reese: 1). Internal allocations are never billable.
+  internalClientNumber: "1"
+  # Leadership (ELT) owners exempt from the internal card-spend exclusion (Trent Reese). Confirm they are reportOwner.uniquePersonId values (Q-49).
+  eltPersonIds: "1036,102074,201343"
+  # true = a client allocation with no billables UDA is held (BILLABLE_FLAG_MISSING) instead of writing it with an unknown billable flag.
+  holdMissingBillable: "true"
+  # true = pse__Non_Reimbursible__c is set from firmPaid (Trent Reese: firmPaid true = non-reimbursable).
+  mapNonReimbursable: "true"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (confirmations 2026-11-17)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (currency allow-list, 2026-11-18)
+  # Comma separated ISO currencies the import may write. Staging Certinia has "Use Dated Exchange Rates" off, so it refuses any
+  # Expense that is not in the corporate currency (USD): "Multi-currency Conversion Error ... All records must be in corporate currency".
+  # USD only until the Certinia admin decides (Q-73). Other currencies are held as REJECTED CURRENCY_UNSUPPORTED. Was GBP,EUR,USD.  # 2026-11-25: all 156 active staging currencies (Certinia dated rates on, CurrencyType loaded 2026-11-25). Staging list; UAT/PROD use their own list. Was "USD,EUR,GBP".
+  allowedCurrencies: "AED,AFN,ALL,AMD,ANG,AOA,ARS,AUD,AWG,AZN,BAM,BBD,BDT,BGN,BHD,BIF,BMD,BND,BOB,BRL,BSD,BTN,BWP,BYN,BZD,CAD,CDF,CHF,CLF,CLP,CNH,CNY,COP,CRC,CVE,CZK,DJF,DKK,DOP,DZD,EGP,ERN,ETB,EUR,FJD,FKP,GBP,GEL,GHS,GIP,GMD,GNF,GTQ,GYD,HKD,HNL,HRK,HTG,HUF,IDR,ILS,INR,IQD,ISK,JMD,JOD,JPY,KES,KGS,KHR,KMF,KRW,KWD,KYD,KZT,LAK,LBP,LKR,LRD,LSL,LYD,MAD,MDL,MGA,MKD,MMK,MNT,MOP,MRU,MUR,MVR,MWK,MXN,MYR,MZN,NAD,NGN,NIO,NOK,NPR,NZD,OMR,PAB,PEN,PGK,PHP,PKR,PLN,PYG,QAR,RON,RSD,RUB,RWF,SAR,SBD,SCR,SDG,SEK,SGD,SHP,SLE,SLL,SOS,SRD,SSP,STN,SZL,THB,TJS,TMT,TND,TOP,TRY,TTD,TWD,TZS,UAH,UGX,USD,UYU,UZS,VES,VND,VUV,WST,XAF,XCD,XCG,XOF,XPF,YER,ZAR,ZMW,ZWG,ZWL"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (currency allow-list, 2026-11-18)
+  # true = every line needs an active Assignment (same Resource and Project) in Certinia; without one it is rejected
+  # ASSIGNMENT_REQUIRED_NOT_FOUND. All 25 sandbox projects currently require an assignment (Allow Expenses Without Assignment = false).
+  requireAssignment: "true"
+  # Lines per Certinia write batch and IDs per existence lookup (SOQL IN size).
+  batchSize: "200"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+  # Amount corrections: Emburse edits the same line; a changed amount gets an offset line plus a new line, existing lines are never edited (Q-90, A-29).
+  # dateMode RUN_DATE = offset and new line carry the run date (assumed, Q-84b); ORIGINAL_DATE keeps the expense date.
+  adjustments:
+    enabled: "true"
+    dateMode: "RUN_DATE"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust, 2026-11-25)
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01)
+  # true = the Expense Report and its Expenses are owned by the employee's Salesforce user (Contact.pse__Salesforce_User__c). A Resource with no
+  # linked user, or an inactive one, is rejected SALESFORCE_USER_NOT_FOUND / SALESFORCE_USER_INACTIVE (no fallback owner; Coalfire answer Q3).
+  # false = old behaviour (owner = the integration user).
+  ownerFromResource: "true"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01)
+  lookupChunkSize: "100"
+report:
+  # OPEN_ENDED (decided 2026-11-13, per the story): one open report per Resource + Project.
+  # MONTHLY kept as a switch for when the architect decides otherwise.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24; was "OPEN_ENDED")
+  # PER_EMBURSE_REPORT: report key = the Emburse report id, report Name = reportName, no Project on the report. Staging records written under
+  # the old EMB-<owner>-<project> keys must be deleted before the first run with this model (SF-P03), or a replay creates duplicates.
+  model: "PER_EMBURSE_REPORT"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
+  includeCurrencyInKey: "false"
+coding:
+  # PROJECT (default) or PROJECT_MILESTONE (open decision with the architect).
+  level: "PROJECT"
+# Certinia field API names used by the import. ASSUMED: Emburse_Line_ID__c / Emburse_Report_ID__c will be
+# created in Certinia (Text 80, External ID, Unique).
+certinia_expense:
+  lineExternalIdField: "Emburse_Line_ID__c"
+  reportExternalIdField: "Emburse_Report_ID__c"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+  # Emburse_Line_ID__c (Expense) and Emburse_Report_ID__c (Expense Report) were created in the staging sandbox on 2026-11-17 (Text 80, External ID, Unique).
+  # The line key written to Emburse_Line_ID__c is <lineItemId>-<allocation number>; the report key is EMB-<owner id>-<allocation number>.
+  # Human-readable Emburse report number (reportId, e.g. PR0055285833) goes to this Expense Report field (Text 80, not External ID). Blank = not written.
+  # Caution (Q-69): an OPEN_ENDED report collects lines of several Emburse reports, so this value can change between runs and update an approved report.
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number switched off, 2026-11-24; was "Emburse_Report_Number__c")
+  # Not written any more: the report key itself becomes the Emburse report id (batch 2) and the field is being deleted in staging (SF-P05).
+  reportNumberField: ""
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number switched off, 2026-11-24)
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
+  # Contact field that holds the HR/employee ID that Emburse sends (populated on 16 of 57 resources today).
+  resourceKeyField: "Employee_ID__c"
+  # Project field that holds the project key matched to the Emburse allocation number (4 of 25 populated today).
+  projectKeyField: "Legacy_Project_Id__c"
+  # Salesforce object API names used by the lookups and upserts (from the Certinia org context).
+  resourceObject: "Contact"
+  projectObject: "pse__Proj__c"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  milestoneObject: "pse__Milestone__c"
+  # Milestone field that holds the Emburse milestone id (allocationId, e.g. 65556_1). BLANK until Certinia confirms it (Q-97): pse__Milestone__c has no
+  # legacy key today. While blank, milestone coding is OFF: no milestone is looked up or written, lines keep the Project only.
+  # 2026-11-25 (developer): the field is created by the CRTN-234/245 milestone package (CFG-DATA-023). It must be DEPLOYED to the org before a run, otherwise the milestone lookup fails.
+  # How the <n> in <project>_<n> is assigned is not decided (Q-100): the value of the field is the Emburse allocationId, whatever it is. Only this config names the field.
+  milestoneKeyField: "Emburse_Allocation_ID__c"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
+  assignmentObject: "pse__Assignment__c"
+  # Expense types Certinia's (unrestricted) pse__Type__c picklist is meant to hold, comma separated: the 17 values found in the
+  # staging org on 2026-11-13. A category crosswalk value outside this list is held as TYPE_NOT_ALLOWED and never written.
+  # Blank = no check. Update when Coalfire adds or renames a type in Certinia.
+  allowedTypes: "Airfare,Lodging (Room and Tax),Car Rental,Gasoline,Taxi,Subway,Auto Mileage,Personal Meals,Business Meals,Phone,Office Supplies and Services,IT Equipment and Services,Postage and Shipping,General and Admin Expenses,Employee Relations,Recruiting,Miscellaneous"
+  expenseObject: "pse__Expense__c"
+  reportObject: "pse__Expense_Report__c"
+# Write guard: Certinia writes are refused unless the token URL host matches this pattern (sandbox only).
+certinia_guard:
+  # Full-match regular expression tested against certinia.oauth.tokenUrl (so https://<domain>--staging.sandbox.my.salesforce.com/...).
+  allowedWriteHostPattern: "https://[^/]*--staging\\.sandbox\\.my\\.salesforce\\.com/.*"
+# end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
+
+# start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed
+# ---------------------------------------------------------------------------
+# Certinia -> Emburse project feed (allocations). Every Coalfire confirmation that is still open is a property here,
+# so an answer changes this file, not the code. Blank = not configured (left out of the allocation, never invented).
+# Design: emburse-certinia/emburse-certinia-SDD-project-feed.md. Open questions: ...-open-questions-certinia-to-emburse.md (FQ-nn).
+# ---------------------------------------------------------------------------
+feed:
+  # Safety. Nothing is sent to Emburse unless the request has dryRun=false AND writeEnabled is true AND the Emburse host
+  # (emburse.baseUrl) matches allowedHostPattern. Approval of the first write is FQ-13.
+  dryRun: "true"
+  writeEnabled: "false"
+  allowedHostPattern: "https://qa-service\\.chromeriver\\.com(/.*)?"
+  # PROJECT = one allocation per Certinia project (SPP style, Trent's samples 2026-12-01). MILESTONE = one per milestone
+  # (then allocationNumberField must be a milestone field, for example Emburse_Allocation_ID__c). FQ-01, FQ-23.
+  granularity: "PROJECT"
+  projectObject: "pse__Proj__c"
+  milestoneObject: "pse__Milestone__c"
+  # Extra SOQL condition for mode ALL (our own code only, never external data). Blank = every project.
+  scopeWhere: ""
+  maxRecords: "2000"
+  # Allocations per POST /v3/allocations call. TODO(VERIFY): Emburse bulk limit (FQ-10).
+  batchSize: "50"
+  lockTtlMinutes: "60"
+  # --- source fields (blank = not configured) ---
+  # allocationNumber: SPP project id. Legacy_Project_Id__c holds it on the test projects (91924). FQ-01.
+  allocationNumberField: "Legacy_Project_Id__c"
+  # clientNumber: SPP client id. No Certinia field known yet (FQ-23): records without it are HELD CLIENT_MISSING.
+  clientNumberField: ""
+  clientNameField: "pse__Account__r.Name"
+  projectNameField: "Name"
+  currencyField: "CurrencyIsoCode"
+  # Project close date (Trent: cfProjectCloseDate). Blank = the run date is used when closing. FQ-24.
+  closeDateField: ""
+  # UDF1 = practice id, UDF2 = location id (numeric in the Emburse samples). Sources unknown: blank = omitted. FQ-24.
+  udf1Field: ""
+  udf2Field: ""
+  # --- lifecycle (FQ-04 is open: these are assumed defaults) ---
+  stageField: "pse__Stage__c"
+  activeField: "pse__Is_Active__c"
+  closedForExpenseField: "pse__Closed_for_Expense_Entry__c"
+  sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c"
+  # true = a project whose Send to Third-Party Expenses formula is false is treated as closed
+  useSendFlag: "true"
+  closeOnProjectStages: "Completed,Canceled"
+  milestoneNameField: "Name"
+  milestoneStatusField: "pse__Status__c"
+  milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c"
+  closeOnMilestoneStatuses: "Canceled"
+  # true = also close an allocation this feed never sent (for example one SPP created). Decide at cutover.
+  closeUnknown: "false"
+  # HOLD = a closed allocation that is open again in Certinia is held for a person (FQ-09). Any other value sends it.
+  reopenPolicy: "HOLD"
+  # --- constants seen in the Emburse samples (5 rows, 2026-12-01) ---
+  internalClientNumber: "1"
+  typeInternal: "NC"
+  typeCustomer: "C"
+  # Format of closedDate sent to Emburse. The samples return ISO (2026-11-25T00:00:00Z); the spec example differs. TODO(VERIFY).
+  closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'"
+  # 0 = no limit. TODO(VERIFY): Emburse limit for allocationName (FQ-25).
+  maxNameLength: "0"
+  # --- people (phase 1: off; the Person API is read only) ---
+  personsEnabled: "false"
+  personIdField: ""
+  personNameField: ""
+# end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed

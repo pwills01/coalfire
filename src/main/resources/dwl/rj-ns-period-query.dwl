@@ -1,7 +1,8 @@
 %dw 2.0
 output application/json
 // The NetSuite posting period that holds the requested month. Dates compare as MM/DD/YYYY on this account.
-var start = (vars.rjRun.period ++ "-01") as Date { format: "yyyy-MM-dd" }
+var month = vars.rjPeriodMonth default vars.rjRun.period
+var start = (month ++ "-01") as Date { format: "yyyy-MM-dd" }
 var endDate = (start + |P1M|) - |P1D|
 ---
 {

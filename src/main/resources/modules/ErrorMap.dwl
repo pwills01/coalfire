@@ -1,7 +1,8 @@
 %dw 2.0
 /**
  * Maps Mule error types to the API Error schema (code, message, retryable) and HTTP status.
- * APIKIT:* types come from the apikit:router (request validation and routing).
+ * APP:NOT_FOUND, METHOD_NOT_ALLOWED, UNSUPPORTED_MEDIA_TYPE and BAD_REQUEST also come from the gateway routing (modules/RouteTable.dwl).
+ * The APIKIT:* rows are kept for completeness; the app no longer uses the apikit:router.
  * APP:* types are raised by our own flows (raise-error) or by error-mapping on NetSuite calls.
  */
 var table = {
@@ -14,6 +15,8 @@ var table = {
 	"APP:UNAUTHORIZED":    { status: 401, code: "UNAUTHORIZED",         retryable: false },
 	"APP:BAD_REQUEST":     { status: 400, code: "BAD_REQUEST",          retryable: false },
 	"APP:NOT_FOUND":       { status: 404, code: "NOT_FOUND",            retryable: false },
+	"APP:METHOD_NOT_ALLOWED":     { status: 405, code: "METHOD_NOT_ALLOWED",     retryable: false },
+	"APP:UNSUPPORTED_MEDIA_TYPE": { status: 415, code: "UNSUPPORTED_MEDIA_TYPE", retryable: false },
 	"APP:CONFLICT":        { status: 409, code: "CONFLICT",             retryable: false },
 	"APP:NS_REJECTED":     { status: 422, code: "NETSUITE_REJECTED",    retryable: false },
 	"APP:MISSING_ITEM_MAPPING": { status: 422, code: "MISSING_ITEM_MAPPING", retryable: false },

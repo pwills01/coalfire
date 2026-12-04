@@ -19,7 +19,8 @@ var pp = 'rj.certinia.project.field.'
 		nsId: Mule::p(hp ++ 'nsJournalId'),
 		nsNumber: Mule::p(hp ++ 'nsJournalNumber'),
 		nsDate: Mule::p(hp ++ 'nsJournalDate'),
-		nsPeriod: Mule::p(hp ++ 'nsPeriod')
+		nsPeriod: Mule::p(hp ++ 'nsPeriod'),
+		nsReversal: Mule::p(hp ++ 'nsReversal')
 	},
 	lf: {
 		header: Mule::p(lp ++ 'header'),
@@ -44,6 +45,8 @@ var pp = 'rj.certinia.project.field.'
 		companyName: Mule::p(pp ++ 'companyName')
 	},
 	committedStatus: Mule::p('rj.eligible.status'),
+	reversalStatuses: Mule::p('rj.reversal.statuses') splitBy ",",
+	reversedSyncStatus: Mule::p('rj.reversal.syncStatus'),
 	eligibleAccountType: Mule::p('rj.eligible.accountType'),
 	eligibleProcesses: Mule::p('rj.eligible.processes') splitBy ",",
 	maxJournals: Mule::p('rj.run.maxJournals') as Number,
