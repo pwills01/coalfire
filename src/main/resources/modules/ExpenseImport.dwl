@@ -6,7 +6,6 @@ import modules::ExpenseKeys // CRTN-234/245 2026-11-25: project key for the mixe
 import modules::ExpenseOutcomes
 import modules::ExpenseSplit // CRTN-234/245 2026-11-24: original and reimbursement currency
 import modules::ExpenseAdjust // CRTN-234/245 2026-11-25: amount corrections
-import modules::ExpenseGaps // CRTN-234/245 2026-12-04: data-gap register
 // start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (new file)
 /**
  * Orchestration helpers for the Emburse -> Certinia expense import (prc-expense-import.xml).
@@ -127,8 +126,7 @@ fun flattenLines(reports): Array<Any> =
 	(reports default []) flatMap (r) ->
 		((r.lineItems default []) flatMap (l) ->
 			(([l] ++ (l.children default [])) map (x) ->
-				{ ownerId: (r.reportOwner.uniquePersonId default r.reportOwner.personUniqueId), reportId: r.reportId, reportName: r.reportName, line: x, // CRTN-234/245 2026-11-24: reportName added (report Name in Certinia)
-				  ownerName: do { var n = trim(((r.reportOwner.firstName default "") as String) ++ " " ++ ((r.reportOwner.lastName default "") as String)) --- if (isEmpty(n)) null else n } })) // CRTN-234/245 2026-12-04: owner name for the data-gap register
+				{ ownerId: (r.reportOwner.uniquePersonId default r.reportOwner.personUniqueId), reportId: r.reportId, reportName: r.reportName, line: x })) // CRTN-234/245 2026-11-24: reportName added (report Name in Certinia)
 
 // A report list entry holds only lineItemIds (Emburse, verified in QA): the process flow reads the
 // lines per report from the line-items call and puts them on the report as lineItems, so flattenLines can read them.
@@ -205,7 +203,7 @@ fun prepare(reports, cfg, crosswalk) = do {
 	var droppedByEmployee = (allLines filter ((x) -> not employeeOk(x))) map (x) -> { lineKey: x.line.lineItemId, outcome: "EXCLUDED", reason: "EMPLOYEE_FILTER" }
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
 	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number and report name, 2026-11-24)
-	var processed = lines map (x) -> ExpenseMap::process(x.line, x.ownerId, cfg, crosswalk, x.reportId, x.reportName, x.ownerName)
+	var processed = lines map (x) -> ExpenseMap::process(x.line, x.ownerId, cfg, crosswalk, x.reportId, x.reportName)
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number and report name, 2026-11-24)
 	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (targeted run filters, 2026-11-24)
 	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (mixed projects, 2026-11-25)
@@ -344,30 +342,12 @@ fun resolveOne(c, resources, projects, cfg) = do {
 		else if (why != null) "Project " ++ ((proj.Id default "") as String) ++ " (" ++ cfg.projectKeyField ++ " " ++ ((c.projectKey default "") as String) ++ ")"
 		else null
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (what was missing, in the run record, 2026-12-01)
-	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register, 2026-12-04)
-	// gap: the entry the register is built from (ExpenseGaps::build); cleared: the gap keys whose lookup worked for this line, so Salesforce can
-	// auto-resolve them. Each lookup is judged on its own, not on the first failing check.
-	var gap =
-		if (why == "RESOURCE_NOT_FOUND" or why == "RESOURCE_INACTIVE" or why == "SALESFORCE_USER_NOT_FOUND") ExpenseGaps::entry(why, c.resourceKey, c.resourceName, res.Id, c)
-		else if (why == "SALESFORCE_USER_INACTIVE") ExpenseGaps::entry(why, c.resourceKey, c.resourceName, res.pse__Salesforce_User__c, c)
-		else if (why == "PROJECT_NOT_FOUND") ExpenseGaps::entry(why, c.projectKey, null, null, c)
-		else null
-	var resActive = (res != null) and (res.pse__Is_Resource_Active__c default false)
-	var userChecked = resActive and (cfg.ownerFromResource default false)
-	var cleared =
-		(if (res != null) ExpenseGaps::clearedFor(["RESOURCE_NOT_FOUND"], c.resourceKey) else []) ++
-		(if (resActive) ExpenseGaps::clearedFor(["RESOURCE_INACTIVE"], c.resourceKey) else []) ++
-		(if (userChecked and (not isEmpty(res.pse__Salesforce_User__c default ""))) ExpenseGaps::clearedFor(["SALESFORCE_USER_NOT_FOUND"], c.resourceKey) else []) ++
-		(if (userChecked and (res.pse__Salesforce_User__r.IsActive default false)) ExpenseGaps::clearedFor(["SALESFORCE_USER_INACTIVE"], c.resourceKey) else []) ++
-		(if (proj != null) ExpenseGaps::clearedFor(["PROJECT_NOT_FOUND"], c.projectKey) else [])
-	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register, 2026-12-04)
 	---
 	if (why != null)
-		{ lineKey: c.lineKey, outcome: "REJECTED", reason: why, detail: detail, gap: gap, cleared: cleared, ready: null } // CRTN-234/245 2026-12-01: detail; 2026-12-04: gap, cleared
+		{ lineKey: c.lineKey, outcome: "REJECTED", reason: why, detail: detail, ready: null } // CRTN-234/245 2026-12-01: detail
 	else
 		{
 			lineKey: c.lineKey,
-			cleared: cleared, // CRTN-234/245 2026-12-04: data-gap register
 			outcome: null,
 			reason: null,
 			ready: {
@@ -383,8 +363,6 @@ fun resolveOne(c, resources, projects, cfg) = do {
 				record: (c.record default {}) ++ { pse__Resource__c: res.Id, pse__Project__c: proj.Id } ++ (if (cfg.ownerFromResource default false) { OwnerId: res.pse__Salesforce_User__c } else {}),
 				ownerId: if (cfg.ownerFromResource default false) res.pse__Salesforce_User__c else null,
 				resourceId: res.Id,
-				resourceKey: c.resourceKey, // CRTN-234/245 2026-12-04: for the data-gap register (assignment and milestone gaps)
-				resourceName: c.resourceName,
 				projectId: proj.Id,
 				milestoneKey: c.milestoneKey default null // CRTN-234/245 2026-11-25: resolved to pse__Milestone__c by resolveMilestones
 			}
@@ -395,9 +373,8 @@ fun resolveAll(remaining, resources, projects, cfg) = do {
 	var all = remaining map (c) -> resolveOne(c, resources, projects, cfg)
 	---
 	{
-		rejected: (all filter ($.ready == null)) map (r) -> ({ lineKey: r.lineKey, outcome: r.outcome, reason: r.reason, detail: r.detail } ++ (if (r.gap == null) {} else { gap: r.gap })), // CRTN-234/245 2026-12-01: detail; 2026-12-04: gap
-		ready: (all filter ($.ready != null)) map ((r) -> r.ready),
-		cleared: flatten(all map ((r) -> r.cleared default [])) // CRTN-234/245 2026-12-04: gap keys whose lookup worked (duplicates are removed when the report is built)
+		rejected: (all filter ($.ready == null)) map (r) -> { lineKey: r.lineKey, outcome: r.outcome, reason: r.reason, detail: r.detail }, // CRTN-234/245 2026-12-01: detail
+		ready: (all filter ($.ready != null)) map ((r) -> r.ready)
 	}
 }
 
@@ -421,21 +398,18 @@ fun resolveMilestones(ready, milestones, cfg) = do {
 			else if (hit.pse__Project__c != r.projectId) "MILESTONE_PROJECT_MISMATCH"
 			else if (hit.pse__Closed_for_Expense_Entry__c default false) "MILESTONE_CLOSED"
 			else null
-		// CRTN-234/245 2026-12-04: only MILESTONE_NOT_FOUND is a data gap (key project:milestone); a mismatch or a closed milestone is not
-		var gapKeyText = ((r.projectKey default "") as String) ++ ":" ++ key
 		---
-		if (why != null) { line: null, reject: { lineKey: r.lineKey, outcome: "REJECTED", reason: why } ++ (if (why == "MILESTONE_NOT_FOUND") { gap: ExpenseGaps::entry("MILESTONE_NOT_FOUND", gapKeyText, null, null, r) } else {}), cleared: [] }
-		else if (hit == null) { line: r, reject: null, cleared: [] }
-		else { line: (r mergeWith { milestoneId: hit.Id, record: (r.record default {}) ++ { pse__Milestone__c: hit.Id } }), reject: null, cleared: ExpenseGaps::clearedFor(["MILESTONE_NOT_FOUND"], gapKeyText) }
+		if (why != null) { line: null, reject: { lineKey: r.lineKey, outcome: "REJECTED", reason: why } }
+		else if (hit == null) { line: r, reject: null }
+		else { line: (r mergeWith { milestoneId: hit.Id, record: (r.record default {}) ++ { pse__Milestone__c: hit.Id } }), reject: null }
 	}
 	---
 	if (not milestoneCoding(cfg))
-		{ ready: ready, rejected: [], cleared: [] }
+		{ ready: ready, rejected: [] }
 	else
 		{
 			ready: (all filter ($.line != null)) map ((x) -> x.line),
-			rejected: (all filter ($.reject != null)) map ((x) -> x.reject),
-			cleared: flatten(all map ((x) -> x.cleared default [])) // CRTN-234/245 2026-12-04: data-gap register
+			rejected: (all filter ($.reject != null)) map ((x) -> x.reject)
 		}
 }
 // end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
@@ -455,17 +429,15 @@ fun attachAssignments(ready, assignments, cfg) = do {
 		if (not (cfg.requireAssignment default false))
 			{ line: r, reject: null }
 		else if (a == null)
-			// CRTN-234/245 2026-12-04: gap = the Resource has no usable Assignment on the Project (key resource:project)
-			{ line: null, reject: { lineKey: r.lineKey, outcome: "REJECTED", reason: "ASSIGNMENT_REQUIRED_NOT_FOUND", gap: ExpenseGaps::entry("ASSIGNMENT_REQUIRED_NOT_FOUND", ((r.resourceKey default "") as String) ++ ":" ++ ((r.projectKey default "") as String), r.resourceName, r.resourceId, r) }, cleared: [] }
+			{ line: null, reject: { lineKey: r.lineKey, outcome: "REJECTED", reason: "ASSIGNMENT_REQUIRED_NOT_FOUND" } }
 		else
 			// mergeWith replaces the existing "record" key; "r ++ { record: ... }" would keep BOTH keys and read the old one
-			{ line: (r mergeWith { assignmentId: a.Id, record: (r.record default {}) ++ { pse__Assignment__c: a.Id } }), reject: null, cleared: ExpenseGaps::clearedFor(["ASSIGNMENT_REQUIRED_NOT_FOUND"], ((r.resourceKey default "") as String) ++ ":" ++ ((r.projectKey default "") as String)) }
+			{ line: (r mergeWith { assignmentId: a.Id, record: (r.record default {}) ++ { pse__Assignment__c: a.Id } }), reject: null }
 	}
 	---
 	{
 		ready: (all filter ($.line != null)) map ((x) -> x.line),
-		rejected: (all filter ($.reject != null)) map ((x) -> x.reject),
-		cleared: flatten(all map ((x) -> x.cleared default [])) // CRTN-234/245 2026-12-04: data-gap register
+		rejected: (all filter ($.reject != null)) map ((x) -> x.reject)
 	}
 }
 
@@ -613,9 +585,8 @@ fun runErrorMessage(description, component) = do {
 // start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (request echo in the run report, 2026-11-24)
 // request (optional): the validated request; trigger, reportIds, employeeIds and projectKeys are echoed so the Salesforce console can show them.
 // CRTN-234/245 2026-11-25: the two halves of an adjustment (offset line + new line) are folded to ONE outcome (ExpenseAdjust::fold) before counting.
-fun runState(runId, status, dryRun, lookbackDays, startedAt, finishedAt, rawOutcomes, daysScanned, truncatedDays, error, request = null, failedDays = [], cleared = []) = do { // CRTN-234/245 2026-12-04: cleared gap keys
+fun runState(runId, status, dryRun, lookbackDays, startedAt, finishedAt, rawOutcomes, daysScanned, truncatedDays, error, request = null, failedDays = []) = do {
 	var outcomes = ExpenseAdjust::fold(rawOutcomes default [])
-	var allGaps = ExpenseGaps::build(outcomes) // CRTN-234/245 2026-12-04: data-gap register
 	---
 	{
 	(trigger: request.trigger) if (request.trigger != null),
@@ -640,13 +611,7 @@ fun runState(runId, status, dryRun, lookbackDays, startedAt, finishedAt, rawOutc
 	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (exceptions total, so a capped list is recognisable, 2026-11-30)
 	exceptionsTotal: sizeOf((outcomes default []) filter ($.outcome == "REJECTED" or $.outcome == "FAILED")),
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30)
-	exceptions: take(((outcomes default []) filter ($.outcome == "REJECTED" or $.outcome == "FAILED")) map ((o) -> o - "gap"), 1000), // CRTN-234/245 2026-12-04: the gap entry is not part of the exception list
-	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register, 2026-12-04)
-	// gaps: one entry per distinct gap (ExpenseGaps::build), capped at 5000 with gapsTotal; cleared: gap keys whose lookup worked in this run.
-	gapsTotal: sizeOf(allGaps),
-	gaps: take(allGaps, 5000),
-	cleared: take(ExpenseGaps::clearedKeys(cleared, allGaps), 5000),
-	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register, 2026-12-04)
+	exceptions: take((outcomes default []) filter ($.outcome == "REJECTED" or $.outcome == "FAILED"), 1000),
 	(error: error) if (error != null)
 	}
 }

@@ -56,7 +56,7 @@ fun certiniaType(line, crosswalk) =
 
 // start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number parameter, 2026-11-17)
 // start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report name parameter, 2026-11-24)
-fun candidate(line, alloc, ownerId, cfg, crosswalk, reportNumber = null, reportName = null, ownerName = null) = do { // CRTN-234/245 2026-12-04: ownerName for the data-gap register
+fun candidate(line, alloc, ownerId, cfg, crosswalk, reportNumber = null, reportName = null) = do {
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report name parameter, 2026-11-24)
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number parameter, 2026-11-17)
 	var desc = description(line)
@@ -76,7 +76,6 @@ fun candidate(line, alloc, ownerId, cfg, crosswalk, reportNumber = null, reportN
 	{
 		lineKey: key,
 		resourceKey: ownerId,
-		resourceName: ownerName, // CRTN-234/245 2026-12-04: Emburse owner name, shown in the data-gap register only (never written to Certinia)
 		projectKey: projKey,
 		milestoneKey: ExpenseKeys::milestoneKey(alloc, cfg), // CRTN-234/245 2026-11-25: allocationId = milestone id
 		// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report key and name, 2026-11-24)
@@ -119,12 +118,12 @@ fun candidate(line, alloc, ownerId, cfg, crosswalk, reportNumber = null, reportN
  * without the billables UDA holds it as BILLABLE_FLAG_MISSING. Those checks apply only when a candidate remains.
  */
 // start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number parameter, 2026-11-17)
-fun process(line, ownerId, cfg, crosswalk, reportNumber = null, reportName = null, ownerName = null) = do { // CRTN-234/245 2026-12-04: ownerName
+fun process(line, ownerId, cfg, crosswalk, reportNumber = null, reportName = null) = do {
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number parameter, 2026-11-17)
 	var eligibility = ExpenseFilters::evaluate(line, cfg)
 	var splits = ExpenseSplit::splitLine(line) map (s) -> { s: s, excluded: ExpenseFilters::evaluateAllocation(s.line, s.alloc, ownerId, cfg) }
 	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number passed to the candidate, 2026-11-17)
-	var cands = (splits filter ($.excluded == null)) map (x) -> candidate(x.s.line, x.s.alloc, ownerId, cfg, crosswalk, reportNumber, reportName, ownerName)
+	var cands = (splits filter ($.excluded == null)) map (x) -> candidate(x.s.line, x.s.alloc, ownerId, cfg, crosswalk, reportNumber, reportName)
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number passed to the candidate, 2026-11-17)
 	var excludedAllocations = (splits filter ($.excluded != null)) map (x) ->
 		{ lineKey: ExpenseKeys::lineKey(x.s.line, x.s.alloc, cfg), outcome: x.excluded.outcome, reason: x.excluded.reason }
