@@ -1,7 +1,7 @@
 /**
- * Queueable that starts a run in Mule: POST callout:Emburse_Mule + Mule_Path__c (CRTN-234/245).
+ * Queueable that starts a run in Mule: POST callout:Mule_Integration_API + Mule_Path__c (CRTN-234/245).
  *
- * The X-APIM-ID header is supplied by the External Credential behind the Named Credential Emburse_Mule. It is
+ * The X-APIM-ID header is supplied by the External Credential behind the Named Credential Mule_Integration_API. It is
  * never set, read or logged here. Request and response bodies are never logged or stored; only the HTTP status
  * code and the exception type go into Error_Text__c.
  *

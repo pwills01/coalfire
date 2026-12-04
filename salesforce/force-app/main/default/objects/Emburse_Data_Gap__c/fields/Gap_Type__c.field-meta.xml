@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Gap_Type__c</fullName>
+    <label>Gap Type</label>
+    <description>What is missing or wrong in Certinia or Salesforce: no Resource for the Emburse employee, inactive Resource, Resource without a Salesforce user, inactive user, no Project, no Assignment for the Resource on the Project, or no Milestone. Rules of the data or business (invalid split, not approved, ...) are not gaps. CRTN-234/245.</description>
+    <inlineHelpText>What is missing or wrong.</inlineHelpText>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>RESOURCE_NOT_FOUND</fullName>
+                <default>false</default>
+                <label>RESOURCE_NOT_FOUND</label>
+            </value>
+            <value>
+                <fullName>RESOURCE_INACTIVE</fullName>
+                <default>false</default>
+                <label>RESOURCE_INACTIVE</label>
+            </value>
+            <value>
+                <fullName>SALESFORCE_USER_NOT_FOUND</fullName>
+                <default>false</default>
+                <label>SALESFORCE_USER_NOT_FOUND</label>
+            </value>
+            <value>
+                <fullName>SALESFORCE_USER_INACTIVE</fullName>
+                <default>false</default>
+                <label>SALESFORCE_USER_INACTIVE</label>
+            </value>
+            <value>
+                <fullName>PROJECT_NOT_FOUND</fullName>
+                <default>false</default>
+                <label>PROJECT_NOT_FOUND</label>
+            </value>
+            <value>
+                <fullName>ASSIGNMENT_REQUIRED_NOT_FOUND</fullName>
+                <default>false</default>
+                <label>ASSIGNMENT_REQUIRED_NOT_FOUND</label>
+            </value>
+            <value>
+                <fullName>MILESTONE_NOT_FOUND</fullName>
+                <default>false</default>
+                <label>MILESTONE_NOT_FOUND</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

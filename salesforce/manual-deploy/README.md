@@ -11,7 +11,7 @@ Everything in `../force-app` and `../manifest/package-*.xml` is the normal, depl
 |---|---|---|
 | `profiles/Admin.profile-meta.xml` | Partial Admin profile stub from the project | Reference only. Do not deploy. |
 | `manifest/admin-fls/` | Field-level access on the new `Emburse_*` fields for the Admin profile (partial profile) | Deploy only with a check-only run first, then re-retrieve the profile and diff. Needed after every new field. |
-| `manifest/extcred-access/` | External Credential access added to the two Mulesoft integration permission sets | Same rule: check-only, deploy, re-retrieve, diff. |
+| `manifest/extcred-access/` | Principal access to the shared Mule credential (`Certinia_Invoice_API-NamedPrincipal`) on the two Mulesoft integration permission sets (the retired Emburse principal is removed) | Same rule: check-only, deploy, re-retrieve, diff. |
 | `manifest/layout-action/` | Expense Report layout with the Import quick action | Same rule. |
 | `manifest/destructive/` | Destructive manifests used to remove retired test components | Staging clean-up only. Never run against another org without review. |
 | `manifest/security-2026-12-01.xml` | Manifest for the CRTN-327 security framework (not signed off) | Do not use until CRTN-327 is released. |

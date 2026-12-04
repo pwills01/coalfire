@@ -595,6 +595,8 @@ ExpenseImport::resolveAll(vars.split.remaining, vars.resources, payload, vars.im
 							</ee:variables>
 						</ee:transform>
 						<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.resolved.rejected]" doc:name="outcomes + rejects" />
+						<!-- CRTN-234/245 - Sudarshan - 2026-12-04: data-gap register, gap keys whose lookup worked (sent as "cleared" in the run report) -->
+						<set-variable variableName="gapCleared" value="#[(vars.gapCleared default []) ++ vars.resolved.cleared]" doc:name="gapCleared + resource and project" />
 						<set-variable variableName="readyLines" value="#[vars.resolved.ready]" doc:name="readyLines" />
 
 						<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25) -->
@@ -631,6 +633,7 @@ ExpenseImport::resolveMilestones(vars.readyLines, payload, vars.importCfg)]]>
 									</ee:variables>
 								</ee:transform>
 								<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.milestoned.rejected]" doc:name="outcomes + no milestone" />
+								<set-variable variableName="gapCleared" value="#[(vars.gapCleared default []) ++ vars.milestoned.cleared]" doc:name="gapCleared + milestone" />
 								<set-variable variableName="readyLines" value="#[vars.milestoned.ready]" doc:name="readyLines with milestone" />
 							</when>
 						</choice>
@@ -669,6 +672,7 @@ ExpenseImport::attachAssignments(vars.readyLines, payload, vars.importCfg)]]>
 									</ee:variables>
 								</ee:transform>
 								<set-variable variableName="outcomes" value="#[vars.outcomes ++ vars.assigned.rejected]" doc:name="outcomes + no assignment" />
+								<set-variable variableName="gapCleared" value="#[(vars.gapCleared default []) ++ vars.assigned.cleared]" doc:name="gapCleared + assignment" />
 								<set-variable variableName="readyLines" value="#[vars.assigned.ready]" doc:name="readyLines with assignment" />
 							</when>
 						</choice>

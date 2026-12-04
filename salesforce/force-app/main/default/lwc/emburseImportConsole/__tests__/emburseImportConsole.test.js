@@ -136,6 +136,14 @@ describe('c-emburse-import-console', () => {
         expect(byDataId(element, 'polling-note')).not.toBeNull();
     });
 
+    it('tells the user on the Run now tab that an import takes a few minutes', async () => {
+        getSettings.mockResolvedValue(SETTINGS);
+        const element = mount();
+        await flushPromises();
+
+        expect(byDataId(element, 'run-wait-note').textContent).toContain('few minutes');
+    });
+
     it('hides the Dry run controls while the setting Show Dry Run is off', async () => {
         getSettings.mockResolvedValue(SETTINGS);
         const element = mount();

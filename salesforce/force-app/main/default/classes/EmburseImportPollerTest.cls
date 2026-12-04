@@ -74,7 +74,7 @@ private class EmburseImportPollerTest {
             Assert.areEqual(1, EmburseImportTestDataFactory.capturedRequests.size(), 'One GET');
             HttpRequest request = EmburseImportTestDataFactory.capturedRequests[0];
             Assert.areEqual('GET', request.getMethod(), 'GET');
-            Assert.areEqual('callout:Emburse_Mule/prc-expense-import/api/v1/expense-imports/mule-run-1', request.getEndpoint(), 'Run id appended to the configured path');
+            Assert.areEqual('callout:Mule_Integration_API/prc-expense-import/api/v1/expense-imports/mule-run-1', request.getEndpoint(), 'Run id appended to the configured path');
             Assert.isNull(request.getHeader('X-APIM-ID'), 'The secret header comes from the External Credential, never from code');
     
         }
@@ -235,7 +235,74 @@ private class EmburseImportPollerTest {
             // Then
             Assert.isTrue(EmburseImportTestDataFactory.capturedRequests.isEmpty(), 'No callout for either Run');
             Assert.areEqual('COMPLETED', reload(done.Id).Status__c, 'A final Run is not changed');
-    
+
         }
     }
+
+    // start - CRTN-234/245 - Sudarshan - 2026-12-04 (data-gap register)
+    private static String reportWithGaps(String status) {
+        Map<String, Object> report = (Map<String, Object>) JSON.deserializeUntyped(EmburseImportTestDataFactory.reportJson(status, false));
+        report.put('gapsTotal', 2);
+        report.put('gaps', new List<Object>{
+            new Map<String, Object>{ 'gapKey' => 'RESOURCE_NOT_FOUND|101179', 'gapType' => 'RESOURCE_NOT_FOUND', 'key' => '101179', 'name' => 'Jane Doe', 'lines' => 12, 'amount' => 100.5, 'currency' => 'USD', 'mixedCurrency' => false, 'reports' => new List<Object>{ 'PR-1' } },
+            new Map<String, Object>{ 'gapKey' => 'PROJECT_NOT_FOUND|P9', 'gapType' => 'PROJECT_NOT_FOUND', 'key' => 'P9', 'lines' => 3, 'amount' => 20, 'currency' => 'USD', 'mixedCurrency' => false, 'reports' => new List<Object>{ 'PR-2' } }
+        });
+        report.put('cleared', new List<Object>{ 'RESOURCE_NOT_FOUND|OLD' });
+        return JSON.serialize(report);
+    }
+
+    @IsTest
+    static void shouldWriteSnapshotAndRegister_WhenTheFinalReportHasGaps() {
+        System.runAs(EmburseImportTestDataFactory.runner()) {
+            // Given: an open gap from an earlier run that this run proves fixed
+            Emburse_Import_Run__c run = insertPolledRun();
+            insert new Emburse_Data_Gap__c(Gap_Key__c = 'RESOURCE_NOT_FOUND|OLD', Gap_Type__c = 'RESOURCE_NOT_FOUND', Status__c = 'Open');
+            setMock(200, reportWithGaps('COMPLETED_WITH_ERRORS'));
+
+            // When
+            Test.startTest();
+            new EmburseImportPoller(run.Id, 1).execute(null);
+            Test.stopTest();
+
+            // Then
+            Emburse_Import_Run__c result = [SELECT Data_Gap_Count__c, Data_Gaps_Json__c, Error_Text__c FROM Emburse_Import_Run__c WHERE Id = :run.Id];
+            Assert.areEqual(2, result.Data_Gap_Count__c.intValue(), 'Gap count copied to the run');
+            Assert.isTrue(result.Data_Gaps_Json__c.contains('RESOURCE_NOT_FOUND'), 'Snapshot copied to the run');
+            Assert.isNull(result.Error_Text__c, 'No register problem');
+            Assert.areEqual(3, [SELECT COUNT() FROM Emburse_Data_Gap__c], 'Two new gaps and the old one');
+            Assert.areEqual(run.Id, [SELECT Last_Run__c FROM Emburse_Data_Gap__c WHERE Gap_Key__c = 'PROJECT_NOT_FOUND|P9'].Last_Run__c, 'New gap linked to the run');
+            Assert.areEqual('Resolved', [SELECT Status__c FROM Emburse_Data_Gap__c WHERE Gap_Key__c = 'RESOURCE_NOT_FOUND|OLD'].Status__c, 'Cleared gap resolved');
+        }
+    }
+
+    @IsTest
+    static void shouldNotTouchTheRegister_WhenTheReportIsNotFinalYet() {
+        System.runAs(EmburseImportTestDataFactory.runner()) {
+            Emburse_Import_Run__c run = insertPolledRun();
+            setMock(200, reportWithGaps('RUNNING'));
+
+            Test.startTest();
+            new EmburseImportPoller(run.Id, 1).execute(null);
+            Test.stopTest();
+
+            Assert.areEqual(0, [SELECT COUNT() FROM Emburse_Data_Gap__c], 'The register is written only from the final report');
+        }
+    }
+
+    @IsTest
+    static void shouldLeaveTheRegisterAlone_WhenMuleSendsNoGaps() {
+        System.runAs(EmburseImportTestDataFactory.runner()) {
+            Emburse_Import_Run__c run = insertPolledRun();
+            insert new Emburse_Data_Gap__c(Gap_Key__c = 'RESOURCE_NOT_FOUND|OLD', Gap_Type__c = 'RESOURCE_NOT_FOUND', Status__c = 'Open');
+            setMock(200, EmburseImportTestDataFactory.reportJson('COMPLETED', false));
+
+            Test.startTest();
+            new EmburseImportPoller(run.Id, 1).execute(null);
+            Test.stopTest();
+
+            Assert.areEqual('Open', [SELECT Status__c FROM Emburse_Data_Gap__c].Status__c, 'An older Mule build changes nothing');
+            Assert.isNull([SELECT Data_Gap_Count__c FROM Emburse_Import_Run__c WHERE Id = :run.Id].Data_Gap_Count__c, 'No count without gap information');
+        }
+    }
+    // end - CRTN-234/245 - Sudarshan - 2026-12-04 (data-gap register)
 }

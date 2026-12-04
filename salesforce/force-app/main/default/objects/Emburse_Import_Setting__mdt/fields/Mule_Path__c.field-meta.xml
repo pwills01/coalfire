@@ -2,7 +2,7 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Mule_Path__c</fullName>
     <label>Import Service Path</label>
-    <description>Path appended to the Named Credential Emburse_Mule for the run endpoint. The poller appends / and the run id. Must start with /. No host and no secret here.</description>
+    <description>Path appended to the Named Credential Mule_Integration_API for the run endpoint. The poller appends / and the run id. Must start with /. No host and no secret here.</description>
     <inlineHelpText>Path of the expense import service. Do not change.</inlineHelpText>
     <type>Text</type>
     <defaultValue>&quot;/prc-expense-import/api/v1/expense-imports&quot;</defaultValue>

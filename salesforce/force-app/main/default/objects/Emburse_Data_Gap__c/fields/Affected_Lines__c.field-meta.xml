@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Affected_Lines__c</fullName>
+    <label>Affected Lines</label>
+    <description>Number of Emburse expense lines the gap blocked in the last run that saw it. CRTN-234/245.</description>
+    <inlineHelpText>Lines blocked in the last run.</inlineHelpText>
+    <type>Number</type>
+    <precision>8</precision>
+    <scale>0</scale>
+    <required>false</required>
+</CustomField>

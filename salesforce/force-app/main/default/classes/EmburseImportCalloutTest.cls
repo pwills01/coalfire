@@ -63,7 +63,7 @@ private class EmburseImportCalloutTest {
             Assert.areEqual(2, EmburseImportTestDataFactory.capturedRequests.size(), 'The POST, then the first poll');
             HttpRequest request = EmburseImportTestDataFactory.capturedRequests[0];
             Assert.areEqual('POST', request.getMethod(), 'POST');
-            Assert.areEqual('callout:Emburse_Mule/prc-expense-import/api/v1/expense-imports', request.getEndpoint(), 'Named Credential plus the configured path');
+            Assert.areEqual('callout:Mule_Integration_API/prc-expense-import/api/v1/expense-imports', request.getEndpoint(), 'Named Credential plus the configured path');
             Assert.isNull(request.getHeader('X-APIM-ID'), 'The secret header comes from the External Credential, never from code');
             Assert.areEqual('application/json', request.getHeader('Content-Type'), 'JSON body');
             Map<String, Object> body = (Map<String, Object>) JSON.deserializeUntyped(request.getBody());
