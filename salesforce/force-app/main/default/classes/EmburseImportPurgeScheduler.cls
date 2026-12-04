@@ -21,7 +21,6 @@ public with sharing class EmburseImportPurgeScheduler implements Schedulable {
      */
     public void execute(SchedulableContext context) {
         Database.executeBatch(new EmburseImportPurgeBatch(), BATCH_SIZE);
-        Database.executeBatch(new EmburseDataGapPurgeBatch(), BATCH_SIZE); // CRTN-234/245 2026-12-04: Resolved data gaps older than 90 days
     }
 
     /**

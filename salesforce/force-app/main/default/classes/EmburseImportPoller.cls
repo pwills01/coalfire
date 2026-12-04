@@ -21,8 +21,6 @@ public with sharing class EmburseImportPoller implements Queueable, Database.All
 
     private final Id runRecordId;
     private final Integer attempt;
-    /** Gaps of the last report this poll read (CRTN-234/245 2026-12-04); used by finish() for the data-gap register. */
-    private EmburseDataGapService.GapReport gapReport;
 
     /**
      * @param runRecordId Id of the Emburse_Import_Run__c to follow
@@ -83,7 +81,7 @@ public with sharing class EmburseImportPoller implements Queueable, Database.All
      * @return null when the report was applied; 'FATAL: ...' for an answer that will not fix itself; otherwise a
      *         short transient error text
      */
-    private String poll(Emburse_Import_Run__c run) {
+    private static String poll(Emburse_Import_Run__c run) {
         HttpResponse response;
         try {
             response = new Http().send(buildRequest(run));
@@ -96,7 +94,6 @@ public with sharing class EmburseImportPoller implements Queueable, Database.All
         if (code == 200) {
             try {
                 EmburseImportService.applyRunReport(run, response.getBody());
-                gapReport = EmburseDataGapService.parse(response.getBody()); // CRTN-234/245 2026-12-04: data-gap register
                 return null;
             } catch (EmburseImportException e) {
                 return e.getMessage();
@@ -119,38 +116,11 @@ public with sharing class EmburseImportPoller implements Queueable, Database.All
         return request;
     }
 
-    private void finish(Emburse_Import_Run__c run) {
+    private static void finish(Emburse_Import_Run__c run) {
         if (run.Finished_At__c == null) {
             run.Finished_At__c = System.now();
         }
         EmburseImportService.saveRun(run);
         EmburseImportService.notifyIfNeeded(run);
-        syncDataGaps(run);
-    }
-
-    /**
-     * CRTN-234/245 2026-12-04: updates the data-gap register from the final Mule report. Skipped when Mule sent no gaps (an older build) and when
-     * the status was forced to UNKNOWN by this poller (the last report was not final). A problem with the register never changes the run result:
-     * it is added to the error text of the run.
-     */
-    private void syncDataGaps(Emburse_Import_Run__c run) {
-        if (gapReport == null || !gapReport.present || run.Status__c == EmburseImportService.STATUS_UNKNOWN) {
-            return;
-        }
-        EmburseDataGapService.SyncResult result;
-        try {
-            result = EmburseDataGapService.sync(run.Id, gapReport, System.now());
-        } catch (Exception e) {
-            result = new EmburseDataGapService.SyncResult();
-            result.errorText = 'The data gap register was not updated (' + e.getTypeName() + '): ' + (e.getMessage() ?? '').left(300);
-        }
-        String note = result.errorText;
-        if (note == null && result.deferred > 0) {
-            note = 'The data gap register is behind by ' + result.deferred + ' gaps (DML row limit); the next run adds them.';
-        }
-        if (note != null) {
-            run.Error_Text__c = String.isBlank(run.Error_Text__c) ? note : (run.Error_Text__c + ' | ' + note).left(32768);
-            EmburseImportService.saveRun(run);
-        }
     }
 }

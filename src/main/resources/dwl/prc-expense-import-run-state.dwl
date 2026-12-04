@@ -19,7 +19,6 @@ ExpenseImport::runState(
 	vars.truncatedDays default [],
 	vars.runError,
 	vars.runReq, // CRTN-234/245 2026-11-24: request echo (trigger, reportIds, employeeIds, projectKeys)
-	vars.failedDays default [], // CRTN-234/245 2026-11-27: days Emburse did not answer for
-	vars.gapCleared default [] // CRTN-234/245 2026-12-04: gap keys whose lookup worked (data-gap register)
+	vars.failedDays default [] // CRTN-234/245 2026-11-27: days Emburse did not answer for
 )
 // end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
