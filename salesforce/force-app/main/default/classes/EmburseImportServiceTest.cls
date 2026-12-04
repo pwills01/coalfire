@@ -329,8 +329,8 @@ private class EmburseImportServiceTest {
             settings.mulePath = 'prc-expense-import/api/v1/expense-imports/';
             EmburseImportService.settingsOverride = settings;
 
-            Assert.areEqual('callout:Emburse_Mule/prc-expense-import/api/v1/expense-imports', EmburseImportService.runsEndpoint(), 'Path gets a leading slash and no trailing slash');
-            Assert.areEqual('callout:Emburse_Mule/prc-expense-import/api/v1/expense-imports/run%2F1', EmburseImportService.runEndpoint('run/1'), 'Run id is url-encoded');
+            Assert.areEqual('callout:Mule_Integration_API/prc-expense-import/api/v1/expense-imports', EmburseImportService.runsEndpoint(), 'Path gets a leading slash and no trailing slash');
+            Assert.areEqual('callout:Mule_Integration_API/prc-expense-import/api/v1/expense-imports/run%2F1', EmburseImportService.runEndpoint('run/1'), 'Run id is url-encoded');
     
         }
     }
