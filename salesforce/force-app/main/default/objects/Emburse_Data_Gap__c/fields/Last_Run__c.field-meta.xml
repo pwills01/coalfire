@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Last_Run__c</fullName>
+    <label>Last Run</label>
+    <description>The import run that last found the gap. Cleared when the run record is purged. CRTN-234/245.</description>
+    <inlineHelpText>Run that last found the gap.</inlineHelpText>
+    <type>Lookup</type>
+    <referenceTo>Emburse_Import_Run__c</referenceTo>
+    <relationshipName>Data_Gaps</relationshipName>
+    <relationshipLabel>Data Gaps</relationshipLabel>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <required>false</required>
+</CustomField>
