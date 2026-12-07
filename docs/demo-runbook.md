@@ -112,7 +112,7 @@ Dry run, `POST {{app}}/prc-revenue-journal/api/v1/postings`:
 { "period": "2026-12", "dryRun": true, "reversalPeriod": "2026-12", "transactionNames": ["RT-000030"] }
 ```
 **Run 6 Dec:** COMPLETED; `reversals.summary` 1 header, 1 journal `CRJ-REV-RT-000030-2-756224`, tran date 2026-12-01, debit 37,800 to account 54, credit 37,800 to account 274, NetSuite period Dec 2026 (id 316, open), header status Discarded, no problems. (`originalJournals` shows `MULTIPLE` rather than 4803863/1814969, so do not promise the original journal number in the dry run.)
-**Live reversal cannot run yet:** staging does not have the field `NetSuite_Reversal_Journal__c` nor the `REVERSED` status value (confirmed by query on 6 Dec; the files are in `sf/coalfire` but not deployed), and the field is not in `Mulesoft_Integration_PS`. Needs: deploy both (staging metadata write, section 9), add the field to the permission set, then live `"dryRun": false`. If you skip this, demo the reversal as a dry run only and say so.
+**Update 7 Dec: the field and the `REVERSED` value are now deployed and the integration permission set has edit access (done). The live reversal itself has not been run.** Original note: staging did not have the field `NetSuite_Reversal_Journal__c` nor the `REVERSED` status value (confirmed by query on 6 Dec; the files are in `sf/coalfire` but not deployed), and the field is not in `Mulesoft_Integration_PS`. Needs: deploy both (staging metadata write, section 9), add the field to the permission set, then live `"dryRun": false`. If you skip this, demo the reversal as a dry run only and say so.
 **Fallback.** Show NetSuite journal 4803863 and the dry-run output.
 **Reset (after a live reversal).** In NetSuite delete or reverse the reversing journal; set RT-000030 `syncStatus__c` back to ACKNOWLEDGED and clear `NetSuite_Reversal_Journal__c`.
 
@@ -168,7 +168,7 @@ Name caution: the Satori Cyber invoices (SIN000016, 21, 24) sit on NetSuite cust
 - PR-000097 `aHRiW000000028HWAQ` "Test Netsuite001" (Adobe): `CREATED` (would create), customer found NetSuite 4805, subsidiary 2, with the job body returned.
 - (Spare: PR-000099 `aHRiW00000002BVWAY` "Satori Project": would create, customer 441122 = "BigID".)
 **Live.** Same body for PR-000097 only with `"dryRun": false`. Expected (**not run**): `CREATED`, new job id, written to `NetSuite_Project_ID__c`; about 10 to 30 seconds. Then the same call again returns `UNCHANGED`.
-**Salesforce button.** The quick action "Send to NetSuite" exists on Project in staging, but its fields `NetSuite_Sync_Status__c`, `NetSuite_Sync_Error__c`, `NetSuite_Last_Sync__c` are **not deployed** (confirmed 6 Dec), so the button's result write will fail. Deploy the three fields from `sf/coalfire` (section 9) before showing it, and see pre-flight 6 for the host.
+**Salesforce button.** The quick action "Send to NetSuite" exists on Project in staging, and the three result fields (`NetSuite_Sync_Status__c`, `NetSuite_Sync_Error__c`, `NetSuite_Last_Sync__c`) exist (7 Dec deploy reported them unchanged; my 6 Dec query only failed because my API user cannot see them). Not clicked yet; see pre-flight 6 for the host.
 **Fallback.** Show PR-000091 / job 782889 and the UNCHANGED dry run. **Reset.** Clear `NetSuite_Project_ID__c` on PR-000097 and delete the NetSuite job (`DELETE .../record/v1/job/eid:aHRiW000000028HWAQ`); a re-run then links the job (LINKED) if you leave it in NetSuite.
 Customer auto-create (`netsuite.customer.autoCreate`) is off by default and not run; do not show.
 
@@ -265,3 +265,13 @@ Gaps found:
 | Project live PR-000097 | not run | |
 | Salesforce project button | not run | |
 | FX dry run | real | |
+
+
+## 12. Writes done on 7 Dec (staging only)
+
+- W1 done: SIN000006 `c2g__InvoiceDescription__c` = "Demo memo: SOC 2 readiness, Dec 2026" (undo: clear it).
+- W3 done: SCR000000 `c2g__Invoice__c` = SIN000006 (undo: clear it).
+- W4 done: deployed `NetSuite_Reversal_Journal__c` and `REVERSED` (deploy 0AfiW000000GLi2SAG) and added the field to `Mulesoft_Integration_PS` by a FieldPermissions insert (undo: delete that permission row, delete the field).
+- W5: the three project fields already existed; nothing changed.
+- W8 done: the three `Item_Mapping__mdt` product rows (ADD_ON BIA, BIA up to 5, TEST_ONLY NIST CSF) are `Active__c = false`; local files in `sf/coalfire` now carry the false value. Mule caches the rows 10 minutes, so wait or restart before the first live invoice.
+- W2, W6, W7 **not done**: the local app on port 8081 was not running on 7 Dec, and these all need it.
