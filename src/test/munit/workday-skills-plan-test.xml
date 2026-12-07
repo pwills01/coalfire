@@ -214,4 +214,132 @@ output application/java
 			<munit-tools:assert-that expression="#[vars.wdProps.allowUpdate]" is="#[MunitTools::equalTo(false)]" message="updates off by default" />
 		</munit:validation>
 	</munit:test>
+
+	<!-- PM and Language categories. Inline data: PM names end in a non-breaking space in Workday. -->
+	<munit:test name="workday-skills-pm-nonbreaking-space-test" doc:name="PM names match across non-breaking spaces">
+		<munit:behavior>
+			<ee:transform doc:name="Inline data">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="wdRows"><![CDATA[%dw 2.0
+output application/java
+---
+[
+	{ employeeId: "100671", category: "(PSA)PM Core Skills", skillName: "Initiation and Planning" ++ "\u00A0", level: 3 },
+	{ employeeId: "100671", category: "(PSA)PM Core Skills", skillName: "Quality, Risk, and Governance", level: 5 }
+]]]></ee:set-variable>
+					<ee:set-variable variableName="resources"><![CDATA[%dw 2.0
+output application/java
+---
+[{ Id: "C1", Employee_ID__c: "100671" }]]]></ee:set-variable>
+					<ee:set-variable variableName="catalog"><![CDATA[%dw 2.0
+output application/java
+---
+[
+	{ Id: "S1", Name: "Initiation and Planning" },
+	{ Id: "S2", Name: "Quality, Risk, and Governance" ++ "\u00A0" }
+]]]></ee:set-variable>
+					<ee:set-variable variableName="existing"><![CDATA[%dw 2.0
+output application/java
+---
+[]]]></ee:set-variable>
+					<ee:set-variable variableName="wdProps"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	ratingMap: { "2": "2 - Some Familiarity", "3": "3 - Comfortable", "4": "4 - Strong", "5": "5 - Expert" },
+	languageRatingMap: { "1": "1 - Limited Exposure", "2": "2 - Some Familiarity", "3": "3 - Comfortable", "4": "4 - Strong" },
+	approvalStatus: "", allowUpdate: false
+}]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</munit:behavior>
+			<munit:execution>
+				<ee:transform doc:name="Plan">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="plan" resource="dwl/workday-skills-plan.dwl" />
+					</ee:variables>
+				</ee:transform>
+			</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.plan.summary.exceptions]" is="#[MunitTools::equalTo(0)]" message="no exceptions" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.toCreate]" is="#[MunitTools::equalTo(2)]" message="both PM skills matched" />
+			<munit-tools:assert-that expression="#[(vars.plan.creates map $.pse__Rating__c) orderBy $]" is="#[MunitTools::equalTo(['3 - Comfortable', '5 - Expert'])]" message="2-5 map used for PM" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="workday-skills-language-levels-test" doc:name="Language rows use levels 1-4 and their own map">
+		<munit:behavior>
+			<ee:transform doc:name="Inline data">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="wdRows"><![CDATA[%dw 2.0
+output application/java
+---
+[
+	{ employeeId: "100671", category: "(PSA)Language", skillName: "English", level: 4 },
+	{ employeeId: "100671", category: "(PSA)Language", skillName: "Spanish", level: 1 },
+	{ employeeId: "100671", category: "(PSA)Language", skillName: "French", level: 0 },
+	{ employeeId: "100671", category: "(PSA)Language", skillName: "German", level: 5 },
+	{ employeeId: "100671", category: "(PSA)Technical Skill", skillName: "AI Governance", level: 1 }
+]]]></ee:set-variable>
+					<ee:set-variable variableName="resources"><![CDATA[%dw 2.0
+output application/java
+---
+[{ Id: "C1", Employee_ID__c: "100671" }]]]></ee:set-variable>
+					<ee:set-variable variableName="catalog"><![CDATA[%dw 2.0
+output application/java
+---
+[
+	{ Id: "L1", Name: "English" }, { Id: "L2", Name: "Spanish" }, { Id: "L3", Name: "French" },
+	{ Id: "L4", Name: "German" }, { Id: "S1", Name: "AI Governance" }
+]]]></ee:set-variable>
+					<ee:set-variable variableName="existing"><![CDATA[%dw 2.0
+output application/java
+---
+[]]]></ee:set-variable>
+					<ee:set-variable variableName="wdProps"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	ratingMap: { "2": "2 - Some Familiarity", "3": "3 - Comfortable", "4": "4 - Strong", "5": "5 - Expert" },
+	languageRatingMap: { "1": "1 - Limited Exposure", "2": "2 - Some Familiarity", "3": "3 - Comfortable", "4": "4 - Strong" },
+	approvalStatus: "", allowUpdate: false
+}]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</munit:behavior>
+			<munit:execution>
+				<ee:transform doc:name="Plan">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="plan" resource="dwl/workday-skills-plan.dwl" />
+					</ee:variables>
+				</ee:transform>
+			</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.plan.summary.rowsReceived]" is="#[MunitTools::equalTo(5)]" message="received" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.ignored]" is="#[MunitTools::equalTo(2)]" message="language level 0 and a non-language level 1 are ignored" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.toCreate]" is="#[MunitTools::equalTo(2)]" message="language levels 4 and 1 are created" />
+			<munit-tools:assert-that expression="#[(vars.plan.creates map $.pse__Rating__c) orderBy $]" is="#[MunitTools::equalTo(['1 - Limited Exposure', '4 - Strong'])]" message="language map: 1 to Limited Exposure, 4 (Native) to Strong" />
+			<munit-tools:assert-that expression="#[vars.plan.summary.exceptions]" is="#[MunitTools::equalTo(1)]" message="language level 5 has no mapping" />
+			<munit-tools:assert-that expression="#[vars.plan.exceptions[0].reason]" is="#[MunitTools::equalTo('No Certinia rating mapped for language level 5')]" message="language exception text" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="workday-props-language-map-test" doc:name="Props: language map loads from config">
+		<munit:execution>
+			<ee:transform doc:name="Props">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="wdProps" resource="dwl/workday-props.dwl" />
+				</ee:variables>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.wdProps.languageRatingMap['1']]" is="#[MunitTools::equalTo('1 - Limited Exposure')]" message="language level 1" />
+			<munit-tools:assert-that expression="#[vars.wdProps.languageRatingMap['4']]" is="#[MunitTools::equalTo('4 - Strong')]" message="language level 4 (Native)" />
+		</munit:validation>
+	</munit:test>
 </mule>

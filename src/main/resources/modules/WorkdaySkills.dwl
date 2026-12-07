@@ -6,20 +6,24 @@
  *
  * rows (request body, see api/prc-workday-skills.oas.yaml):
  *   { employeeId, category, skillName, level, workdaySkillName?, sourceKey? }
- *   skillName is the middleware's mapped name (SPP_SKILL_NAME); level is the raw Workday 2-5.
- * props: { ratingMap, approvalStatus, allowUpdate }
+ *   skillName is the middleware's mapped name (SPP_SKILL_NAME); level is the raw Workday 2-5,
+ *   or the SPP language level 1-4 for the Language category.
+ * props: { ratingMap, languageRatingMap, approvalStatus, allowUpdate }
  *
  * The middleware's WORKDAY_SKILLS view already applies the category and level filters, and the
  * same rules are applied here again so a different caller cannot write bad rows:
- *   - category starts "(PSA", excluding Inactive and Language categories
- *   - levels 0 and 1 (and blank) are ignored
+ *   - category starts "(PSA", excluding Inactive categories
+ *   - levels 0 and 1 (and blank) are ignored, except in a Language category (see below)
+ *   - Language categories: levels 1-4 (Beginner, Intermediate, Expert (Fluent), Native) are kept and use
+ *     their own rating map (props.languageRatingMap); level 0 is ignored; a level with no mapping is an exception
  *   - Workday employee ID with leading zeros removed = Contact.Employee_ID__c
- *   - skill name matched case-insensitively, trimmed
+ *   - skill name matched case-insensitively, trimmed; non-breaking spaces count as spaces (Workday PM
+ *     names end in one, for example "Initiation and Planning")
  * Nothing is dropped silently: misses go to exceptions, rule-based skips are counted as ignored.
  * Writes are keyed on resource + skill because the rating object has no external ID (query-and-diff).
  * Not sent by the middleware and not used: OpenAir/SPP ids and API_METHOD (they describe OpenAir state).
  */
-fun norm(s) = lower(trim((s default "") as String))
+fun norm(s) = lower(trim(((s default "") as String) replace /[\u00A0\u2007\u202F]/ with " "))
 fun stripZeros(id) = (trim((id default "") as String)) replace /^0+/ with ""
 fun categoryOf(row) = row.category default ""
 fun ratingOf(row) = do {
@@ -27,11 +31,12 @@ fun ratingOf(row) = do {
 	---
 	if (raw == "") 0 else floor(raw as Number)
 }
+fun isLanguage(row) = categoryOf(row) contains "Language"
 fun isEligible(row) =
 	(categoryOf(row) startsWith "(PSA")
 	and (not (categoryOf(row) contains "Inactive"))
-	and (not (categoryOf(row) contains "Language"))
-	and (ratingOf(row) >= 2)
+	and (ratingOf(row) >= (if (isLanguage(row)) 1 else 2))
+fun ratingMapFor(row, props) = if (isLanguage(row)) props.languageRatingMap else props.ratingMap
 
 fun pairKey(resourceId, skillId) = resourceId ++ "|" ++ skillId
 
@@ -46,7 +51,7 @@ fun plan(rows, resources, catalog, existing, props) = do {
 	var matched = eligible map (row) -> do {
 		var resource = resourceByEmp[stripZeros(row.employeeId)][0]
 		var skill = skillByName[norm(row.skillName)][0]
-		var label = props.ratingMap[ratingOf(row) as String]
+		var label = ratingMapFor(row, props)[ratingOf(row) as String]
 		---
 		{ row: row, resource: resource, skill: skill, rating: label }
 	}
@@ -104,6 +109,7 @@ fun plan(rows, resources, catalog, existing, props) = do {
 			sourceKey: m.row.sourceKey,
 			reason: if (m.resource == null) "No active Certinia resource for this Employee ID"
 				else if (m.skill == null) "Skill not in Certinia catalog"
+				else if (isLanguage(m.row)) "No Certinia rating mapped for language level " ++ (ratingOf(m.row) as String)
 				else "No Certinia rating mapped for Workday rating " ++ (ratingOf(m.row) as String)
 		}
 	}

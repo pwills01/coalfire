@@ -14,7 +14,7 @@ Postman or any OpenAPI tool. Where this guide and the spec differ, the spec wins
 | `README.pdf` | This guide |
 | `prc-workday-skills.oas.yaml` | The API contract |
 | `example_client.py` | Reference Python client (standard library only): batching, retries, totals |
-| `samples/` | Request bodies to try, `01` to `07` (see "Sample payloads") |
+| `samples/` | Request bodies to try, `01` to `08` (see "Sample payloads") |
 
 ## The call
 
@@ -51,7 +51,7 @@ The host and the secret differ per environment (dev, UAT, prod). Start with UAT.
 | `rows[].employeeId` | yes | Workday Employee ID as a **string**. Leading zeros are fine; Mule strips them. |
 | `rows[].category` | yes | `WORKDAY_SKILL_CATEGORY`, for example `(PSA)Technical Skill` |
 | `rows[].skillName` | yes | `SPP_SKILL_NAME`, the name after your Workday-to-SPP map. Matched to the Certinia skill name, ignoring case and surrounding spaces. |
-| `rows[].level` | yes | Raw Workday level as a JSON **number** (`4` or `4.0`), 0 to 5. A string such as `"4.0"` is rejected with a 400. |
+| `rows[].level` | yes | Raw Workday level as a JSON **number** (`4` or `4.0`), 0 to 5. For a Language row it is the SPP language level, 1 to 4. A string such as `"4.0"` is rejected with a 400. |
 | `rows[].workdaySkillName` | no | Raw `SKILL_ITEM`. Only echoed in exceptions. |
 | `rows[].sourceKey` | no | Your own row key. Only echoed in exceptions and update previews. |
 
@@ -74,9 +74,10 @@ Three things differ from the SPP job:
 
 1. **Send the full snapshot.** Do not filter on `API_METHOD`, and do not apply `limit 100`. `API_METHOD` is a diff against
    OpenAir; Mule makes its own diff against Certinia.
-2. **Skills only for now.** The view also returns Work Experience and Language rows. Leave them out. Mule ignores them anyway.
-3. **Mule applies the same filters again.** It ignores categories that do not start with `(PSA`, or that contain `Inactive`
-   or `Language`, and levels below 2. These rows are counted as `ignored`, not treated as errors.
+2. **Skills, PM categories and Language.** Send the skill rows, the PM categories (they are ordinary skills) and the Language rows, with the language level as sent to SPP (1 to 4). Leave out Work Experience, Government Clearance and Location for now: they are still being decided. Work Experience rows (level 1) would be ignored anyway, but Government Clearance and Location rows would come back as exceptions.
+3. **Mule applies the same filters again.** It ignores categories that do not start with `(PSA` or that contain `Inactive`, and
+   levels below 2. In a Language category it keeps levels 1 to 4 and ignores only level 0. These rows are counted as `ignored`, not
+   treated as errors.
 
 `example_client.py` has a query that applies these points.
 
@@ -99,6 +100,10 @@ A worker and skill repeated within one call keeps the highest level. Across call
    Proposed map, not yet confirmed by the business: 2 to `2 - Some Familiarity`, 3 to `3 - Comfortable`, 4 to `4 - Strong`,
    5 to `5 - Expert`.
 4. Compares with the existing rating for that worker and skill, and labels it create, update or unchanged.
+   Language rows use their own map, from the level SPP uses: 1 (Beginner) to `1 - Limited Exposure`, 2 (Intermediate) to
+   `2 - Some Familiarity`, 3 (Expert, Fluent) to `3 - Comfortable`, 4 (Native) to `4 - Strong`. Also proposed, not yet confirmed.
+   A language level with no mapping comes back as an exception. The language and PM names must exist as Certinia skills; the
+   Certinia admin is adding them.
 5. On a live run, creates the new ratings. Existing ratings are changed only where Mule's `allowUpdate` setting is on
    for that environment; otherwise the change is listed in `updatePreview` and left alone. The response shows which
    (`updatesEnabled`).
@@ -167,11 +172,12 @@ They use real staging employee IDs and skill names, so they only match in that o
 | `03-dry-run-exceptions-and-ignored.json` | 5 ignored, 1 to create, 2 exceptions |
 | `04a`, `04b`, `04c` | 400 for an empty `rows`, a missing `level`, a `level` of 7 |
 | `05-LIVE-single-create.json` | **Writes** one rating |
+| `08-dry-run-language-and-pm.json` | Two language rows and two PM rows. Until the language and PM names are added to the Certinia catalog, all four come back as exceptions ("Skill not in Certinia catalog"). Once they exist: 4 to create. |
 | `06-dry-run-update.json`, `07-LIVE-update.json` | Update path; needs `allowUpdate` on. `07` **writes** |
 
 ## Known limits and open items
 
-- Skills only. Certifications will be a second operation, once their data carries the Employee ID, issuer and expiration date.
+- Skills, PM categories and Language. Certifications will be a second operation, once their data carries the Employee ID, issuer and expiration date. Onboarded Accounts (Work Experience), Government Clearance and Location are decided or pending and will follow.
 - No removals, and no dates or years of experience: only the rating is written. Approval Status is not written yet.
 - The rating map is a proposal and still needs the practice leads' sign-off. It does not affect your payload.
 - Skill names must match the Certinia catalog. Names the middleware's SPP map produces that Certinia does not have come

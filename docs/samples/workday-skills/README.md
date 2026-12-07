@@ -14,6 +14,8 @@ Values come from `coalfire-staging` (checked 2026-11-17). They will go stale if 
 | `07-LIVE-update.json` | **Overwrites the test rating.** `written.updates`: 1 attempted, 1 succeeded. The rating becomes `3 - Comfortable`. |
 
 To put it back, send `05-LIVE-single-create.json` again: with updates on it is now an update from level 3 to level 2.
+| `08-dry-run-language-and-pm.json` | Two language rows (English 4, Spanish 1) and two PM rows (names end in a non-breaking space). Until those names exist in the Certinia catalog: `exceptions` 4, "Skill not in Certinia catalog". Once they exist: `toCreate` 4, with ratings `4 - Strong`, `1 - Limited Exposure`, `3 - Comfortable`, `5 - Expert`. |
+| `09-LIVE-language-and-pm.json` | **Writes four ratings** for employee 100671 (same rows as `08`, `dryRun: false`). Needs the four test skills in staging. Expect `written.creates` 4 attempted, 4 succeeded, with `4 - Strong` (English), `1 - Limited Exposure` (Spanish), `3 - Comfortable` and `5 - Expert` (the PM rows). Send it again: `unchanged` 4. |
 
 Also try: no `X-APIM-ID` header gives 401; a body with `dryRun` omitted behaves as a dry run.
 

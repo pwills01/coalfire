@@ -23,6 +23,8 @@ var table = {
 	"APP:MISSING_PROJECT_MAPPING": { status: 422, code: "MISSING_PROJECT_MAPPING", retryable: false },
 	"APP:AMBIGUOUS_PROJECT_MAPPING": { status: 422, code: "AMBIGUOUS_PROJECT_MAPPING", retryable: false },
 	"APP:PROJECT_INCOMPLETE": { status: 422, code: "PROJECT_INCOMPLETE", retryable: false },
+	"APP:CUSTOMER_INCOMPLETE": { status: 422, code: "CUSTOMER_INCOMPLETE", retryable: false },
+	"APP:CUSTOMER_NAME_CONFLICT": { status: 422, code: "CUSTOMER_NAME_CONFLICT", retryable: false },
 	"APP:ITEM_SUBSIDIARY_MISMATCH": { status: 422, code: "ITEM_SUBSIDIARY_MISMATCH", retryable: false },
 	"APP:TOO_MANY_CANDIDATES": { status: 422, code: "TOO_MANY_CANDIDATES", retryable: false },
 	"APP:TAX_RESULT_INVALID": { status: 422, code: "TAX_RESULT_INVALID", retryable: false },

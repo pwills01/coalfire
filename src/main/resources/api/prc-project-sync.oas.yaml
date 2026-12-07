@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-project-sync
-  version: 1.0.0
+  version: 1.2.0
   description: |
     Process API. Creates the NetSuite project (job) for Certinia projects (`pse__Proj__c`) that have none, and writes the NetSuite
     internal id back to `pse__Proj__c.NetSuite_Project_ID__c`. SuiteProjects Pro did this overnight; revenue journals, hours, expenses and
@@ -20,9 +20,12 @@ info:
     **Idempotent.** The write-back of the NetSuite id is the commit point. If it fails (`WRITEBACK_FAILED`, retryable) the job already exists
     and the next call finds it by external id and links it, so a job is never created twice.
 
-    **Customer.** The NetSuite customer of the project's Account must already exist (the account sync is handled elsewhere): the job `parent`
-    is that customer, found by `custentity_oa_sfa_id` in the subsidiary mapped from the project company (`mappings/project-company-subsidiary.json`),
-    else in any subsidiary. A project whose customer is missing is `REJECTED` with `MISSING_CUSTOMER_MAPPING`.
+    **Customer.** The job `parent` is the NetSuite customer of the project's Account, found by `custentity_oa_sfa_id` in the subsidiary mapped
+    from the project company (`mappings/project-company-subsidiary.json`), else in any subsidiary. When no customer carries the Account Id in
+    any subsidiary and `netsuite.customer.autoCreate` is on, the customer is created from the Salesforce Account first (name, billing address,
+    phone, optional email; subsidiary and currency from the project) and the result shows `customerAction: CREATED`; a dry run shows
+    `WOULD_CREATE` and the customer body in `customerBody`, and creates nothing. With `autoCreate` off, or when the customer exists only in
+    another subsidiary, the project is `REJECTED` with `MISSING_CUSTOMER_MAPPING`. Before a create, a customer with the same company name (case-insensitive, any subsidiary) stops it: `REJECTED` with `CUSTOMER_NAME_CONFLICT`.
 
     **Auth.** Requires the `X-APIM-ID` header.
 servers:
@@ -113,7 +116,15 @@ components:
         action: { type: string, enum: [UNCHANGED, LINKED, LINKED_LEGACY, CREATED, REJECTED] }
         dryRun: { type: boolean }
         netsuiteProjectId: { type: string, description: 'NetSuite job internal id (not on a dry run that would create it).' }
-        customerNetsuiteId: { type: string }
+        customerNetsuiteId: { type: string, description: 'Not present on a dry run that would create the customer.' }
+        customerAction:
+          type: string
+          enum: [FOUND, CREATED, WOULD_CREATE]
+          description: FOUND = the NetSuite customer existed. CREATED = created from the Salesforce Account. WOULD_CREATE = dry run, nothing written.
+        customerBody:
+          type: object
+          description: Dry run only, when the customer would be created. The NetSuite customer body that would be sent.
+          additionalProperties: true
         subsidiary: { type: string }
         body:
           type: object
@@ -127,7 +138,8 @@ components:
         code:
           type: string
           description: |
-            `MISSING_CUSTOMER_MAPPING` (no NetSuite customer for the Account in the mapped subsidiary: run the account sync), `AMBIGUOUS_CUSTOMER_MAPPING`,
+            `MISSING_CUSTOMER_MAPPING` (no NetSuite customer for the Account in the mapped subsidiary, and it was not created: `netsuite.customer.autoCreate` is off or the customer exists only in another subsidiary), `AMBIGUOUS_CUSTOMER_MAPPING`,
+            `CUSTOMER_NAME_CONFLICT` (a NetSuite customer with the same company name already exists, with no or another Account Id; nothing is created, also on a dry run: link the customer by setting `custentity_oa_sfa_id`), `CUSTOMER_INCOMPLETE` (the customer cannot be created: the Account has no Name, or no subsidiary is mapped and `netsuite.customer.defaultSubsidiary` is blank, or the Account was not found),
             `AMBIGUOUS_PROJECT_MAPPING` (more than one NetSuite job matches), `PROJECT_INCOMPLETE` (no Account, Name or Start Date),
             `NETSUITE_REJECTED` (422, for example an invalid reference or a missing required field), `NETSUITE_UNAVAILABLE` (retryable),
             `NETSUITE_AUTH_FAILED`, `WRITEBACK_FAILED` (retryable: the job exists, its id is not yet in Certinia), `CERTINIA_UNAVAILABLE` (retryable), `INTERNAL_ERROR`.

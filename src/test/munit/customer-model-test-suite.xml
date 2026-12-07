@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- DataWeave module tests for creating a missing NetSuite customer (modules/CustomerModel.dwl). Synthetic data only. -->
+	<munit:config name="customer-model-test-suite.xml" />
+
+	<munit:test name="CUST-01-body-and-validation" doc:name="CUST-01 customer body">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::CustomerModel
+output application/java
+var props = {
+	currency: { USD: "1", GBP: "2" },
+	customer: { customForm: "", category: "7", terms: "", entityStatus: "13", taxItem: "418", sfaIdField: "custentity_oa_sfa_id", openAirExportField: "custentity_oa_export_to_openair" }
+}
+var cfg = { accountEmailField: "Invoice_Email__c", accountStateField: "BillingStateCode", accountCountryField: "BillingCountryCode" }
+var acc = CustomerModel::toCanonical({
+	Id: "001000000000001AAA", Name: "Synthetic Client", BillingStreet: "1 Test St", BillingCity: "Testville", BillingPostalCode: "12345",
+	BillingStateCode: "CO", BillingCountryCode: "US", Phone: "555-0100", Invoice_Email__c: "ap@example.test"
+}, cfg)
+var full = acc ++ { externalId: acc.accountId, subsidiary: "2", currency: "USD" }
+var bare = { accountId: "001000000000002AAA", name: "Bare Client", externalId: "001000000000002AAA", subsidiary: "3", currency: "XXX" }
+---
+{
+	fields: CustomerModel::fields(cfg),
+	acc: acc,
+	body: CustomerModel::toNetSuite(full, props),
+	bare: CustomerModel::toNetSuite(bare, props),
+	missingNone: CustomerModel::missing(acc, "2"),
+	missingBoth: CustomerModel::missing({ name: "" }, ""),
+	missingSub: CustomerModel::missing(acc, null),
+	queryOk: CustomerModel::nameQuery("  O'Brien & Sons, Inc. ", "custentity_oa_sfa_id") == "SELECT id, companyname, subsidiary, custentity_oa_sfa_id AS sfaid FROM customer WHERE LOWER(companyname) = 'o''brien & sons, inc.' FETCH FIRST 10 ROWS ONLY",
+	matches: CustomerModel::nameMatches([{ id: 5, companyname: "X", subsidiary: 2, sfaid: null }, { id: 6, companyname: "X", subsidiary: 3, sfaid: "001000000000009AAA" }]),
+	msg: CustomerModel::nameConflictMessage("001000000000001AAA", CustomerModel::nameMatches([{ id: 5, companyname: "X", subsidiary: 2, sfaid: null }]))
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.fields contains 'Invoice_Email__c']" is="#[MunitTools::equalTo(true)]" doc:name="email field is read" />
+			<munit-tools:assert-that expression="#[payload.acc.state]" is="#[MunitTools::equalTo(&quot;CO&quot;)]" doc:name="state" />
+			<munit-tools:assert-that expression="#[payload.body.companyName]" is="#[MunitTools::equalTo(&quot;Synthetic Client&quot;)]" doc:name="name" />
+			<munit-tools:assert-that expression="#[payload.body.subsidiary.id]" is="#[MunitTools::equalTo(&quot;2&quot;)]" doc:name="subsidiary" />
+			<munit-tools:assert-that expression="#[payload.body.currency.id]" is="#[MunitTools::equalTo(&quot;1&quot;)]" doc:name="USD to 1" />
+			<munit-tools:assert-that expression="#[payload.body.custentity_oa_sfa_id]" is="#[MunitTools::equalTo(&quot;001000000000001AAA&quot;)]" doc:name="Salesforce Account Id carried" />
+			<munit-tools:assert-that expression="#[payload.body.category.id]" is="#[MunitTools::equalTo(&quot;7&quot;)]" doc:name="category sent when set" />
+			<munit-tools:assert-that expression="#[payload.body.taxItem.id]" is="#[MunitTools::equalTo(&quot;418&quot;)]" doc:name="tax item sent when set" />
+			<munit-tools:assert-that expression="#[payload.body.custentity_oa_export_to_openair]" is="#[MunitTools::equalTo(false)]" doc:name="OpenAir export off" />
+			<munit-tools:assert-that expression="#[payload.body.customForm]" is="#[MunitTools::nullValue()]" doc:name="blank form not sent" />
+			<munit-tools:assert-that expression="#[payload.body.addressBook.items[0].addressBookAddress.country.id]" is="#[MunitTools::equalTo(&quot;US&quot;)]" doc:name="country code" />
+			<munit-tools:assert-that expression="#[payload.body.addressBook.items[0].defaultBilling]" is="#[MunitTools::equalTo(true)]" doc:name="default billing" />
+			<munit-tools:assert-that expression="#[payload.bare.addressBook]" is="#[MunitTools::nullValue()]" doc:name="no address block without address" />
+			<munit-tools:assert-that expression="#[payload.bare.currency]" is="#[MunitTools::nullValue()]" doc:name="unknown currency not sent" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.missingNone)]" is="#[MunitTools::equalTo(0)]" doc:name="complete" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.missingBoth)]" is="#[MunitTools::equalTo(2)]" doc:name="name and subsidiary missing" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.missingSub)]" is="#[MunitTools::equalTo(1)]" doc:name="subsidiary missing" />
+			<munit-tools:assert-that expression="#[payload.queryOk]" is="#[MunitTools::equalTo(true)]" doc:name="name trimmed, quote doubled, lower-cased" />
+			<munit-tools:assert-that expression="#[payload.matches[0].id]" is="#[MunitTools::equalTo(&quot;5&quot;)]" doc:name="match id as string" />
+			<munit-tools:assert-that expression="#[payload.matches[1].accountId]" is="#[MunitTools::equalTo(&quot;001000000000009AAA&quot;)]" doc:name="match account id" />
+			<munit-tools:assert-that expression="#[payload.msg contains 'no Account Id']" is="#[MunitTools::equalTo(true)]" doc:name="message says no Account Id" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- The job key check in sys-netsuite-find-job-once-subflow: "not a and b" means "not (a and b)" in DataWeave, which rejected every project that had a legacy id. -->
+	<munit:test name="NSJOB-01-job-key-validation" doc:name="NSJOB-01 job key validation">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+fun bad(k) = (not ((k.externalId default '') matches /^[A-Za-z0-9_-]{1,80}$/)) or ((not isEmpty(k.legacyId)) and (not (k.legacyId matches /^[A-Za-z0-9_-]{1,40}$/)))
+---
+{
+	legacyOk: bad({ externalId: "aHRiW000000020DWAQ", legacyId: "65483" }),
+	noLegacy: bad({ externalId: "aHRiW000000020DWAQ", legacyId: null }),
+	legacyBad: bad({ externalId: "aHRiW000000020DWAQ", legacyId: "65 483" }),
+	externalBad: bad({ externalId: "a b", legacyId: "65483" })
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.legacyOk]" is="#[MunitTools::equalTo(false)]" doc:name="valid legacy id accepted" />
+			<munit-tools:assert-that expression="#[payload.noLegacy]" is="#[MunitTools::equalTo(false)]" doc:name="no legacy id accepted" />
+			<munit-tools:assert-that expression="#[payload.legacyBad]" is="#[MunitTools::equalTo(true)]" doc:name="space in legacy id refused" />
+			<munit-tools:assert-that expression="#[payload.externalBad]" is="#[MunitTools::equalTo(true)]" doc:name="bad external id refused" />
+		</munit:validation>
+	</munit:test>
+</mule>

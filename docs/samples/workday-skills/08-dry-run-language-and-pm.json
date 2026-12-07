@@ -1,0 +1,38 @@
+{
+  "runId": "sample-08",
+  "dryRun": true,
+  "batch": {
+    "number": 1,
+    "of": 1
+  },
+  "rows": [
+    {
+      "employeeId": "100671",
+      "category": "(PSA)Language",
+      "skillName": "English",
+      "level": 4,
+      "sourceKey": "S08-1"
+    },
+    {
+      "employeeId": "100671",
+      "category": "(PSA)Language",
+      "skillName": "Spanish",
+      "level": 1,
+      "sourceKey": "S08-2"
+    },
+    {
+      "employeeId": "100671",
+      "category": "(PSA)PM Core Skills",
+      "skillName": "Initiation and Planning\u00a0",
+      "level": 3,
+      "sourceKey": "S08-3"
+    },
+    {
+      "employeeId": "100671",
+      "category": "(PSA)PM Core Skills",
+      "skillName": "Quality, Risk, and Governance\u00a0",
+      "level": 5,
+      "sourceKey": "S08-4"
+    }
+  ]
+}

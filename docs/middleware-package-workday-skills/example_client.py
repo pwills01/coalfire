@@ -28,6 +28,8 @@ TIMEOUT_SECONDS = 120
 # Rows come from the same view the SPP job reads. Do NOT filter on API_METHOD and do NOT apply the
 # "limit 100": Mule needs the full snapshot and decides create, update or unchanged itself.
 # SKILL_LEVEL must reach the API as a JSON number (cast it); EMPLOYEE_ID must stay a string.
+# Language rows (category '(PSA)Language') are included; their level is the SPP language level, 1 to 4.
+# Work Experience, Government Clearance and Location are left out until their handling is decided.
 SNOWFLAKE_QUERY = """
 SELECT  EMPLOYEE_ID                       AS employee_id,
         WORKDAY_SKILL_CATEGORY            AS category,
@@ -37,8 +39,7 @@ SELECT  EMPLOYEE_ID                       AS employee_id,
 FROM    CFS_OPENAIR.INTEGRATIONS.WORKDAY_SKILLS
 WHERE   WORKDAY_SKILL_CATEGORY LIKE '(PSA%'
 AND     WORKDAY_SKILL_CATEGORY NOT LIKE '(PSA%Inactive%'
-AND     WORKDAY_SKILL_CATEGORY NOT LIKE '(PSA%Language%'
-AND     WORKDAY_SKILL_CATEGORY <> '(PSA)Work Experience'
+AND     WORKDAY_SKILL_CATEGORY NOT IN ('(PSA)Work Experience', '(PSA)Government Clearance', '(PSA)Location')
 """
 
 
