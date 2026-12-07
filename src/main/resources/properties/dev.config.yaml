@@ -52,6 +52,11 @@ certinia:
     # Blank = not read, not sent.
     projectLegacyId: "Legacy_Project_Id__c"
     projectCustomerPo: "Customer_PO__c"
+    # Account fields read to create a missing NetSuite customer. Blank = not read. State and country need the Salesforce state/country
+    # picklists (BillingStateCode, BillingCountryCode); use BillingState and BillingCountry if the org does not have them.
+    accountEmail: ""
+    accountState: "BillingStateCode"
+    accountCountry: "BillingCountryCode"
     # Ship-to address on each export line (docs/ship-to-address-design.md): the invoice line's compound address, read as
     # <prefix>Street__s, City__s, StateCode__s, PostalCode__s, CountryCode__s. Credit note lines read the credited invoice line's.
     # Blank = not read, so no ship-to is sent or warned about.
@@ -117,6 +122,18 @@ netsuite:
   # (production setting; retest in the sandbox first).
   formBySubsidiary:
     enabled: "true"
+  # NetSuite customer created when a project's Account has none (prc-project-sync, docs/project-sync-design.md section 10).
+  # autoCreate false = a missing customer rejects the project (MISSING_CUSTOMER_MAPPING), as before. Ids below are NetSuite internal ids
+  # (blank = not sent); copy them from customers OpenAir exported (SuiteQL on customer) before turning autoCreate on.
+  customer:
+    autoCreate: "false"
+    defaultSubsidiary: ""                   # used only when the project company has no subsidiary mapping
+    customForm: ""                          # blank = the NetSuite default (sandbox create form: 72 CFS Customer Form - Contract Renewals)
+    category: ""                            # none on the existing customers seen
+    terms: ""                               # NO default in NetSuite, set per client: decide a value before go-live (see design doc section 10)
+    entityStatus: ""                        # blank = the NetSuite default (13 CUSTOMER-Closed Won)
+    taxItem: "418"                          # AVATAX, as on the existing customers (not a create-form default); blank = not sent
+    openAirExportField: ""                  # the create form already defaults custentity_oa_export_to_openair to false; set the field name to send false explicitly
   # NetSuite project (job) created by prc-project-sync. Field names are job custentity ids (blank = not sent); status ids are
   # jobstatus ids: 1 Closed, 2 In Progress, 3 Not Awarded, 4 Pending, 5 Awarded.
   job:
@@ -196,6 +213,13 @@ workday:
       w3: "3 - Comfortable"
       w4: "4 - Strong"
       w5: "5 - Expert"
+    # Language: the middleware sends the SPP language level 1-4 (Beginner, Intermediate, Expert (Fluent), Native).
+    # Same-number map chosen 2026-12-04 (Native -> "4 - Strong"); practice leads to confirm. A blank entry sends that level to the exceptions.
+    language:
+      l1: "1 - Limited Exposure"
+      l2: "2 - Some Familiarity"
+      l3: "3 - Comfortable"
+      l4: "4 - Strong"
     approvalStatus: ""        # pse__Approval_Status__c value to write (open item 11). Blank = not sent.
     allowUpdate: "true"      # true = overwrite the rating on an existing resource+skill row (open item 10)
 

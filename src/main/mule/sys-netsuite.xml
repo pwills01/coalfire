@@ -500,9 +500,11 @@ var rows = valid map { id: ($.id as String), subsidiary: (($.subsid default "") 
 		</ee:transform>
 		<choice doc:name="Customer found?">
 			<when expression="#[isEmpty(payload.valid)]">
+				<set-variable variableName="customerMissingKind" value="NONE" doc:name="no customer at all" />
 				<raise-error type="APP:NOT_FOUND" description="#['No active NetSuite customer carries Salesforce Account Id ' ++ vars.customerAccountId]" doc:name="Raise NOT_FOUND" />
 			</when>
 			<when expression="#[isEmpty(payload.matches)]">
+				<set-variable variableName="customerMissingKind" value="OTHER_SUBSIDIARY" doc:name="customer in another subsidiary" />
 				<raise-error type="APP:NOT_FOUND" description="#['NetSuite customer ' ++ (payload.valid map $.id joinBy ', ') ++ ' carries Salesforce Account Id ' ++ vars.customerAccountId ++ ' but is in subsidiary ' ++ (payload.valid map $.subsidiary joinBy ', ') ++ ', not ' ++ payload.wanted ++ '. Create or link the customer record for that subsidiary.']" doc:name="Raise NOT_FOUND (other subsidiary)" />
 			</when>
 			<when expression="#[sizeOf(payload.matches) > 1]">
@@ -530,6 +532,140 @@ var rows = valid map { id: ($.id as String), subsidiary: (($.subsid default "") 
 		<ee:transform doc:name="To canonical customer">
 			<ee:message>
 				<ee:set-payload resource="dwl/netsuite-customer-response.dwl" />
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Create a NetSuite customer (idempotent upsert on the external id = the Salesforce Account Id, as the job upsert does).
+	     Input: payload = canonical customer { externalId, name, subsidiary, currency, street, city, state, zip, country, phone, email, accountId }.
+	     Output: { netsuiteCustomerId, name, subsidiaryId } (the same shape as the customer lookup). Callers look the customer up first
+	     (sys-netsuite-get-customer-subflow) and only call this when it is missing: see prc-customer-ensure-subflow. -->
+	<sub-flow name="sys-netsuite-upsert-customer-subflow" doc:name="sys-netsuite-upsert-customer-subflow">
+		<!-- one retry after a 401 (stale cached token) with a fresh token, like the other NetSuite calls -->
+		<set-variable variableName="nsRetryUpsertCustomer" value="#[payload]" doc:name="Keep the payload for a retry" />
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="sys-netsuite-upsert-customer-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<set-payload value="#[vars.nsRetryUpsertCustomer]" doc:name="Restore the payload" />
+					<flow-ref name="sys-netsuite-upsert-customer-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<sub-flow name="sys-netsuite-upsert-customer-once-subflow" doc:name="sys-netsuite-upsert-customer-once-subflow">
+		<ee:transform doc:name="Capture input, props">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="customerIn"><![CDATA[%dw 2.0
+output application/java
+---
+payload]]></ee:set-variable>
+				<ee:set-variable variableName="netsuiteProps" resource="dwl/netsuite-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Valid input?">
+			<when expression="#[(not (vars.customerIn is Object)) or isEmpty(vars.customerIn.name) or isEmpty(vars.customerIn.subsidiary) or (not ((vars.customerIn.externalId default '') matches /^[a-zA-Z0-9]{15,18}$/))]">
+				<raise-error type="APP:BAD_REQUEST" description="A customer needs name, subsidiary and an externalId that is a 15 or 18 character Salesforce Account Id" doc:name="Raise BAD_REQUEST" />
+			</when>
+		</choice>
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+		<ee:transform doc:name="Canonical to NetSuite customer body">
+			<ee:message>
+				<ee:set-payload resource="dwl/netsuite-customer-body.dwl" />
+			</ee:message>
+		</ee:transform>
+		<try doc:name="Upsert">
+			<http:request config-ref="NetSuite_REST_Request_config" method="PUT" path="#[p('netsuite.restBasePath') ++ '/customer/eid:' ++ vars.customerIn.externalId]" doc:name="Upsert customer">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+			</http:request>
+			<error-handler>
+				<on-error-propagate type="APP:NS_REJECTED" logException="true">
+					<raise-error type="APP:NS_REJECTED" description="#['NetSuite rejected the customer: ' ++ (error.errorMessage.payload.'o:errorDetails'[0].detail default error.description default '')]" doc:name="Raise NS_REJECTED with detail" />
+				</on-error-propagate>
+			</error-handler>
+		</try>
+		<http:request config-ref="NetSuite_REST_Request_config" method="GET" sendBodyMode="NEVER" path="#[p('netsuite.restBasePath') ++ '/customer/eid:' ++ vars.customerIn.externalId]" doc:name="Read back customer">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+		</http:request>
+		<ee:transform doc:name="To canonical customer">
+			<ee:message>
+				<ee:set-payload resource="dwl/netsuite-customer-response.dwl" />
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Find NetSuite customers by exact (case-insensitive) company name, for the same-name check before a create.
+	     Input: vars.customerNameQuery (SuiteQL text from CustomerModel::nameQuery). Output { matches: [{ id, name, subsidiary, accountId }] }; empty = none. -->
+	<sub-flow name="sys-netsuite-find-customer-by-name-subflow" doc:name="sys-netsuite-find-customer-by-name-subflow">
+		<try doc:name="Run, retry once on 401">
+			<flow-ref name="sys-netsuite-find-customer-by-name-once-subflow" doc:name="run" />
+			<error-handler>
+				<on-error-continue type="APP:NS_AUTH" logException="false" doc:name="Stale token">
+					<flow-ref name="sys-netsuite-refresh-token-subflow" doc:name="refresh token" />
+					<flow-ref name="sys-netsuite-find-customer-by-name-once-subflow" doc:name="run again" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<sub-flow name="sys-netsuite-find-customer-by-name-once-subflow" doc:name="sys-netsuite-find-customer-by-name-once-subflow">
+		<flow-ref name="sys-netsuite-get-token-subflow" doc:name="token" />
+		<set-payload value="#[output application/json --- { q: vars.customerNameQuery }]" doc:name="SuiteQL body" />
+		<http:request config-ref="NetSuite_REST_Request_config" method="POST" path="/services/rest/query/v1/suiteql" doc:name="Find customers by name">
+				<error-mapping sourceType="HTTP:NOT_FOUND" targetType="APP:NOT_FOUND" />
+				<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:NS_REJECTED" />
+				<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:NS_AUTH" />
+				<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:NS_UNAVAILABLE" />
+				<error-mapping sourceType="ANY" targetType="APP:NS_REJECTED" />
+				<http:headers><![CDATA[#[output application/java
+---
+{ 'Authorization': 'Bearer ' ++ vars.nsToken, 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Correlation-ID': vars.correlationId default '', 'Prefer': 'transient' }]]]></http:headers>
+		</http:request>
+		<ee:transform doc:name="Matches">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+import modules::CustomerModel
+output application/java
+---
+{ matches: CustomerModel::nameMatches(payload.items) }]]></ee:set-payload>
 			</ee:message>
 		</ee:transform>
 	</sub-flow>
@@ -573,7 +709,7 @@ var conds = [
 			</ee:message>
 		</ee:transform>
 		<choice doc:name="Valid keys?">
-			<when expression="#[(not ((vars.jobKey.externalId default '') matches /^[A-Za-z0-9_-]{1,80}$/)) or (not isEmpty(vars.jobKey.legacyId) and (not (vars.jobKey.legacyId matches /^[A-Za-z0-9_-]{1,40}$/)))]">
+			<when expression="#[(not ((vars.jobKey.externalId default '') matches /^[A-Za-z0-9_-]{1,80}$/)) or ((not isEmpty(vars.jobKey.legacyId)) and (not (vars.jobKey.legacyId matches /^[A-Za-z0-9_-]{1,40}$/)))]">
 				<raise-error type="APP:BAD_REQUEST" description="externalId and legacyId may contain only letters, digits, hyphens and underscores" doc:name="Raise BAD_REQUEST" />
 			</when>
 		</choice>

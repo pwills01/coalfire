@@ -100,6 +100,14 @@ null]]></ee:set-variable>
 output application/java
 ---
 null]]></ee:set-variable>
+				<ee:set-variable variableName="customerAction"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="customerBody"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
 			</ee:variables>
 		</ee:transform>
 		<try doc:name="Sync one project">
@@ -124,34 +132,31 @@ ProjectModel::missing(vars.pj)]]></ee:set-variable>
 						</when>
 					</choice>
 
-					<!-- customer: the Account must already exist in NetSuite (account sync is handled elsewhere), in the subsidiary mapped from the project company when there is a mapping -->
-					<try doc:name="Resolve customer">
-						<ee:transform doc:name="Route for customer lookup">
-							<ee:message />
-							<ee:variables>
-								<ee:set-variable variableName="route"><![CDATA[%dw 2.0
+					<!-- customer: found by the Salesforce Account Id in the subsidiary mapped from the project company when there is a mapping;
+					     created when it is missing and netsuite.customer.autoCreate is on (prc-customer-ensure-subflow) -->
+					<ee:transform doc:name="Customer inputs">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="customerLookupId"><![CDATA[%dw 2.0
 output application/java
 ---
-{ op: "netsuite.customer", kind: null, id: vars.pj.accountId }]]></ee:set-variable>
-								<ee:set-variable variableName="customerSubsidiaryId"><![CDATA[%dw 2.0
+vars.pj.accountId]]></ee:set-variable>
+							<ee:set-variable variableName="customerSubsidiaryId"><![CDATA[%dw 2.0
 output application/java
 var map = readUrl("classpath://mappings/project-company-subsidiary.json", "application/json")
 ---
 if (vars.pj.companyId == null) null else map[vars.pj.companyId]]]></ee:set-variable>
-							</ee:variables>
-						</ee:transform>
-						<flow-ref name="sys-netsuite-get-customer-subflow" doc:name="sys-netsuite customer" />
-						<set-variable variableName="customer" value="#[payload]" doc:name="customer" />
-						<error-handler>
-							<on-error-propagate type="APP:NOT_FOUND" doc:name="Customer not synced">
-								<set-variable variableName="rejectCode" value="MISSING_CUSTOMER_MAPPING" doc:name="MISSING_CUSTOMER_MAPPING" />
-								<raise-error type="APP:NOT_FOUND" description="#['NetSuite customer not found for Salesforce Account ' ++ vars.pj.accountId ++ '. Run the account sync first. ' ++ (error.description default '')]" doc:name="Re-raise" />
-							</on-error-propagate>
-							<on-error-propagate type="APP:CONFLICT" doc:name="Customer ambiguous">
-								<set-variable variableName="rejectCode" value="AMBIGUOUS_CUSTOMER_MAPPING" doc:name="AMBIGUOUS_CUSTOMER_MAPPING" />
-							</on-error-propagate>
-						</error-handler>
-					</try>
+							<ee:set-variable variableName="customerCurrency"><![CDATA[%dw 2.0
+output application/java
+---
+vars.pj.currency]]></ee:set-variable>
+							<ee:set-variable variableName="customerDryRun"><![CDATA[%dw 2.0
+output application/java
+---
+vars.pjReq.dryRun]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<flow-ref name="prc-customer-ensure-subflow" doc:name="prc-customer-ensure" />
 					<ee:transform doc:name="Subsidiary, NetSuite props">
 						<ee:message />
 						<ee:variables>

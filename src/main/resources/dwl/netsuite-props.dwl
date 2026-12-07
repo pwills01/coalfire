@@ -17,6 +17,17 @@ output application/java
 	poFallbackToHeader: Mule::p('netsuite.po.lineFallbackToHeader') == "true",
 	lineProject: Mule::p('netsuite.field.lineProject'),
 	headerProject: Mule::p('netsuite.project.header') == "true",
+	customer: {
+		autoCreate: Mule::p('netsuite.customer.autoCreate') == "true",
+		defaultSubsidiary: Mule::p('netsuite.customer.defaultSubsidiary'),
+		customForm: Mule::p('netsuite.customer.customForm'),
+		category: Mule::p('netsuite.customer.category'),
+		terms: Mule::p('netsuite.customer.terms'),
+		entityStatus: Mule::p('netsuite.customer.entityStatus'),
+		taxItem: Mule::p('netsuite.customer.taxItem'),
+		openAirExportField: Mule::p('netsuite.customer.openAirExportField'),
+		sfaIdField: Mule::p('netsuite.field.customerSalesforceId')
+	},
 	jobCustomForm: Mule::p('netsuite.job.customForm'),
 	jobLegacyIdField: Mule::p('netsuite.job.field.legacyId'),
 	jobCustomerPoField: Mule::p('netsuite.job.field.customerPo'),

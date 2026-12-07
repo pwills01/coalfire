@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+	<!-- =====================================================================
+	     prc-customer-ensure-subflow: find the NetSuite customer of a Salesforce Account and, when there is none, create it.
+	     OpenAir/SPP used to export customers to NetSuite; with SPP retired nothing else creates them (docs/project-sync-design.md section 10).
+	     No event source and no route: it is called with flow-ref by prc-project-sync (and later by the invoice export), so it costs no flow of the licence.
+
+	     Input  vars.customerLookupId     Salesforce Account Id (15 or 18 characters)
+	            vars.customerSubsidiaryId NetSuite subsidiary id the customer must belong to, or null (any subsidiary; a create then needs
+	                                      netsuite.customer.defaultSubsidiary)
+	            vars.customerCurrency     ISO currency code for a new customer (null = the NetSuite default)
+	            vars.customerDryRun       true = never create; report WOULD_CREATE with the body
+	     Output vars.customer             { netsuiteCustomerId, name, subsidiaryId } (netsuiteCustomerId is null on a dry run that would create)
+	            vars.customerAction       FOUND | CREATED | WOULD_CREATE
+	            vars.customerBody         the NetSuite customer body (dry run only)
+	     Creates only when: netsuite.customer.autoCreate is true AND no customer carries the Account Id in any subsidiary. A customer that
+	     exists only in another subsidiary is still rejected (MISSING_CUSTOMER_MAPPING): whether to add one per subsidiary is a business decision.
+	     A customer with the same name (any subsidiary) is CUSTOMER_NAME_CONFLICT, also on a dry run. More than one match is AMBIGUOUS_CUSTOMER_MAPPING. Errors set vars.rejectCode for the caller's result.
+	     ===================================================================== -->
+	<sub-flow name="prc-customer-ensure-subflow" doc:name="prc-customer-ensure-subflow">
+		<ee:transform doc:name="Reset customer state">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="customerMissingKind"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="customerAction"><![CDATA[%dw 2.0
+output application/java
+---
+"FOUND"]]></ee:set-variable>
+				<ee:set-variable variableName="customerBody"><![CDATA[%dw 2.0
+output application/java
+---
+null]]></ee:set-variable>
+				<ee:set-variable variableName="netsuiteProps" resource="dwl/netsuite-props.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<try doc:name="Resolve customer">
+			<flow-ref name="sys-netsuite-get-customer-subflow" doc:name="sys-netsuite customer" />
+			<set-variable variableName="customer" value="#[payload]" doc:name="customer" />
+			<error-handler>
+				<!-- no customer at all: create it (when switched on) -->
+				<on-error-continue type="APP:NOT_FOUND" logException="false" when="#[(vars.customerMissingKind == 'NONE') and vars.netsuiteProps.customer.autoCreate]" doc:name="No customer: create">
+					<set-variable variableName="accountReadId" value="#[vars.customerLookupId]" doc:name="accountReadId" />
+					<flow-ref name="sys-certinia-read-account-subflow" doc:name="sys-certinia read Account" />
+					<ee:transform doc:name="Customer input">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="customerIn"><![CDATA[%dw 2.0
+output application/java
+var acc = payload
+var subsidiary = if (isEmpty(vars.customerSubsidiaryId default "")) vars.netsuiteProps.customer.defaultSubsidiary else vars.customerSubsidiaryId
+---
+acc ++ { externalId: acc.accountId, subsidiary: subsidiary, currency: vars.customerCurrency }]]></ee:set-variable>
+							<ee:set-variable variableName="customerMissing"><![CDATA[%dw 2.0
+import modules::CustomerModel
+output application/java
+var acc = payload
+var subsidiary = if (isEmpty(vars.customerSubsidiaryId default "")) vars.netsuiteProps.customer.defaultSubsidiary else vars.customerSubsidiaryId
+---
+CustomerModel::missing(acc, subsidiary)]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<choice doc:name="Complete?">
+						<when expression="#[not isEmpty(vars.customerMissing)]">
+							<set-variable variableName="rejectCode" value="CUSTOMER_INCOMPLETE" doc:name="CUSTOMER_INCOMPLETE" />
+							<raise-error type="APP:CUSTOMER_INCOMPLETE" description="#['The NetSuite customer for Salesforce Account ' ++ vars.customerLookupId ++ ' cannot be created, missing: ' ++ (vars.customerMissing joinBy ', ')]" doc:name="Raise CUSTOMER_INCOMPLETE" />
+						</when>
+					</choice>
+					<!-- same-name check: a customer with this name but no (or another) Account Id is a probable match, not a new customer -->
+					<ee:transform doc:name="Same-name query">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="customerNameQuery"><![CDATA[%dw 2.0
+import modules::CustomerModel
+output application/java
+---
+CustomerModel::nameQuery(vars.customerIn.name, vars.netsuiteProps.customer.sfaIdField)]]></ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<flow-ref name="sys-netsuite-find-customer-by-name-subflow" doc:name="sys-netsuite find customer by name" />
+					<choice doc:name="Same name exists?">
+						<when expression="#[not isEmpty(payload.matches)]">
+							<set-variable variableName="rejectCode" value="CUSTOMER_NAME_CONFLICT" doc:name="CUSTOMER_NAME_CONFLICT" />
+							<raise-error type="APP:CUSTOMER_NAME_CONFLICT" description="#[modules::CustomerModel::nameConflictMessage(vars.customerLookupId, payload.matches)]" doc:name="Raise CUSTOMER_NAME_CONFLICT" />
+						</when>
+					</choice>
+					<ee:transform doc:name="NetSuite customer body (shown on a dry run)">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="customerBody" resource="dwl/netsuite-customer-body.dwl" />
+						</ee:variables>
+					</ee:transform>
+					<choice doc:name="Dry run?">
+						<when expression="#[vars.customerDryRun default true]">
+							<set-variable variableName="customerAction" value="WOULD_CREATE" doc:name="WOULD_CREATE" />
+							<set-variable variableName="customer" value="#[{ netsuiteCustomerId: null, name: vars.customerIn.name, subsidiaryId: vars.customerIn.subsidiary }]" doc:name="placeholder customer" />
+						</when>
+						<otherwise>
+							<set-payload value="#[vars.customerIn]" doc:name="customer input" />
+							<flow-ref name="sys-netsuite-upsert-customer-subflow" doc:name="sys-netsuite upsert customer" />
+							<set-variable variableName="customerAction" value="CREATED" doc:name="CREATED" />
+							<set-variable variableName="customer" value="#[payload]" doc:name="new customer" />
+						</otherwise>
+					</choice>
+				</on-error-continue>
+				<on-error-propagate type="APP:NOT_FOUND" doc:name="Customer not synced">
+					<set-variable variableName="rejectCode" value="MISSING_CUSTOMER_MAPPING" doc:name="MISSING_CUSTOMER_MAPPING" />
+					<raise-error type="APP:NOT_FOUND" description="#['NetSuite customer not found for Salesforce Account ' ++ vars.customerLookupId ++ (if (vars.customerMissingKind == 'NONE') '. Customer creation is switched off (netsuite.customer.autoCreate). ' else '. ') ++ (error.description default '')]" doc:name="Re-raise" />
+				</on-error-propagate>
+				<on-error-propagate type="APP:CONFLICT" doc:name="Customer ambiguous">
+					<set-variable variableName="rejectCode" value="AMBIGUOUS_CUSTOMER_MAPPING" doc:name="AMBIGUOUS_CUSTOMER_MAPPING" />
+				</on-error-propagate>
+			</error-handler>
+		</try>
+	</sub-flow>
+</mule>

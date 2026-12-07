@@ -210,6 +210,37 @@ output application/java
 		</ee:transform>
 	</sub-flow>
 
+	<!-- Read one Account (the Certinia customer) for creating a missing NetSuite customer. Input: vars.accountReadId (Salesforce Account Id).
+	     Output: canonical account (modules/CustomerModel.dwl toCanonical). APP:NOT_FOUND when the Account does not exist. -->
+	<sub-flow name="sys-certinia-read-account-subflow" doc:name="sys-certinia-read-account-subflow">
+		<ee:transform doc:name="Build Account lookup">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="certiniaProps" resource="dwl/certinia-props.dwl" />
+				<ee:set-variable variableName="certiniaQuery"><![CDATA[%dw 2.0
+import modules::CustomerModel
+output application/java
+---
+{ object: "Account", fields: CustomerModel::fields(vars.certiniaProps), keyField: "Id", keys: [vars.accountReadId] }]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<flow-ref name="sys-certinia-query-records-subflow" doc:name="query Account" />
+		<choice doc:name="Found?">
+			<when expression="#[isEmpty(payload)]">
+				<raise-error type="APP:NOT_FOUND" description="#['Salesforce Account ' ++ vars.accountReadId ++ ' was not found']" doc:name="Raise NOT_FOUND" />
+			</when>
+		</choice>
+		<ee:transform doc:name="To canonical account">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+import modules::CustomerModel
+output application/java
+---
+CustomerModel::toCanonical(payload[0], vars.certiniaProps)]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
 	<!-- PATCH /projects/{id}  ->  204   body { netsuiteId }: writes the NetSuite job id to pse__Proj__c.NetSuite_Project_ID__c -->
 	<sub-flow name="sys-certinia-write-project-subflow" doc:name="sys-certinia-write-project-subflow">
 		<ee:transform doc:name="Capture body, load field config">

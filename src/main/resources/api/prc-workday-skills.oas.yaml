@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-workday-skills
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Process API. Receives Workday skill ratings from the Coalfire middleware (the Python job that reads
     Snowflake and does the Workday to SPP mappings today), maps them to Certinia values, and creates or
@@ -9,7 +9,7 @@ info:
 
     **What the middleware sends.** One row per worker and skill, taken from the same rows it builds for SPP
     (the `WORKDAY_SKILLS` view): the Workday Employee ID, the category, the skill name after the middleware's
-    Workday-to-SPP skill mapping (`SPP_SKILL_NAME`), and the raw Workday level (2 to 5). It does not send
+    Workday-to-SPP skill mapping (`SPP_SKILL_NAME`), and the raw Workday level (2 to 5; 1 to 4 for a Language row, see below). It does not send
     SPP or OpenAir ids (`USER_ID`, `SPP_ID`, `DERIVED_ATTRIBUTE_ID`, `RESOURCE_PROFILE_ID`) or `API_METHOD`:
     those describe OpenAir state and mean nothing in Certinia.
 
@@ -18,7 +18,12 @@ info:
     maps `level` to the Certinia rating picklist (`workday.skills.rating.*` properties); compares with the
     existing `pse__Skill_Certification_Rating__c` rows and reports each pair as create, update or unchanged.
     Rows that cannot be matched are returned in `exceptions` and are not written. Ignored without error:
-    categories that do not start with `(PSA`, or contain `Inactive` or `Language`, and levels below 2.
+    categories that do not start with `(PSA` or contain `Inactive`, and levels below 2.
+    **Language rows** (a category containing `Language`) are loaded: the SPP language level 1 to 4 (Beginner,
+    Intermediate, Expert (Fluent), Native) goes in `level` and maps through `workday.skills.language.*`, not the
+    2 to 5 map. Level 0 is ignored; any level without a mapping is an exception. The language names must exist as
+    Certinia skills. PM categories need no special handling. Names are matched ignoring case, surrounding spaces
+    and non-breaking spaces.
 
     **Full snapshot, in batches.** Send every eligible row, split into calls of at most 1000 rows. Send the
     batches one at a time (not in parallel): each call reads Certinia and writes the difference. Removals are not
@@ -150,7 +155,7 @@ components:
           type: number
           minimum: 0
           maximum: 5
-          description: Raw Workday self-assessment level (`SKILL_LEVEL`). 4 or 4.0. Levels below 2 are ignored.
+          description: Raw Workday self-assessment level (`SKILL_LEVEL`). 4 or 4.0. Levels below 2 are ignored, except in a Language category, where 1 to 4 is the SPP language level and only 0 is ignored.
         sourceKey:
           type: string
           description: Optional. The caller's own row key, echoed in exceptions and update previews.
