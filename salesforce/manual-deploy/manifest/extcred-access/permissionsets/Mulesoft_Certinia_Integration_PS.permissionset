@@ -4,10 +4,6 @@
         <enabled>true</enabled>
         <externalCredentialPrincipal>Certinia_Invoice_API-NamedPrincipal</externalCredentialPrincipal>
     </externalCredentialPrincipalAccesses>
-    <externalCredentialPrincipalAccesses>
-        <enabled>true</enabled>
-        <externalCredentialPrincipal>Emburse_Mule_EC-Emburse_Mule_Principal</externalCredentialPrincipal>
-    </externalCredentialPrincipalAccesses>
     <fieldPermissions>
         <editable>true</editable>
         <field>Account.AKA__c</field>

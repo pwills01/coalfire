@@ -1,5 +1,5 @@
 /**
- * Queueable that polls Mule for the run report: GET callout:Emburse_Mule + Mule_Path__c + '/' + runId (CRTN-234/245).
+ * Queueable that polls Mule for the run report: GET callout:Mule_Integration_API + Mule_Path__c + '/' + runId (CRTN-234/245).
  *
  * Each poll copies status, counts and exceptions into the Run. A run that is not final is polled again by this
  * class itself, two minutes later (System.enqueueJob with a delay), until Max_Poll_Attempts__c; then the status is

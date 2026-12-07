@@ -74,7 +74,7 @@ private class EmburseImportPollerTest {
             Assert.areEqual(1, EmburseImportTestDataFactory.capturedRequests.size(), 'One GET');
             HttpRequest request = EmburseImportTestDataFactory.capturedRequests[0];
             Assert.areEqual('GET', request.getMethod(), 'GET');
-            Assert.areEqual('callout:Emburse_Mule/prc-expense-import/api/v1/expense-imports/mule-run-1', request.getEndpoint(), 'Run id appended to the configured path');
+            Assert.areEqual('callout:Mule_Integration_API/prc-expense-import/api/v1/expense-imports/mule-run-1', request.getEndpoint(), 'Run id appended to the configured path');
             Assert.isNull(request.getHeader('X-APIM-ID'), 'The secret header comes from the External Credential, never from code');
     
         }

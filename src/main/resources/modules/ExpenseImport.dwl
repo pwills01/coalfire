@@ -357,6 +357,7 @@ fun resolveOne(c, resources, projects, cfg) = do {
 				reportNumber: c.reportNumber default null,
 				// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report number, 2026-11-17)
 				reportName: c.reportName default null, // CRTN-234/245 2026-11-24: Emburse reportName, becomes the Certinia report Name
+				projectKey: c.projectKey default null, // CRTN-234/245 2026-12-03: last part of the Certinia report Name (<PR number>-<report name>-<project key>)
 				reimbursementCurrency: c.reimbursementCurrency default null, // CRTN-234/245 2026-11-24: report header currency in ORIGINAL_AND_REIMBURSEMENT mode
 				// CRTN-234/245 2026-12-01: OwnerId = the Resource's Salesforce user when cfg.ownerFromResource (the line's expense and, below, its report)
 				record: (c.record default {}) ++ { pse__Resource__c: res.Id, pse__Project__c: proj.Id } ++ (if (cfg.ownerFromResource default false) { OwnerId: res.pse__Salesforce_User__c } else {}),
@@ -445,11 +446,27 @@ fun attachAssignments(ready, assignments, cfg) = do {
 // Billable is sent only as true (Certinia: an expense may be billable only if its report is) and never
 // sent as false, so a later run with only non-billable lines cannot switch an existing report off.
 // start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
-// report.model=PER_EMBURSE_REPORT: the report key is the Emburse report id and the report Name is the Emburse reportName (clipped to 80;
-// the key when no name is known). The report holds lines of any project, so Project and Assignment are NOT set on the report
-// (each Expense keeps its own Project and Assignment). With the older models the report keeps Name = key, Project and Assignment as before.
+// report.model=PER_EMBURSE_REPORT: the report key is the Emburse report id (plus the project key for a split report, see splitReportKey) and the
+// report Name is <report number>-<report name>-<project key> (see reportDisplayName, clipped to 80; the key when nothing is known).
+// Every report carries one Project and Assignment (reportProject, Q-95); each Expense keeps its own. Older models keep Name = key.
 fun perEmburseReport(cfg) = (cfg.reportModel default "OPEN_ENDED") == "PER_EMBURSE_REPORT"
 // end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report Name = PR number, report name, project key, 2026-12-03)
+// PER_EMBURSE_REPORT: Name = <Emburse report number>-<Emburse report name>-<project key>, for example PR2222-Chicago Kinetic Workshop-91924.
+// Certinia holds one Project per report, so a report split by project (see splitReportKey) gets one Name per project. Name is 80 characters:
+// the report name is the part that is clipped, the PR number and the project key are always kept. A missing part is left out (no double
+// hyphen); when nothing is known the report key is the Name. Other report models keep Name = report key.
+fun reportDisplayName(r, cfg) = do {
+	var pr = ((r.reportNumber default "") as String)
+	var pk = ((r.projectKey default "") as String)
+	var fixed = (if (isEmpty(pr)) 0 else (sizeOf(pr) + 1)) + (if (isEmpty(pk)) 0 else (sizeOf(pk) + 1))
+	var nm = ExpenseMap::clip(ExpenseMap::clean(r.reportName default ""), (if ((80 - fixed) > 0) (80 - fixed) else 0))
+	var parts = [pr, nm, pk] filter ((p) -> not isEmpty(p))
+	---
+	if ((not perEmburseReport(cfg)) or isEmpty(parts)) ExpenseMap::clip(r.reportKey as String, 80)
+	else ExpenseMap::clip(parts joinBy "-", 80)
+}
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report Name = PR number, report name, project key, 2026-12-03)
 // start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (report Project, Q-95, 2026-11-25)
 // Certinia refuses an Expense Report with no Project and refuses a change of Project once set. So every report carries a Project (and its
 // Assignment): the one it already has in Certinia (existing = the reports found by key, with pse__Project__c and pse__Assignment__c), else the
@@ -474,7 +491,7 @@ fun reportRecords(ready, cfg, existing = []) =
 		{
 			(cfg.reportExternalIdField): r.reportKey,
 			// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (one Certinia report per Emburse report, 2026-11-24)
-			Name: ExpenseMap::clip((if (perEmburseReport(cfg) and (not isEmpty(r.reportName default ""))) ExpenseMap::clean(r.reportName) else r.reportKey), 80),
+			Name: reportDisplayName(r, cfg), // CRTN-234/245 2026-12-03: <PR number>-<report name>-<project key>
 			pse__Resource__c: r.resourceId,
 			(OwnerId: r.ownerId) if (not isEmpty(r.ownerId default "")), // CRTN-234/245 2026-12-01: report owned by the employee's Salesforce user
 			// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)

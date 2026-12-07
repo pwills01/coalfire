@@ -489,9 +489,11 @@ import:
   # requireExported true = a line with no export date (empty, missing or 1900-01-01) is excluded as NOT_EXPORTED. Approved lines are normally not exported yet, so keep false.
   requireExported: "false"
   # true = personal lines and allocations are excluded (EXCLUDED PERSONAL), as in Trent Reese's rule F-07.
-  excludePersonal: "false"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (client answer 2026-12-03: exclude personal and zero-amount expenses)
+  excludePersonal: "true"
   # true = allocations with amount 0 are excluded (EXCLUDED ZERO_AMOUNT), as in Trent Reese's rule F-04.
-  excludeZeroAmount: "false"
+  excludeZeroAmount: "true"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (client answer 2026-12-03: exclude personal and zero-amount expenses)
   # true = firm-paid internal (clientNumber = internalClientNumber) allocations are excluded unless the owner is on eltPersonIds (EXCLUDED INTERNAL_CARD_SPEND), rule F-05.
   excludeInternalCard: "false"
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)

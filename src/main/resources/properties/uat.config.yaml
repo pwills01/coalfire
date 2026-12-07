@@ -373,9 +373,11 @@ emburse:
   # HTTP request timeout in milliseconds
   timeoutMs: "30000"
   # Sent as header x-api-key. Encrypted: ![ciphertext], read as ${secure::emburse.apiKey}
-  apiKey: "![lAWvFEY1HQY0DwMh8oVxy0r+p9df3uLgnNAeFtGX+slo/TKHnzlMz1T+zoyWpbc4tFpB8prmuEI4k31UZKk4wA==]"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (re-encrypted with the UAT secure.key, 2026-12-04)
+  apiKey: "![+Lv+KMAhbHLdNoLrDyg2/mDXEIjH3uk+VqODHtNE6J022JEwv8G1UgDmfcsjMyWtQOIBYF9HTMw7iSNcRyfTEw==]"
   # Sent as header customer-code. Encrypted: ![ciphertext], read as ${secure::emburse.customerCode}
-  customerCode: "![mfrBbPV4k7beXNwrOZ2Zkqt0GIySbEdQpmY6iBjbR5I=]"
+  customerCode: "![93z8mARSMikAnP5siAtzAkrpQ02YE2mMC52nSP/Ppwo=]"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration
   # Line status QUERY filter for /v3/expense-reports/{id}/line-items. Per the SDD ("approved expenses") and the
   # swagger filter enum: Approved. Verified in QA on 2026-11-13: both lineItemStatus=Approved and
   # lineItemStatus=Approved%20For%20Payment return the same line, whose response field lineItemStatus is "Approved".
@@ -491,9 +493,11 @@ import:
   # requireExported true = a line with no export date (empty, missing or 1900-01-01) is excluded as NOT_EXPORTED. Approved lines are normally not exported yet, so keep false.
   requireExported: "false"
   # true = personal lines and allocations are excluded (EXCLUDED PERSONAL), as in Trent Reese's rule F-07.
-  excludePersonal: "false"
+  # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (client answer 2026-12-03: exclude personal and zero-amount expenses)
+  excludePersonal: "true"
   # true = allocations with amount 0 are excluded (EXCLUDED ZERO_AMOUNT), as in Trent Reese's rule F-04.
-  excludeZeroAmount: "false"
+  excludeZeroAmount: "true"
+  # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (client answer 2026-12-03: exclude personal and zero-amount expenses)
   # true = firm-paid internal (clientNumber = internalClientNumber) allocations are excluded unless the owner is on eltPersonIds (EXCLUDED INTERNAL_CARD_SPEND), rule F-05.
   excludeInternalCard: "false"
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (eligibility switches, 2026-11-24)

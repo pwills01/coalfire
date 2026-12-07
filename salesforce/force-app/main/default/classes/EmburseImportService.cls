@@ -48,7 +48,7 @@ public without sharing class EmburseImportService {
     /** Custom permission that every admin method checks. */
     public static final String PERMISSION_ADMIN = 'Emburse_Import_Admin';
     /** Named Credential (and External Credential) that holds the Mule base URL and the X-APIM-ID header. */
-    public static final String NAMED_CREDENTIAL = 'Emburse_Mule';
+    public static final String NAMED_CREDENTIAL = 'Mule_Integration_API';
     /** Default Mule path, used when the setting record or its field is missing. */
     public static final String DEFAULT_MULE_PATH = '/prc-expense-import/api/v1/expense-imports';
 
@@ -132,7 +132,7 @@ public without sharing class EmburseImportService {
     /**
      * Endpoint of the run collection. The host and the X-APIM-ID header come from the Named Credential and its
      * External Credential, never from code.
-     * @return callout:Emburse_Mule plus the configured path
+     * @return callout:Mule_Integration_API plus the configured path
      */
     public static String runsEndpoint() {
         return 'callout:' + NAMED_CREDENTIAL + normalizePath(getSettings().mulePath);
