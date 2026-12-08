@@ -127,7 +127,12 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>true</editable>
-        <field>pse__Milestone__c.Emburse_Allocation_ID__c</field>
+        <field>pse__Milestone__c.External_Allocation_ID__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
+        <field>pse__Proj__c.External_Client_Number__c</field>
         <readable>true</readable>
     </fieldPermissions>
     <fieldPermissions>

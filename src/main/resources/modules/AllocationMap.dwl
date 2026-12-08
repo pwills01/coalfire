@@ -5,14 +5,17 @@ import dw::Crypto
 // start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file)
 /**
  * Certinia project (or milestone) -> Emburse allocation. Every source field, constant and switch comes from the
- * feed.* properties through `cfg` (dwl/prc-project-feed-config.dwl), so a later confirmation changes a property,
+ * allocationSync.* properties through `cfg` (dwl/prc-project-feed-config.dwl), so a later confirmation changes a property,
  * not this module. Pure functions only: unit tested in src/test/munit/project-feed-modules-test-suite.xml.
  *
  * cfg = { granularity: PROJECT | MILESTONE, projectObject, milestoneObject, allocationNumberField, clientNumberField,
  *         clientNameField, projectNameField, currencyField, closeDateField, udf1Field, udf2Field, stageField,
  *         activeField, closedForExpenseField, sendFlagField, milestoneNameField, milestoneStatusField,
- *         milestoneClosedForExpenseField, personsEnabled, personIdField, personNameField, internalClientNumber,
+ *         milestoneClosedForExpenseField, milestoneCloseDateField, milestoneUdf1Field, milestoneUdf2Field,
+ *         closedDateTimeSuffix, personsEnabled, personIdField, personNameField, internalClientNumber,
  *         typeInternal, typeCustomer, closedDateFormat, maxNameLength, scopeWhere, maxRecords, ... }
+ * MILESTONE granularity: close date and UDF1/UDF2 are read from the Milestone first (milestone*Field), then from the
+ * project field of the same name (closeDateField, udf1Field, udf2Field) when the Milestone value is blank.
  * A blank field name means "not configured": the value is left out of the allocation (never invented).
  */
 
@@ -67,6 +70,15 @@ fun onMilestone(cfg) = cfg.granularity == "MILESTONE"
 // In MILESTONE granularity the project fields are read through the milestone's project lookup
 fun projectPrefix(cfg) = if (onMilestone(cfg)) "pse__Project__r." else ""
 fun pf(rec, cfg, field) = pathGet(rec, if (blank(field)) null else (projectPrefix(cfg) ++ field))
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (milestone-level sources, 2026-12-07)
+fun hasValue(v) = (v != null) and not ((v is String) and isEmpty(v))
+// MILESTONE granularity: the Milestone's own field wins, the project field is the fallback. PROJECT granularity: project field only.
+fun mf(rec, cfg, milestoneField, projectField) = do {
+	var m = if (onMilestone(cfg) and not blank(milestoneField)) pathGet(rec, milestoneField) else null
+	---
+	if (hasValue(m)) m else pf(rec, cfg, projectField)
+}
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (milestone-level sources, 2026-12-07)
 // The allocation key field belongs to the record the allocation is built from (project or milestone)
 fun keyOf(rec, cfg) = do {
 	var v = pathGet(rec, cfg.allocationNumberField)
@@ -85,7 +97,7 @@ fun projectFieldNames(cfg) = uniq((([
 
 fun milestoneFieldNames(cfg) =
 	if (onMilestone(cfg))
-		uniq(([cfg.allocationNumberField, cfg.milestoneNameField, cfg.milestoneStatusField, cfg.milestoneClosedForExpenseField] filter (not blank($))) ++ ["pse__Project__c"])
+		uniq(([cfg.allocationNumberField, cfg.milestoneNameField, cfg.milestoneStatusField, cfg.milestoneClosedForExpenseField, cfg.milestoneCloseDateField, cfg.milestoneUdf1Field, cfg.milestoneUdf2Field] filter (not blank($))) ++ ["pse__Project__c"])
 	else []
 
 fun allFieldNames(cfg) = ["Id"] ++ projectFieldNames(cfg) ++ milestoneFieldNames(cfg)
@@ -106,9 +118,9 @@ fun soql(cfg, req) = do {
 			("(" ++ (((if (isEmpty(req.projectIds)) [] else ["Id IN " ++ inList(req.projectIds)]) ++ (if (isEmpty(req.milestoneIds)) [] else ["Id IN (SELECT pse__Project__c FROM " ++ cfg.milestoneObject ++ " WHERE Id IN " ++ inList(req.milestoneIds) ++ ")"])) joinBy " OR ") ++ ")")
 	var conds = (if (idCond == null) [] else [idCond]) ++ (if (byId or blank(cfg.scopeWhere)) [] else ["(" ++ cfg.scopeWhere ++ ")"])
 	var bad =
-		if (not (["PROJECT", "MILESTONE"] contains cfg.granularity)) "feed.granularity must be PROJECT or MILESTONE"
+		if (not (["PROJECT", "MILESTONE"] contains cfg.granularity)) "allocationSync.granularity must be PROJECT or MILESTONE"
 		else if (not (isIdentifier(cfg.projectObject) and isIdentifier(cfg.milestoneObject))) "object names are not valid API names"
-		else if (blank(cfg.allocationNumberField)) "feed.allocationNumberField is required"
+		else if (blank(cfg.allocationNumberField)) "allocationSync.allocationNumberField is required"
 		else if (not (fields every isFieldPath($))) "a feed field name is not a valid API name"
 		else null
 	---
@@ -146,16 +158,18 @@ fun closedDateText(v, cfg, runNow) = do {
 	var dateText = if (blank(v)) null
 		else if (v is Date) (v as String {format: "yyyy-MM-dd"})
 		else ((v as String)[0 to 9])
+	// time of day and UTC offset appended to a date-only value: allocationSync.closedDateTimeSuffix (default midnight UTC)
+	var suffix = if (blank(cfg.closedDateTimeSuffix)) "T00:00:00Z" else (cfg.closedDateTimeSuffix as String)
 	var dt = if (blank(v)) runNow
 		else if (v is DateTime) v
-		else ((dateText ++ "T00:00:00Z") as DateTime)
+		else ((dateText ++ suffix) as DateTime)
 	---
 	dt as String {format: cfg.closedDateFormat}
 }
 
 fun udaList(rec, cfg) = [
-	{ name: "UDF1", value: pf(rec, cfg, cfg.udf1Field) },
-	{ name: "UDF2", value: pf(rec, cfg, cfg.udf2Field) }
+	{ name: "UDF1", value: mf(rec, cfg, cfg.milestoneUdf1Field, cfg.udf1Field) },
+	{ name: "UDF2", value: mf(rec, cfg, cfg.milestoneUdf2Field, cfg.udf2Field) }
 ] filter (not blank($.value)) map ((u) -> { name: u.name, value: u.value as String })
 
 fun personList(rec, cfg) =
@@ -181,7 +195,7 @@ fun toAllocation(rec, cfg, closed: Boolean, runNow) = do {
 		routeIndependent: true,
 		locale: "en",
 		currency: currency,
-		(closedDate: closedDateText(pf(rec, cfg, cfg.closeDateField), cfg, runNow)) if closed,
+		(closedDate: closedDateText(mf(rec, cfg, cfg.milestoneCloseDateField, cfg.closeDateField), cfg, runNow)) if closed,
 		(udaPersons: persons) if (not isEmpty(persons)),
 		(udas: udas) if (not isEmpty(udas))
 	}

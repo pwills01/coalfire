@@ -422,7 +422,7 @@ fun clip(s: String) = if (sizeOf(s) > 300) s[0 to 299] else s
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
 
 	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (read projects or milestones for the feed) -->
-	<!-- Read-only query used in-process by prc-project-feed. The SOQL is built by AllocationMap::soql from feed.* properties and validated
+	<!-- Read-only query used in-process by prc-project-feed. The SOQL is built by AllocationMap::soql from allocationSync.* properties and validated
 	     ids (own code only, never external text). Input : vars.feedSoql (String). Output: payload = list of records (Java maps). -->
 	<sub-flow name="sys-certinia-query-feed-records-subflow" doc:name="sys-certinia-query-feed-records-subflow">
 		<choice doc:name="SOQL given?">

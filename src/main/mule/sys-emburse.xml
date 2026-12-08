@@ -195,10 +195,10 @@ else (((body pluck $) filter ($ is Array))[0] default [])]]>
 	<!-- =====================================================================
 	     Bulk upsert of allocations: POST /v3/allocations (create, update, close; a close is closedDate on the same key).
 	     The ONLY Emburse write this app makes. The Person API is never written.
-	     Input : vars.feedAllocations = list of allocation views (AllocationMap::toAllocation, up to feed.batchSize)
-	             vars.feedWriteActive = true only when the run has dryRun=false AND feed.writeEnabled=true
+	     Input : vars.feedAllocations = list of allocation views (AllocationMap::toAllocation, up to allocationSync.batchSize)
+	             vars.feedWriteActive = true only when the run has dryRun=false AND allocationSync.writeEnabled=true
 	     Output: payload = list { allocationId, result: SUCCESS | FAIL | DRY_RUN, errorMessage } in Emburse's own order.
-	     Guards (all must pass before anything is sent): feedWriteActive, and emburse.baseUrl matches feed.allowedHostPattern
+	     Guards (all must pass before anything is sent): feedWriteActive, and emburse.baseUrl matches allocationSync.allowedHostPattern
 	     (QA tenant only until the developer approves production, FQ-13). The upsert is idempotent on the allocation key,
 	     so transient failures (429, 5xx, timeout) are retried like the reads. 200, 207 and 422 are answers, not errors:
 	     each allocation carries its own SUCCESS or FAIL.
@@ -228,7 +228,7 @@ output application/java
 import modules::CertiniaWrite
 output application/java
 ---
-CertiniaWrite::guardAllows(p('emburse.baseUrl'), p('feed.allowedHostPattern'))]]>
+CertiniaWrite::guardAllows(p('emburse.baseUrl'), p('allocationSync.allowedHostPattern'))]]>
 						</ee:set-variable>
 						<ee:set-variable variableName="emburseFatal">
 							<![CDATA[%dw 2.0
@@ -240,7 +240,7 @@ null]]>
 				</ee:transform>
 				<choice doc:name="Host allowed?">
 					<when expression="#[not vars.feedHostAllowed]">
-						<raise-error type="APP:WRITE_NOT_ALLOWED" description="Emburse allocation writes are only allowed to the host matching feed.allowedHostPattern" doc:name="Raise WRITE_NOT_ALLOWED" />
+						<raise-error type="APP:WRITE_NOT_ALLOWED" description="Emburse allocation writes are only allowed to the host matching allocationSync.allowedHostPattern" doc:name="Raise WRITE_NOT_ALLOWED" />
 					</when>
 				</choice>
 				<try doc:name="Call Emburse with retries">

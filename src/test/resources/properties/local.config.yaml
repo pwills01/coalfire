@@ -588,7 +588,7 @@ certinia_expense:
   # legacy key today. While blank, milestone coding is OFF: no milestone is looked up or written, lines keep the Project only.
   # 2026-11-25 (developer): the field is created by the CRTN-234/245 milestone package (CFG-DATA-023). It must be DEPLOYED to the org before a run, otherwise the milestone lookup fails.
   # How the <n> in <project>_<n> is assigned is not decided (Q-100): the value of the field is the Emburse allocationId, whatever it is. Only this config names the field.
-  milestoneKeyField: "Emburse_Allocation_ID__c"
+  milestoneKeyField: "External_Allocation_ID__c"
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
   assignmentObject: "pse__Assignment__c"
   # Expense types Certinia's (unrestricted) pse__Type__c picklist is meant to hold, comma separated: the 17 values found in the
@@ -609,15 +609,15 @@ certinia_guard:
 # so an answer changes this file, not the code. Blank = not configured (left out of the allocation, never invented).
 # Design: emburse-certinia/emburse-certinia-SDD-project-feed.md. Open questions: ...-open-questions-certinia-to-emburse.md (FQ-nn).
 # ---------------------------------------------------------------------------
-feed:
+allocationSync:
   # Safety. Nothing is sent to Emburse unless the request has dryRun=false AND writeEnabled is true AND the Emburse host
   # (emburse.baseUrl) matches allowedHostPattern. Approval of the first write is FQ-13.
   dryRun: "true"
   writeEnabled: "false"
   allowedHostPattern: "https://qa-service\\.chromeriver\\.com(/.*)?"
   # PROJECT = one allocation per Certinia project (SPP style, Trent's samples 2026-12-01). MILESTONE = one per milestone
-  # (then allocationNumberField must be a milestone field, for example Emburse_Allocation_ID__c). FQ-01, FQ-23.
-  granularity: "PROJECT"
+  # (then allocationNumberField must be a milestone field, for example External_Allocation_ID__c). FQ-01, FQ-23.
+  granularity: "MILESTONE"
   projectObject: "pse__Proj__c"
   milestoneObject: "pse__Milestone__c"
   # Extra SOQL condition for mode ALL (our own code only, never external data). Blank = every project.
@@ -627,18 +627,27 @@ feed:
   batchSize: "50"
   lockTtlMinutes: "60"
   # --- source fields (blank = not configured) ---
-  # allocationNumber: SPP project id. Legacy_Project_Id__c holds it on the test projects (91924). FQ-01.
-  allocationNumberField: "Legacy_Project_Id__c"
-  # clientNumber: SPP client id. No Certinia field known yet (FQ-23): records without it are HELD CLIENT_MISSING.
-  clientNumberField: ""
+  # allocationNumber: with MILESTONE granularity the Milestone key External_Allocation_ID__c (<project SPP number>_<sequence>, for example 91924_1). With PROJECT granularity use a Project field (Legacy_Project_Id__c). FQ-01.
+  allocationNumberField: "External_Allocation_ID__c"
+  # clientNumber: External_Client_Number__c on the Project (read through the Milestone lookup). Named External because the source is not final (FQ-23). A project without it is HELD CLIENT_MISSING.
+  clientNumberField: "External_Client_Number__c"
   clientNameField: "pse__Account__r.Name"
   projectNameField: "Name"
   currencyField: "CurrencyIsoCode"
-  # Project close date (Trent: cfProjectCloseDate). Blank = the run date is used when closing. FQ-24.
-  closeDateField: ""
-  # UDF1 = practice id, UDF2 = location id (numeric in the Emburse samples). Sources unknown: blank = omitted. FQ-24.
+  # Project-level fallbacks (used when the Milestone value is blank). Close date: Project End Date. Blank = the run date is used when closing. FQ-24.
+  closeDateField: "pse__End_Date__c"
+  # UDF1 = practice id, UDF2 = location id (numeric in the Emburse samples). Blank = omitted. FQ-24.
   udf1Field: ""
-  udf2Field: ""
+  udf2Field: "NS_Cost_Center_ID__c"
+  # --- Milestone-level sources (MILESTONE granularity, confirmed 2026-12-07). A value on the Milestone wins; the project field above is the fallback. ---
+  # Close date = Milestone Actual Date (SPP cfProjectCloseDate), UDF1 = practice id (cfNetSuitePracticeID), UDF2 = location / cost center id (cfNetSuiteLocID).
+  # Project NetSuite_Practice_ID__c does not exist in staging, so udf1Field stays blank. Blank = not configured. FQ-24.
+  milestoneCloseDateField: "pse__Actual_Date__c"
+  milestoneUdf1Field: "NetSuite_Practice_ID__c"
+  milestoneUdf2Field: "NetSuite_Cost_Center_ID__c"
+  # Time of day and UTC offset appended to the close date before it is formatted (assumption: midnight UTC, as in the Emburse samples). FQ-18, FQ-25.
+  # If the offset is not Z, change closedDateFormat to print the offset (XXX) instead of the literal Z.
+  closedDateTimeSuffix: "T00:00:00Z"
   # --- lifecycle (FQ-04 is open: these are assumed defaults) ---
   stageField: "pse__Stage__c"
   activeField: "pse__Is_Active__c"

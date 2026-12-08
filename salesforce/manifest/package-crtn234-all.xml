@@ -13,7 +13,8 @@
     <types>
         <members>pse__Expense__c.Emburse_Line_ID__c</members>
         <members>pse__Expense_Report__c.Emburse_Report_ID__c</members>
-        <members>pse__Milestone__c.Emburse_Allocation_ID__c</members>
+        <members>pse__Milestone__c.External_Allocation_ID__c</members>
+        <members>pse__Proj__c.External_Client_Number__c</members>
         <members>Emburse_Import_Run__c.Run_Id__c</members>
         <members>Emburse_Import_Run__c.Trigger__c</members>
         <members>Emburse_Import_Run__c.Dry_Run__c</members>

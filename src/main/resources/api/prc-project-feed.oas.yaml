@@ -1,17 +1,17 @@
 # start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file)
 # DRAFT contract (2026-12-02), phase 1. Written from the approved plan and the design in
 # emburse-certinia/emburse-certinia-SDD-project-feed.md. Every behaviour that Coalfire has not confirmed is a property
-# (feed.*), not code. Replace, do not extend, if the architect supplies a contract.
+# (allocationSync.*), not code. Replace, do not extend, if the architect supplies a contract.
 # end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed
 openapi: 3.0.3
 info:
   title: prc-project-feed-api
   version: 0.1.0-draft
   description: >
-    Process API: sends Certinia projects (or milestones, feed.granularity) to Emburse as allocations, and closes the
+    Process API: sends Certinia projects (or milestones, allocationSync.granularity) to Emburse as allocations, and closes the
     allocation in Emburse when the project or milestone is closed in Certinia. The POST starts a background run and
     answers 202 at once. Poll GET for the run report. dryRun defaults to true and writes are additionally switched off
-    by feed.writeEnabled (default false): nothing is sent to Emburse until both allow it. The Person API is never
+    by allocationSync.writeEnabled (default false): nothing is sent to Emburse until both allow it. The Person API is never
     written. Calls only the sys-certinia and sys-emburse sub-flows, in-process. Auth: X-APIM-ID on every route.
 servers:
   - url: https://{host}/prc-project-feed/api/v1
@@ -122,12 +122,12 @@ components:
         dryRun:
           type: boolean
           default: true
-          description: "true = read, decide and report, never send to Emburse. Default from feed.dryRun (true). A real send also needs feed.writeEnabled=true and an allow-listed Emburse host."
+          description: "true = read, decide and report, never send to Emburse. Default from allocationSync.dryRun (true). A real send also needs allocationSync.writeEnabled=true and an allow-listed Emburse host."
         mode:
           type: string
           enum: [ALL, BY_ID]
           default: ALL
-          description: "ALL = every project in scope (feed.scopeWhere). BY_ID = only the ids below."
+          description: "ALL = every project in scope (allocationSync.scopeWhere). BY_ID = only the ids below."
         projectIds:
           type: array
           maxItems: 200
@@ -160,7 +160,7 @@ components:
         runId: { type: string }
         status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED] }
         dryRun: { type: boolean }
-        writeActive: { type: boolean, description: "true only when dryRun is false AND feed.writeEnabled is true." }
+        writeActive: { type: boolean, description: "true only when dryRun is false AND allocationSync.writeEnabled is true." }
         mode: { type: string, enum: [ALL, BY_ID] }
         granularity: { type: string, enum: [PROJECT, MILESTONE] }
         trigger: { type: string, enum: [SCHEDULED, EVENT, MANUAL] }

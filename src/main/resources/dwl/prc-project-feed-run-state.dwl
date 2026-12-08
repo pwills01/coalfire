@@ -11,7 +11,7 @@ AllocationOutcomes::runState(
 	vars.runId,
 	vars.runStatus,
 	vars.runReq,
-	vars.feedCfg default { granularity: p('feed.granularity') },
+	vars.feedCfg default { granularity: p('allocationSync.granularity') },
 	vars.writeActive default false,
 	vars.startedAt,
 	vars.finishedAt,
