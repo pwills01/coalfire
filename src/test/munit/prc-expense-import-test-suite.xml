@@ -311,7 +311,7 @@ var off = ExpenseImport::resolveMilestones([r("ok", "65556_1")], [], { milestone
 import modules::ExpenseImport
 import mergeWith from dw::core::Objects
 output application/java
-var on = { reportModel: "PER_EMBURSE_REPORT", milestoneLookupField: "Emburse_Allocation_ID__c", milestoneKeyField: "allocationId", reportExternalIdField: "Emburse_Report_ID__c" }
+var on = { reportModel: "PER_EMBURSE_REPORT", milestoneLookupField: "External_Allocation_ID__c", milestoneKeyField: "allocationId", reportExternalIdField: "Emburse_Report_ID__c" }
 var off = on mergeWith { milestoneLookupField: "" }
 fun cand(ms) = { lineKey: "L-" ++ ms, reportNumber: "R1", reportKey: "R1", projectKey: "91924", milestoneKey: ms }
 var twoMs = { R1: ["91924_1", "91924_2"] }

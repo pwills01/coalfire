@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<mule xmlns="http://www.mulesoft.org/schema/mule/core"
-	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
-	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
-	xmlns:http="http://www.mulesoft.org/schema/mule/http"
-	xsi:schemaLocation="
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:http="http://www.mulesoft.org/schema/mule/http" xsi:schemaLocation="
 		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
 		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
 		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd">
@@ -31,14 +26,18 @@
 	<flow name="api-gateway-flow" doc:name="api-gateway-flow">
 		<http:listener config-ref="HTTP_Listener_config" path="/{api}/api/v1/*" allowedMethods="GET,POST,PUT,PATCH" doc:name="Listener">
 			<http:response statusCode="#[vars.httpStatus default 200]">
-				<http:headers><![CDATA[#[output application/java
+				<http:headers>
+					<![CDATA[#[output application/java
 ---
-{ 'X-Correlation-ID': vars.correlationId default '' } ++ (if (vars.locationHeader != null) { 'Location': vars.locationHeader } else {})]]]></http:headers>
+{ 'X-Correlation-ID': vars.correlationId default '' } ++ (if (vars.locationHeader != null) { 'Location': vars.locationHeader } else {})]]]>
+				</http:headers>
 			</http:response>
 			<http:error-response statusCode="#[vars.httpStatus default 500]">
-				<http:headers><![CDATA[#[output application/java
+				<http:headers>
+					<![CDATA[#[output application/java
 ---
-{ 'X-Correlation-ID': vars.correlationId default '' }]]]></http:headers>
+{ 'X-Correlation-ID': vars.correlationId default '' }]]]>
+				</http:headers>
 			</http:error-response>
 		</http:listener>
 
@@ -154,10 +153,12 @@
 			<otherwise>
 				<ee:transform doc:name="To JSON">
 					<ee:message>
-						<ee:set-payload><![CDATA[%dw 2.0
+						<ee:set-payload>
+							<![CDATA[%dw 2.0
 output application/json skipNullOn="everywhere"
 ---
-payload]]></ee:set-payload>
+payload]]>
+						</ee:set-payload>
 					</ee:message>
 				</ee:transform>
 			</otherwise>

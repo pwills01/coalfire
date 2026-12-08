@@ -6,12 +6,12 @@ import modules::AllocationMap
  * record on every run (an event only says "look at this record"), then compared with what was last sent.
  *
  * Closed (first match wins; every list is a property, FQ-04 is open and these are assumed defaults):
- *   PROJECT_STAGE_<x>              Stage is in feed.closeOnProjectStages (default Completed, Canceled)
+ *   PROJECT_STAGE_<x>              Stage is in allocationSync.closeOnProjectStages (default Completed, Canceled)
  *   PROJECT_INACTIVE               Active is false
  *   PROJECT_CLOSED_FOR_EXPENSE     Closed for Expense Entry is true
- *   PROJECT_NOT_SENDABLE           feed.useSendFlag and the Send to Third-Party Expenses formula is false
+ *   PROJECT_NOT_SENDABLE           allocationSync.useSendFlag and the Send to Third-Party Expenses formula is false
  *   MILESTONE_CLOSED_FOR_EXPENSE   (granularity MILESTONE) milestone Closed for Expense Entry is true
- *   MILESTONE_STATUS_<x>           (granularity MILESTONE) status is in feed.closeOnMilestoneStatuses
+ *   MILESTONE_STATUS_<x>           (granularity MILESTONE) status is in allocationSync.closeOnMilestoneStatuses
  * A field that is not configured, or whose value is null, never closes anything.
  *
  * decide returns one item per record:

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>External_Allocation_ID__c</fullName>
+    <label>External Allocation ID</label>
+    <description>Unique key of the Milestone (revenue milestone) in the external expense system (CRTN-234/245, CRTN-265/246). Renamed from Emburse_Allocation_ID__c on 2026-12-07 because the external source is not final. The allocation number is related to the Milestone; its exact format is not confirmed yet (working assumption: project number, underscore, milestone sequence, for example 1233_2). The format will be documented here when it is confirmed. The Certinia to external system allocation sync sends it as the allocation number, and the expense import matches each expense line (allocations[].allocationId) to this field to set the Milestone on the Expense. Set once by the integration, do not edit.</description>
+    <inlineHelpText>Set by the integration. Do not edit. Identifies this Milestone in the external expense system; the format is still to be confirmed.</inlineHelpText>
+    <type>Text</type>
+    <length>80</length>
+    <required>false</required>
+    <externalId>true</externalId>
+    <unique>true</unique>
+    <caseSensitive>false</caseSensitive>
+    <trackTrending>false</trackTrending>
+</CustomField>

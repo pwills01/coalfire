@@ -15,10 +15,10 @@
 	       sys-certinia-query-feed-records-subflow     reads projects or milestones (read only)
 	       sys-emburse-upsert-allocations-subflow      POST /v3/allocations (the only Emburse write; gated)
 	     Business rules live in modules/AllocationMap, AllocationLifecycle and AllocationOutcomes (unit tested); every
-	     choice that Coalfire has not confirmed is a feed.* property. State based: the open or closed state is
+	     choice that Coalfire has not confirmed is a allocationSync.* property. State based: the open or closed state is
 	     recomputed from the current Certinia record on every run, whether the run came from the daily reconcile
 	     (mode ALL) or from a project or milestone event (mode BY_ID).
-	     Nothing is sent to Emburse unless the request has dryRun=false AND feed.writeEnabled=true AND the host guard allows it.
+	     Nothing is sent to Emburse unless the request has dryRun=false AND allocationSync.writeEnabled=true AND the host guard allows it.
 	     ===================================================================== -->
 
 	<!-- POST /feed-runs  body: { "dryRun": true|false, "mode": "ALL"|"BY_ID", "projectIds": [...], "milestoneIds": [...], "trigger": ..., "requestedBy": ... }  ->  202 + Location -->
@@ -39,7 +39,7 @@
 		<set-variable variableName="runId" value="#[uuid()]" doc:name="runId" />
 		<set-variable variableName="startedAt" value="#[(now() >> 'UTC') as String {format: &quot;yyyy-MM-dd'T'HH:mm:ss'Z'&quot;}]" doc:name="startedAt" />
 
-		<!-- one feed run at a time: a lock younger than feed.lockTtlMinutes blocks a second run (409). Same lock rule as the expense import. -->
+		<!-- one feed run at a time: a lock younger than allocationSync.lockTtlMinutes blocks a second run (409). Same lock rule as the expense import. -->
 		<try doc:name="Read run lock">
 			<os:retrieve key="run-lock" objectStore="Project_Feed_State_Store" target="runLock" doc:name="Run lock" />
 			<error-handler>
@@ -59,7 +59,7 @@ output application/java
 not ExpenseImport::lockIsStale(
 	if (vars.runLock == null) null else read(vars.runLock as String, "application/json"),
 	vars.startedAt,
-	p('feed.lockTtlMinutes') as Number)]]>
+	p('allocationSync.lockTtlMinutes') as Number)]]>
 				</ee:set-variable>
 			</ee:variables>
 		</ee:transform>
@@ -106,7 +106,7 @@ not ExpenseImport::lockIsStale(
 					<ee:set-variable variableName="feedCfg" resource="dwl/prc-project-feed-config.dwl" />
 				</ee:variables>
 			</ee:transform>
-			<!-- A real send needs BOTH the request (dryRun=false) and feed.writeEnabled=true; the host guard is checked again in the system layer -->
+			<!-- A real send needs BOTH the request (dryRun=false) and allocationSync.writeEnabled=true; the host guard is checked again in the system layer -->
 			<set-variable variableName="writeActive" value="#[(not vars.runReq.dryRun) and vars.feedCfg.writeEnabled]" doc:name="writeActive" />
 			<set-variable variableName="outcomes" value="#[[]]" doc:name="outcomes" />
 			<set-variable variableName="runStartMs" value="#[now() as Number {unit: 'milliseconds'}]" doc:name="runStartMs" />

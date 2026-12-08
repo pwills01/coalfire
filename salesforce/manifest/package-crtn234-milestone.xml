@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- CRTN-265/246: External Client Number on Project (new) and the rename of the Milestone key to External_Allocation_ID__c (2026-12-07).
+     Deploy order: (1) DONE 2026-12-07 (by the developer): the by-hand rename of pse__Milestone__c.Emburse_Allocation_ID__c to External_Allocation_ID__c in Setup (keeps the data;
+     the API cannot rename a field, a deploy would create a second field), then (2) this manifest, check-only first.
+     The Admin profile field access is a separate partial profile: manual-deploy/manifest/admin-fls (check-only, deploy, re-retrieve, diff).
+     Consolidated 2026-12-08 from the former package-external-client-number.xml (same change set; kept as one incremental manifest instead of two). -->
 <Package xmlns="http://soap.sforce.com/2006/04/metadata">
     <types>
-        <members>pse__Milestone__c.Emburse_Allocation_ID__c</members>
+        <members>pse__Milestone__c.External_Allocation_ID__c</members>
+        <members>pse__Proj__c.External_Client_Number__c</members>
         <name>CustomField</name>
     </types>
     <types>
         <members>Emburse_Certinia_Integration</members>
+        <members>Emburse_Expense_Integration</members>
         <name>PermissionSet</name>
     </types>
     <version>68.0</version>
