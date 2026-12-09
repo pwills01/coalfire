@@ -672,6 +672,8 @@ allocationSync:
   closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'"
   # 0 = no limit. TODO(VERIFY): Emburse limit for allocationName (FQ-25).
   maxNameLength: "0"
+  # Most records listed in the report field "outcomes" (every record of the run: key, recordId, outcome, reason). outcomesTotal is the full count.
+  reportOutcomesMax: "2000"
   # --- people (phase 1: off; the Person API is read only) ---
   personsEnabled: "false"
   personIdField: ""

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <!-- CRTN-265/246 default record. Enabled is false until the developer enables the daily sync.
+         Default_Dry_Run is true: nothing is sent to Emburse until it is set to false AND Mule allocationSync.writeEnabled is true.
+         Start 05:00 America/New_York is the working default of FQ-08 (before the 10:00 expense import).
+         Notify_Email__c is left blank on purpose (no real address in source control). -->
+    <label>Default</label>
+    <protected>false</protected>
+    <values>
+        <field>Auto_Retry_Max__c</field>
+        <value xsi:type="xsd:double">2.0</value>
+    </values>
+    <values>
+        <field>Days_Of_Week__c</field>
+        <value xsi:type="xsd:string">MON,TUE,WED,THU,FRI,SAT,SUN</value>
+    </values>
+    <values>
+        <field>Default_Dry_Run__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Enabled__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Max_Milestones_Per_Run__c</field>
+        <value xsi:type="xsd:double">200.0</value>
+    </values>
+    <values>
+        <field>Max_Poll_Attempts__c</field>
+        <value xsi:type="xsd:double">30.0</value>
+    </values>
+    <values>
+        <field>Mule_Path__c</field>
+        <value xsi:type="xsd:string">/prc-project-feed/api/v1/feed-runs</value>
+    </values>
+    <values>
+        <field>Notify_Email__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Retention_Days__c</field>
+        <value xsi:type="xsd:double">90.0</value>
+    </values>
+    <values>
+        <field>Start_Hour__c</field>
+        <value xsi:type="xsd:double">5.0</value>
+    </values>
+    <values>
+        <field>Start_Minute__c</field>
+        <value xsi:type="xsd:double">0.0</value>
+    </values>
+</CustomMetadata>

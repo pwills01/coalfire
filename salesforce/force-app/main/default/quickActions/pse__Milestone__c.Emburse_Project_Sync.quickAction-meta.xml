@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<QuickAction xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Syncs the allocation of this milestone to Emburse (Certinia to Emburse project feed). For users with the Emburse Project Sync permission. CRTN-265/246.</description>
+    <label>Sync to Emburse</label>
+    <lightningWebComponent>emburseProjectSyncAction</lightningWebComponent>
+    <optionsCreateFeedItem>false</optionsCreateFeedItem>
+    <type>LightningWebComponent</type>
+</QuickAction>

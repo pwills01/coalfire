@@ -36,6 +36,9 @@
 			<munit-tools:assert-that expression="#[vars.outcomes[0].outcome]" is="#[MunitTools::equalTo('WOULD_SEND')]" doc:name="dry run: would send the milestone" />
 			<munit-tools:assert-that expression="#[vars.runState.counts.received]" is="#[MunitTools::equalTo(1)]" doc:name="report counts the record" />
 			<munit-tools:assert-that expression="#[vars.runState.status]" is="#[MunitTools::equalTo('COMPLETED')]" doc:name="report status" />
+			<munit-tools:assert-that expression="#[vars.runState.outcomesTotal]" is="#[MunitTools::equalTo(1)]" doc:name="report outcomesTotal" />
+			<munit-tools:assert-that expression="#[vars.runState.outcomes[0].recordId]" is="#[MunitTools::equalTo('a0Y000000000002AAA')]" doc:name="report lists the milestone id" />
+			<munit-tools:assert-that expression="#[vars.runState.outcomes[0].outcome]" is="#[MunitTools::equalTo('WOULD_SEND')]" doc:name="report outcome of the milestone" />
 			<munit-tools:verify-call processor="http:request" times="0" doc:name="Emburse never called" />
 		</munit:validation>
 	</munit:test>

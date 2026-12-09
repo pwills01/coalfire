@@ -7,11 +7,71 @@
                 <identifier>c_emburseImportConsole</identifier>
             </componentInstance>
         </itemInstances>
+        <name>Facet-5a3f6c1e-2b4d-4e7a-9c18-0d1e2f3a4b01</name>
+        <type>Facet</type>
+    </flexiPageRegions>
+    <flexiPageRegions>
+        <itemInstances>
+            <componentInstance>
+                <componentName>c:emburseProjectSyncConsole</componentName>
+                <identifier>c_emburseProjectSyncConsole</identifier>
+            </componentInstance>
+        </itemInstances>
+        <name>Facet-5a3f6c1e-2b4d-4e7a-9c18-0d1e2f3a4b02</name>
+        <type>Facet</type>
+    </flexiPageRegions>
+    <flexiPageRegions>
+        <itemInstances>
+            <componentInstance>
+                <componentInstanceProperties>
+                    <name>active</name>
+                    <value>true</value>
+                </componentInstanceProperties>
+                <componentInstanceProperties>
+                    <name>body</name>
+                    <value>Facet-5a3f6c1e-2b4d-4e7a-9c18-0d1e2f3a4b01</value>
+                </componentInstanceProperties>
+                <componentInstanceProperties>
+                    <name>title</name>
+                    <value>Expense Import</value>
+                </componentInstanceProperties>
+                <componentName>flexipage:tab</componentName>
+                <identifier>expenseImportTab</identifier>
+            </componentInstance>
+        </itemInstances>
+        <itemInstances>
+            <componentInstance>
+                <componentInstanceProperties>
+                    <name>body</name>
+                    <value>Facet-5a3f6c1e-2b4d-4e7a-9c18-0d1e2f3a4b02</value>
+                </componentInstanceProperties>
+                <componentInstanceProperties>
+                    <name>title</name>
+                    <value>Project Sync</value>
+                </componentInstanceProperties>
+                <componentName>flexipage:tab</componentName>
+                <identifier>projectSyncTab</identifier>
+            </componentInstance>
+        </itemInstances>
+        <name>Facet-5a3f6c1e-2b4d-4e7a-9c18-0d1e2f3a4b03</name>
+        <type>Facet</type>
+    </flexiPageRegions>
+    <flexiPageRegions>
+        <itemInstances>
+            <componentInstance>
+                <componentInstanceProperties>
+                    <name>tabs</name>
+                    <value>Facet-5a3f6c1e-2b4d-4e7a-9c18-0d1e2f3a4b03</value>
+                </componentInstanceProperties>
+                <componentName>flexipage:tabset</componentName>
+                <identifier>flexipage_tabset</identifier>
+            </componentInstance>
+        </itemInstances>
         <name>main</name>
         <type>Region</type>
     </flexiPageRegions>
-    <masterLabel>Expense Import Console</masterLabel>
-    <description>App page that hosts the Emburse to Certinia expense import console (run now, dry run, import by report id, history, schedule). CRTN-234/245.</description>
+    <masterLabel>Emburse Import Console</masterLabel>
+    <description>App page with two tabs: Expense Import (Emburse to Certinia expense import console, CRTN-234/245) and Project Sync (Certinia milestones to Emburse allocations: select and sync, status, history, retry; CRTN-265/246).</description>
     <template>
         <name>flexipage:defaultAppHomeTemplate</name>
     </template>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Project Sync Run</label>
+    <pluralLabel>Project Sync Runs</pluralLabel>
+    <nameField>
+        <label>Run Number</label>
+        <type>AutoNumber</type>
+        <displayFormat>EPSR-{00000}</displayFormat>
+        <startingNumber>1</startingNumber>
+    </nameField>
+    <compactLayoutAssignment>Emburse_Project_Sync_Run_Compact</compactLayoutAssignment>
+    <deploymentStatus>Deployed</deploymentStatus>
+    <sharingModel>Private</sharingModel>
+    <externalSharingModel>Private</externalSharingModel>
+    <visibility>Public</visibility>
+    <enableActivities>false</enableActivities>
+    <enableHistory>false</enableHistory>
+    <enableReports>true</enableReports>
+    <enableSearch>true</enableSearch>
+    <enableBulkApi>true</enableBulkApi>
+    <enableSharing>true</enableSharing>
+    <enableStreamingApi>true</enableStreamingApi>
+    <description>One Certinia to Emburse project sync run (daily, manual or retry) with its status, counts and Mule run id. Written only by the EmburseProjectSync Apex classes. Parent of the per milestone items. Commonly used for sync history and failure follow-up.</description>
+</CustomObject>

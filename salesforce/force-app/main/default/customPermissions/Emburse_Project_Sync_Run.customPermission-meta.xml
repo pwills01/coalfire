@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomPermission xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Run Emburse Project Sync</label>
+    <description>Start a Certinia to Emburse project (allocation) sync, retry failed items and view runs in the Project Sync tab and the Milestone action. Checked in Apex. Granted by the Operator and Admin permission sets. CRTN-265/246.</description>
+</CustomPermission>

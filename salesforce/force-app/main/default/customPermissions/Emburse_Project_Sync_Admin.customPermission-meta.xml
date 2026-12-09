@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomPermission xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Emburse Project Sync Admin</label>
+    <description>Admin extras in the Project Sync tab: see the daily job state and use the dry run option. Checked in Apex with FeatureManagement.checkPermission. Granted by Emburse_Project_Sync_Admin. CRTN-265/246.</description>
+</CustomPermission>

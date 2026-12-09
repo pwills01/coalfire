@@ -56,8 +56,16 @@ fun exceptions(outcomes) =
 // Records whose send succeeded in a real run: their hash is saved so the next run can say UNCHANGED
 fun toRemember(outcomes) = outcomes filter ((o) -> ["SENT", "CLOSED"] contains o.outcome)
 
+// One entry per record of the run for the Salesforce Project Sync console (key, recordId, outcome, reason only), capped
+fun reportOutcomes(outcomes, max: Number) = do {
+	var all = (outcomes default []) map ((o) -> { key: o.key, recordId: o.recordId, outcome: o.outcome, reason: o.reason })
+	---
+	if (sizeOf(all) > max) all[0 to max - 1] else all
+}
+
 // The report saved in Run_State_Store under the runId and returned by GET /feed-runs/{runId}
-fun runState(runId, status, req, cfg, writeActive: Boolean, startedAt, finishedAt, outcomes, runError) = do {
+// outcomesMax caps the outcomes list (allocationSync.reportOutcomesMax); outcomesTotal is always the full count
+fun runState(runId, status, req, cfg, writeActive: Boolean, startedAt, finishedAt, outcomes, runError, outcomesMax: Number = 2000) = do {
 	var ex = exceptions(outcomes default [])
 	---
 	{
@@ -74,6 +82,8 @@ fun runState(runId, status, req, cfg, writeActive: Boolean, startedAt, finishedA
 		reasons: reasons(outcomes default []),
 		exceptionsTotal: sizeOf(ex),
 		exceptions: if (sizeOf(ex) > 1000) ex[0 to 999] else ex,
+		outcomesTotal: sizeOf(outcomes default []),
+		outcomes: reportOutcomes(outcomes, outcomesMax),
 		(error: runError) if (runError != null)
 	}
 }

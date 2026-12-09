@@ -6,7 +6,7 @@
 openapi: 3.0.3
 info:
   title: prc-project-feed-api
-  version: 0.1.0-draft
+  version: 0.2.0-draft
   description: >
     Process API: sends Certinia projects (or milestones, allocationSync.granularity) to Emburse as allocations, and closes the
     allocation in Emburse when the project or milestone is closed in Certinia. The POST starts a background run and
@@ -176,6 +176,12 @@ components:
         exceptions:
           type: array
           maxItems: 1000
+          items: { $ref: "#/components/schemas/RecordOutcome" }
+        outcomesTotal: { type: integer, description: "Number of records of the run (uncapped). outcomes may list fewer." }
+        outcomes:
+          type: array
+          maxItems: 2000
+          description: "One entry per record of the run (SENT, CLOSED, WOULD_SEND, WOULD_CLOSE, UNCHANGED, HELD, SKIPPED, FAILED), capped by allocationSync.reportOutcomesMax (default 2000). recordId is the pse__Milestone__c id under MILESTONE granularity. Read by the Salesforce Project Sync console to store a result per milestone."
           items: { $ref: "#/components/schemas/RecordOutcome" }
         error:
           $ref: "#/components/schemas/Error"
