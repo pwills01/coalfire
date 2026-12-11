@@ -19,7 +19,7 @@
     </values>
     <values>
         <field>Default_Dry_Run__c</field>
-        <value xsi:type="xsd:boolean">false</value>
+        <value xsi:type="xsd:boolean">true</value>
     </values>
     <values>
         <field>Enabled__c</field>
