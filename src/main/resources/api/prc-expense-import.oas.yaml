@@ -8,7 +8,7 @@ openapi: 3.0.3
 info:
   title: prc-expense-import-api
   # start - CRTN-234/245 - Sudarshan -  version
-  version: 0.2.0-draft
+  version: 0.3.0-draft # 2026-12-04: run report gains gaps, gapsTotal and cleared (data-gap register); 2026-12-12: gaps of lines keyed by a Salesforce Id are about the Milestone (types MILESTONE_KEY_INVALID, MILESTONE_CLOSED added), additive
   # end - CRTN-234/245 - Sudarshan -  version
   description: >
     Process API: imports APPROVED Emburse expenses into Certinia as approved Expenses (project actuals and billing).
@@ -232,8 +232,41 @@ components:
           type: array
           maxItems: 1000
           items: { $ref: "#/components/schemas/LineOutcome" }
+        # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register, 2026-12-04; approved by the developer)
+        gapsTotal:
+          type: integer
+          description: "Number of distinct data gaps found in this run. When it is larger than the length of gaps, the list was capped at 5000."
+        gaps:
+          type: array
+          maxItems: 5000
+          items: { $ref: "#/components/schemas/DataGap" }
+          description: "One entry per distinct gap (missing or wrong data in Certinia or Salesforce that a person can fix), not per line. Built from all outcomes, so it is not cut like exceptions."
+        cleared:
+          type: array
+          maxItems: 5000
+          items: { type: string }
+          description: "Gap keys (<type>|<key>) whose lookup succeeded in this run. Salesforce uses it to resolve open gaps automatically. A key is never in both gaps and cleared."
+        # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register, 2026-12-04)
         error:
           $ref: "#/components/schemas/Error"
+    DataGap:
+      type: object
+      required: [gapKey, gapType, key, lines]
+      description: "Contains Emburse employee names (personal data): the run report is stored in the run record and the register only, never logged or e-mailed."
+      properties:
+        gapKey: { type: string, description: "<type>|<key>, for example RESOURCE_NOT_FOUND|101179. Unique; Salesforce upserts on it." }
+        gapType:
+          type: string
+          enum: [RESOURCE_NOT_FOUND, RESOURCE_INACTIVE, SALESFORCE_USER_NOT_FOUND, SALESFORCE_USER_INACTIVE, PROJECT_NOT_FOUND, ASSIGNMENT_REQUIRED_NOT_FOUND, MILESTONE_NOT_FOUND, MILESTONE_KEY_INVALID, MILESTONE_CLOSED]
+        key: { type: string, description: "Employee id (resource and user types), the Milestone Id (milestone types and, for a line keyed by a Salesforce Id, project types), the project key for a legacy line, resource:project (assignment) or project:milestone (legacy milestone)." }
+        name: { type: string, description: "Emburse owner first and last name for resource and user types, the Milestone name for milestone types, when known. Absent otherwise." }
+        refId: { type: string, description: "Certinia Resource Id, Salesforce User Id or Milestone Id when one was found. Absent otherwise." }
+        lines: { type: integer, description: "Lines affected in this run." }
+        amount: { type: number, description: "Sum of the affected line amounts in the currency below, rounded to 2 decimals." }
+        currency: { type: string, description: "ISO currency of the first affected line; empty when none is known." }
+        mixedCurrency: { type: boolean, description: "True when lines in other currencies are not part of amount." }
+        reports: { type: array, items: { type: string }, description: "Emburse report numbers (PR...) of the affected lines, sorted, distinct." }
+        firstLineDate: { type: string, format: date, description: "Earliest expense date of the affected lines." }
     Counts:
       type: object
       description: "Invariant: received = created + updated + adjusted + skippedDuplicate + excluded + rejected + failed (adjusted added 2026-11-24)"
