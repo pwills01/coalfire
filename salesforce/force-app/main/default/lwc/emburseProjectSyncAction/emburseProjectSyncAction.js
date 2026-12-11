@@ -9,7 +9,7 @@ import getSettings from '@salesforce/apex/EmburseProjectSyncController.getSettin
 import startSyncForMilestone from '@salesforce/apex/EmburseProjectSyncController.startSyncForMilestone';
 
 /** API name of the tab that hosts the console. */
-const CONSOLE_TAB = 'Emburse_Import_Console';
+const CONSOLE_TAB = 'Emburse_Sync_Console';
 
 /** Readable message of an Apex or JavaScript error. */
 function reduceError(error) {
@@ -60,7 +60,7 @@ export default class EmburseProjectSyncAction extends NavigationMixin(LightningE
         }
     }
 
-    /** Success toast with a link to the Emburse Import Console; plain wording if the link cannot be built. */
+    /** Success toast with a link to the Emburse Sync Console; plain wording if the link cannot be built. */
     async toastQueued(run) {
         const title = run.dryRun ? 'Dry run queued' : 'Sync queued';
         let url;
@@ -74,14 +74,14 @@ export default class EmburseProjectSyncAction extends NavigationMixin(LightningE
             url = undefined;
         }
         if (!url) {
-            this.toast(title, `${run.name} was queued. Follow it on the Project Sync tab of the Emburse Import Console.`, 'success');
+            this.toast(title, `${run.name} was queued. Follow it on the Project Export tab of the Emburse Sync Console.`, 'success');
             return;
         }
         this.dispatchEvent(
             new ShowToastEvent({
                 title,
-                message: `${run.name} was queued. Follow it on the Project Sync tab of {0}.`,
-                messageData: [{ url, label: 'Emburse Import Console' }],
+                message: `${run.name} was queued. Follow it on the Project Export tab of {0}.`,
+                messageData: [{ url, label: 'Emburse Sync Console' }],
                 variant: 'success',
                 mode: 'dismissable'
             })

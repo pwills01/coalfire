@@ -1,5 +1,5 @@
 /**
- * Server side of the Emburse Import Console tab "Project Sync" and of the milestone quick action "Sync to Emburse"
+ * Server side of the Emburse Sync Console tab "Project Sync" and of the milestone quick action "Sync to Emburse"
  * (CRTN-265/246, TDD-INT-002).
  *
  * Every method checks a custom permission first (FeatureManagement.checkPermission): Emburse_Project_Sync_Run or

@@ -3,7 +3,7 @@
     <apiVersion>68.0</apiVersion>
     <isExposed>true</isExposed>
     <masterLabel>Emburse Project Sync Console</masterLabel>
-    <description>Project Sync tab of the Emburse Import Console: select Certinia milestones and sync them to Emburse as allocations, follow the run, check failures and retry. CRTN-265/246.</description>
+    <description>Project Export tab of the Emburse Sync Console: select Certinia milestones and sync them to Emburse as allocations, follow the run, check failures and retry. CRTN-265/246.</description>
     <targets>
         <target>lightning__AppPage</target>
         <target>lightning__HomePage</target>

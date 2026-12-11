@@ -181,12 +181,12 @@
         <name>PermissionSet</name>
     </types>
     <types>
-        <members>Emburse_Import_Console</members>
+        <members>Emburse_Sync_Console</members>
         <members>Expense_Report_Emburse_Page</members>
         <name>FlexiPage</name>
     </types>
     <types>
-        <members>Emburse_Import_Console</members>
+        <members>Emburse_Sync_Console</members>
         <name>CustomTab</name>
     </types>
     <types>

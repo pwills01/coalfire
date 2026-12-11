@@ -155,7 +155,7 @@ describe('c-emburse-project-sync-action', () => {
         expect(detail.title).toBe('Dry run queued');
         expect(detail.message).toContain('EPSR-00007');
         expect(detail.message).toContain('{0}');
-        expect(detail.messageData[0].label).toBe('Emburse Import Console');
+        expect(detail.messageData[0].label).toBe('Emburse Sync Console');
     });
 
     it('still asks for a confirmation when the settings cannot be read', async () => {

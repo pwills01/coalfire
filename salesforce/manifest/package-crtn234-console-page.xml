@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Package xmlns="http://soap.sforce.com/2006/04/metadata">
     <types>
-        <members>Emburse_Import_Console</members>
+        <members>Emburse_Sync_Console</members>
         <name>FlexiPage</name>
     </types>
     <types>
-        <members>Emburse_Import_Console</members>
+        <members>Emburse_Sync_Console</members>
         <name>CustomTab</name>
     </types>
     <types>

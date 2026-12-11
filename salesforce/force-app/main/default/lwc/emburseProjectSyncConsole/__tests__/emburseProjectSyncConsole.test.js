@@ -174,10 +174,9 @@ describe('c-emburse-project-sync-console', () => {
         expect(element.shadowRoot.querySelector('lightning-tabset')).toBeNull();
     });
 
-    it('shows the environment badge, the three tabs and the daily job information', async () => {
+    it('shows the three tabs and the daily job information', async () => {
         const element = await mountReady();
 
-        expect(byId(element, 'environment').label).toBe('Sandbox');
         ['select', 'status', 'history'].forEach((value) => expect(findTab(element, value)).toBeDefined());
         expect(byId(element, 'daily-job').textContent).toContain('Every day at 5:00 AM ET');
         // The daily job is backend only: nothing in the console schedules it.

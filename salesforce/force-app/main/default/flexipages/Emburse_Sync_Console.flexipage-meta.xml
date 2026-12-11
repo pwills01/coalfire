@@ -33,7 +33,7 @@
                 </componentInstanceProperties>
                 <componentInstanceProperties>
                     <name>title</name>
-                    <value>Expense Import</value>
+                    <value>Expenses Import</value>
                 </componentInstanceProperties>
                 <componentName>flexipage:tab</componentName>
                 <identifier>expenseImportTab</identifier>
@@ -47,7 +47,7 @@
                 </componentInstanceProperties>
                 <componentInstanceProperties>
                     <name>title</name>
-                    <value>Project Sync</value>
+                    <value>Project Export</value>
                 </componentInstanceProperties>
                 <componentName>flexipage:tab</componentName>
                 <identifier>projectSyncTab</identifier>
@@ -57,6 +57,12 @@
         <type>Facet</type>
     </flexiPageRegions>
     <flexiPageRegions>
+        <itemInstances>
+            <componentInstance>
+                <componentName>c:emburseSyncEnvironmentBanner</componentName>
+                <identifier>c_emburseSyncEnvironmentBanner</identifier>
+            </componentInstance>
+        </itemInstances>
         <itemInstances>
             <componentInstance>
                 <componentInstanceProperties>
@@ -70,8 +76,8 @@
         <name>main</name>
         <type>Region</type>
     </flexiPageRegions>
-    <masterLabel>Emburse Import Console</masterLabel>
-    <description>App page with two tabs: Expense Import (Emburse to Certinia expense import console, CRTN-234/245) and Project Sync (Certinia milestones to Emburse allocations: select and sync, status, history, retry; CRTN-265/246).</description>
+    <masterLabel>Emburse Sync Console</masterLabel>
+    <description>App page with two tabs: Expenses Import (Emburse to Certinia expense import console, CRTN-234/245) and Project Export (Certinia milestones to Emburse allocations: select and sync, status, history, retry; CRTN-265/246).</description>
     <template>
         <name>flexipage:defaultAppHomeTemplate</name>
     </template>

@@ -74,7 +74,7 @@ const HISTORY_COLUMNS = [
 ];
 
 /**
- * Project Sync tab of the Emburse Import Console (Certinia milestones to Emburse allocations, CRTN-265/246).
+ * Project Export tab of the Emburse Sync Console (Certinia milestones to Emburse allocations, CRTN-265/246).
  * Select milestones and sync them, follow the run on the Status tab, retry what failed from Status or History.
  * The daily job is backend only: this component shows when it runs and never schedules anything.
  * Operators need the custom permission Emburse_Project_Sync_Run (or the admin one); Apex checks the same permissions.

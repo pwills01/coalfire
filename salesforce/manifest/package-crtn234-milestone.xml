@@ -118,7 +118,7 @@
         <name>QuickAction</name>
     </types>
     <types>
-        <members>Emburse_Import_Console</members>
+        <members>Emburse_Sync_Console</members>
         <name>FlexiPage</name>
     </types>
     <version>68.0</version>

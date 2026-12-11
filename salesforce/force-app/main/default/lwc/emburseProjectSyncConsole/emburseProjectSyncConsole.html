@@ -1,11 +1,6 @@
 <template>
     <!-- start - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync (new file) -->
     <lightning-card>
-        <div slot="actions">
-            <template lwc:if={environmentLabel}>
-                <lightning-badge label={environmentLabel} data-id="environment"></lightning-badge>
-            </template>
-        </div>
 
         <template lwc:if={isLoading}>
             <lightning-spinner alternative-text="Loading" size="small"></lightning-spinner>
@@ -44,7 +39,7 @@
                             </template>
 
                             <div class="slds-grid slds-wrap slds-gutters_x-small slds-grid_vertical-align-end slds-var-m-bottom_small">
-                                <div class="slds-col slds-size_1-of-1 slds-large-size_4">
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_4 slds-var-m-bottom_x-small">
                                     <lightning-input
                                         type="search"
                                         label="Search milestones or projects"
@@ -54,7 +49,7 @@
                                         onkeyup={handleSearchKey}
                                     ></lightning-input>
                                 </div>
-                                <div class="slds-col slds-size_1-of-1 slds-large-size_3">
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_3 slds-var-m-bottom_x-small">
                                     <lightning-combobox
                                         label="Milestone status"
                                         value={statusFilter}
@@ -63,7 +58,7 @@
                                         onchange={handleStatusFilterChange}
                                     ></lightning-combobox>
                                 </div>
-                                <div class="slds-col slds-size_1-of-1 slds-large-size_3">
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_3 slds-var-m-bottom_x-small">
                                     <lightning-combobox
                                         label="Sync status"
                                         value={syncFilter}
@@ -72,7 +67,7 @@
                                         onchange={handleSyncFilterChange}
                                     ></lightning-combobox>
                                 </div>
-                                <div class="slds-col slds-size_1-of-1 slds-large-size_2">
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_2 slds-var-m-bottom_x-small">
                                     <lightning-button
                                         variant="neutral"
                                         label="Search"
@@ -84,7 +79,8 @@
                             </div>
 
                             <template lwc:if={isAdmin}>
-                                <div class="slds-var-m-bottom_small">
+                                <!-- Dry run is kept in the DOM but hidden from the business; remove the hidden attribute in the browser inspector to test. -->
+                                <div class="slds-var-m-bottom_small" hidden data-id="dry-run-wrapper">
                                     <lightning-input
                                         type="checkbox"
                                         label="Dry run (check only; nothing is sent to Emburse)"
@@ -111,6 +107,7 @@
                                     <lightning-button
                                         variant="brand"
                                         label={syncLabel}
+                                        class="slds-var-m-left_small"
                                         data-id="sync-selected"
                                         disabled={syncDisabled}
                                         onclick={handleSync}

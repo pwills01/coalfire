@@ -381,7 +381,7 @@
         <readable>true</readable>
     </fieldPermissions>
     <tabVisibilities>
-        <tab>Emburse_Import_Console</tab>
+        <tab>Emburse_Sync_Console</tab>
         <visibility>DefaultOn</visibility>
     </tabVisibilities>
 </Profile>

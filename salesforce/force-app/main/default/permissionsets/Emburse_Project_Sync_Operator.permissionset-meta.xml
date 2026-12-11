@@ -244,7 +244,7 @@
         <viewAllRecords>true</viewAllRecords>
     </objectPermissions>
     <tabSettings>
-        <tab>Emburse_Import_Console</tab>
+        <tab>Emburse_Sync_Console</tab>
         <visibility>Visible</visibility>
     </tabSettings>
 </PermissionSet>
