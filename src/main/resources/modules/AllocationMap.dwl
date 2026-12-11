@@ -92,15 +92,26 @@ fun uniq(list) = list distinctBy $
 fun projectFieldNames(cfg) = uniq((([
 	cfg.stageField, cfg.activeField, cfg.closedForExpenseField, cfg.sendFlagField, cfg.clientNumberField,
 	cfg.clientNameField, cfg.projectNameField, cfg.currencyField, cfg.closeDateField, cfg.udf1Field, cfg.udf2Field,
-	cfg.personIdField, cfg.personNameField
+	cfg.personIdField, cfg.personNameField,
+	cfg.typeField // CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
 ] ++ (if (onMilestone(cfg)) [] else [cfg.allocationNumberField])) filter (not blank($))) map ((f) -> projectPrefix(cfg) ++ f))
 
 fun milestoneFieldNames(cfg) =
 	if (onMilestone(cfg))
-		uniq(([cfg.allocationNumberField, cfg.milestoneNameField, cfg.milestoneStatusField, cfg.milestoneClosedForExpenseField, cfg.milestoneCloseDateField, cfg.milestoneUdf1Field, cfg.milestoneUdf2Field] filter (not blank($))) ++ ["pse__Project__c"])
+		uniq(([cfg.allocationNumberField, cfg.milestoneNameField, cfg.milestoneStatusField, cfg.milestoneClosedForExpenseField, cfg.milestoneCloseDateField, cfg.milestoneUdf1Field, cfg.milestoneUdf2Field, cfg.approverIdField, cfg.approverNameField] filter (not blank($))) ++ ["pse__Project__c"])
 	else []
 
-fun allFieldNames(cfg) = ["Id"] ++ projectFieldNames(cfg) ++ milestoneFieldNames(cfg)
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
+fun allFieldNames(cfg) = uniq(["Id"] ++ projectFieldNames(cfg) ++ milestoneFieldNames(cfg))
+
+fun isStatusValue(v) = (v default "") matches /^[A-Za-z][A-Za-z ]{0,39}$/
+fun assignmentStatusList(cfg) = if (blank(cfg.assignmentStatuses)) [] else (((cfg.assignmentStatuses as String) splitBy ",") map trim($))
+fun assignmentsWanted(cfg) = onMilestone(cfg) and ((cfg.filterTerms1Enabled default false) == true) and not blank(cfg.assignmentRelationship) and not blank(cfg.assignmentPersonIdField)
+// Child query on the Milestone's assignments: only the resource's Paylocity id, only the configured statuses (own config, validated)
+fun assignmentSubquery(cfg) =
+	"(SELECT " ++ cfg.assignmentPersonIdField ++ " FROM " ++ cfg.assignmentRelationship ++
+	(if (isEmpty(assignmentStatusList(cfg)) or blank(cfg.assignmentStatusField)) "" else (" WHERE " ++ cfg.assignmentStatusField ++ " IN " ++ inList(assignmentStatusList(cfg)))) ++ ")"
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
 
 fun quote(v) = "'" ++ (v as String) ++ "'"
 fun inList(ids) = "(" ++ ((ids map quote($)) joinBy ",") ++ ")"
@@ -108,6 +119,7 @@ fun inList(ids) = "(" ++ ((ids map quote($)) joinBy ",") ++ ")"
 // Result: { invalid: String | null, soql: String | null }
 fun soql(cfg, req) = do {
 	var fields = allFieldNames(cfg)
+	var suffix = (cfg.revenueMilestoneNameSuffix default "") as String // CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
 	var obj = if (onMilestone(cfg)) cfg.milestoneObject else cfg.projectObject
 	var byId = req.mode == "BY_ID"
 	var idCond =
@@ -116,18 +128,21 @@ fun soql(cfg, req) = do {
 			("(" ++ (((if (isEmpty(req.milestoneIds)) [] else ["Id IN " ++ inList(req.milestoneIds)]) ++ (if (isEmpty(req.projectIds)) [] else ["pse__Project__c IN " ++ inList(req.projectIds)])) joinBy " OR ") ++ ")")
 		else
 			("(" ++ (((if (isEmpty(req.projectIds)) [] else ["Id IN " ++ inList(req.projectIds)]) ++ (if (isEmpty(req.milestoneIds)) [] else ["Id IN (SELECT pse__Project__c FROM " ++ cfg.milestoneObject ++ " WHERE Id IN " ++ inList(req.milestoneIds) ++ ")"])) joinBy " OR ") ++ ")")
-	var conds = (if (idCond == null) [] else [idCond]) ++ (if (byId or blank(cfg.scopeWhere)) [] else ["(" ++ cfg.scopeWhere ++ ")"])
+	var revenueCond = if (onMilestone(cfg) and not isEmpty(suffix)) ((cfg.milestoneNameField default "Name") ++ " LIKE '%" ++ suffix ++ "'") else null
+	var conds = (if (revenueCond == null) [] else [revenueCond]) ++ (if (idCond == null) [] else [idCond]) ++ (if (byId or blank(cfg.scopeWhere)) [] else ["(" ++ cfg.scopeWhere ++ ")"])
 	var bad =
 		if (not (["PROJECT", "MILESTONE"] contains cfg.granularity)) "allocationSync.granularity must be PROJECT or MILESTONE"
 		else if (not (isIdentifier(cfg.projectObject) and isIdentifier(cfg.milestoneObject))) "object names are not valid API names"
 		else if (blank(cfg.allocationNumberField)) "allocationSync.allocationNumberField is required"
 		else if (not (fields every isFieldPath($))) "a feed field name is not a valid API name"
+		else if (not (isEmpty(suffix) or (suffix matches /^[A-Za-z0-9 -]{1,60}$/))) "allocationSync.revenueMilestoneNameSuffix has characters that are not allowed"
+		else if (assignmentsWanted(cfg) and not (isIdentifier(cfg.assignmentRelationship) and isFieldPath(cfg.assignmentPersonIdField) and (blank(cfg.assignmentStatusField) or isIdentifier(cfg.assignmentStatusField)) and (assignmentStatusList(cfg) every isStatusValue($)))) "an assignment setting is not valid"
 		else null
 	---
 	{
 		invalid: bad,
 		soql: if (bad != null) null
-			else "SELECT " ++ (fields joinBy ", ") ++ " FROM " ++ obj ++
+			else "SELECT " ++ ((fields ++ (if (assignmentsWanted(cfg)) [assignmentSubquery(cfg)] else [])) joinBy ", ") ++ " FROM " ++ obj ++
 				(if (isEmpty(conds)) "" else " WHERE " ++ (conds joinBy " AND ")) ++
 				" ORDER BY Id LIMIT " ++ (cfg.maxRecords as Number)
 	}
@@ -141,6 +156,21 @@ fun clientNumberOf(rec, cfg) = do {
 }
 
 fun isInternal(rec, cfg) = (clientNumberOf(rec, cfg) != null) and (clientNumberOf(rec, cfg) == cfg.internalClientNumber)
+
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
+// C / NC. With allocationSync.typeField (the project type through the Milestone's project) the value decides; an unknown value gives null (the record is held TYPE_UNKNOWN).
+// Without typeField the old rule applies (client number equals allocationSync.internalClientNumber).
+fun typeCodeOf(rec, cfg) =
+	if (blank(cfg.typeField)) (if (isInternal(rec, cfg)) cfg.typeInternal else cfg.typeCustomer)
+	else do {
+		var t = pf(rec, cfg, cfg.typeField)
+		---
+		if (t == null) null
+		else if ((t as String) == cfg.typeInternalValue) cfg.typeInternal
+		else if ((t as String) == cfg.typeCustomerValue) cfg.typeCustomer
+		else null
+	}
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
 
 fun nameOf(rec, cfg) = do {
 	var project = pf(rec, cfg, cfg.projectNameField)
@@ -172,10 +202,40 @@ fun udaList(rec, cfg) = [
 	{ name: "UDF2", value: mf(rec, cfg, cfg.milestoneUdf2Field, cfg.udf2Field) }
 ] filter (not blank($.value)) map ((u) -> { name: u.name, value: u.value as String })
 
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
+// The Paylocity id of the Milestone's expense approver (null when not configured or empty)
+fun approverId(rec, cfg) = do {
+	var v = if (blank(cfg.approverIdField)) null else pathGet(rec, cfg.approverIdField)
+	---
+	if (hasValue(v)) trim(v as String) else null
+}
+
+// Resources assigned to the Milestone (child query result, or a plain list): their Paylocity ids as text, distinct, sorted so the hash is stable
+fun assignmentRecords(rec, cfg) = do {
+	var v = if (blank(cfg.assignmentRelationship)) null else rec[cfg.assignmentRelationship]
+	---
+	if (v is Object) (v.records default []) else if (v is Array) v else []
+}
+fun filterTermIds(rec, cfg) =
+	if ((cfg.filterTerms1Enabled default false) != true) []
+	else ((((assignmentRecords(rec, cfg) map ((a) -> pathGet(a, cfg.assignmentPersonIdField))) filter hasValue($)) map trim($ as String)) distinctBy $) orderBy $
+
+// udaPersons: the approver (confirmed 2026-12-11). Without approverIdField the older project-level person fields are used.
 fun personList(rec, cfg) =
-	if (cfg.personsEnabled and not blank(cfg.personIdField) and not blank(pf(rec, cfg, cfg.personIdField)))
+	if (not ((cfg.personsEnabled default false) == true)) []
+	else if (not blank(cfg.approverIdField)) do {
+		var id = approverId(rec, cfg)
+		var name = if (blank(cfg.approverNameField)) null else pathGet(rec, cfg.approverNameField)
+		---
+		if (id == null) [] else [{ name: (name default id) as String, personUniqueId: id }]
+	}
+	else if (not blank(cfg.personIdField) and not blank(pf(rec, cfg, cfg.personIdField)))
 		[{ name: (pf(rec, cfg, cfg.personNameField) default pf(rec, cfg, cfg.personIdField)) as String, personUniqueId: pf(rec, cfg, cfg.personIdField) as String }]
 	else []
+
+// Every person this record needs in Emburse: approver and assigned resources (synced before the allocation)
+fun personsNeeded(rec, cfg) = ((personList(rec, cfg) map ((p) -> p.personUniqueId)) ++ filterTermIds(rec, cfg)) distinctBy $
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
 
 // The body sent to POST /v3/allocations (one element). Fixed key order, so the hash is stable.
 fun toAllocation(rec, cfg, closed: Boolean, runNow) = do {
@@ -185,17 +245,19 @@ fun toAllocation(rec, cfg, closed: Boolean, runNow) = do {
 	var currency = pf(rec, cfg, cfg.currencyField)
 	var udas = udaList(rec, cfg)
 	var persons = personList(rec, cfg)
+	var terms = filterTermIds(rec, cfg) // CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
 	var obj = {
 		allocationNumber: number,
 		allocationName: nameOf(rec, cfg),
 		clientNumber: client,
 		clientName: clientName,
 		parentClientNumber: "",
-		"type": if (isInternal(rec, cfg)) cfg.typeInternal else cfg.typeCustomer,
+		"type": typeCodeOf(rec, cfg),
 		routeIndependent: true,
 		locale: "en",
 		currency: currency,
 		(closedDate: closedDateText(mf(rec, cfg, cfg.milestoneCloseDateField, cfg.closeDateField), cfg, runNow)) if closed,
+		(filterTerms1: terms) if (not isEmpty(terms)),
 		(udaPersons: persons) if (not isEmpty(persons)),
 		(udas: udas) if (not isEmpty(udas))
 	}

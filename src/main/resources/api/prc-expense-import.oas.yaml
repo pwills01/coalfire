@@ -8,13 +8,19 @@ openapi: 3.0.3
 info:
   title: prc-expense-import-api
   # start - CRTN-234/245 - Sudarshan -  version
-  version: 0.1.0-draft
+  version: 0.2.0-draft
   # end - CRTN-234/245 - Sudarshan -  version
   description: >
     Process API: imports APPROVED Emburse expenses into Certinia as approved Expenses (project actuals and billing).
     The POST starts a background run and answers 202 at once. Poll GET for the run report. Writes go to a Certinia
     sandbox only; dryRun defaults to true (read, map and report, never write). Calls only the sys-emburse and
     sys-certinia sub-flows, in-process. Auth: X-APIM-ID on every route.
+    Allocation keys (CRTN-265/246, 2026-12-11): the allocation number sent to Emburse is the Salesforce Milestone Id
+    (allocations[].number = <Milestone Id>, allocations[].allocationId = <Milestone Id>_<Account Id>). Setting
+    certinia_expense.allocationKeyMode decides how an expense line is matched: AUTO (default in dev and uat) reads a key that
+    looks like a Salesforce Id (15 or 18 characters, alone or followed by _<Id>) as a Milestone Id and takes the project from the
+    Milestone, and any other key through the legacy project-number lookup; MILESTONE_ID accepts Salesforce Id keys only
+    (anything else is rejected MILESTONE_KEY_INVALID); LEGACY keeps the old project-number lookup only. No request field changes.
 servers:
   - url: https://{host}/prc-expense-import/api/v1
     description: Mule app behind the API gateway (host is config, not hardcoded)
@@ -160,7 +166,7 @@ components:
           type: array
           maxItems: 50
           items: { type: string, pattern: "^[A-Za-z0-9._-]{1,40}$" }
-          description: "Narrow the run to these project keys (allocations[].number). Other lines are counted EXCLUDED PROJECT_FILTER."
+          description: "Narrow the run to these project keys (allocations[].number: a project number, or since 2026-12-11 a Salesforce Milestone Id). Other lines are counted EXCLUDED PROJECT_FILTER."
         lineStatuses:
           type: array
           maxItems: 10
@@ -170,7 +176,7 @@ components:
           type: array
           maxItems: 50
           items: { type: string, pattern: "^[A-Za-z0-9._-]{1,40}$" }
-          description: "Narrow the run to these milestone ids (allocations[].allocationId, for example 65556_1). Other lines are counted EXCLUDED MILESTONE_FILTER. Added 2026-11-26 (CRTN-234/245)."
+          description: "Narrow the run to these milestone ids (allocations[].allocationId, for example 65556_1, or since 2026-12-11 <Milestone Id>_<Account Id>). Other lines are counted EXCLUDED MILESTONE_FILTER. Added 2026-11-26 (CRTN-234/245)."
         # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (fields sent by the Salesforce console and scheduler, 2026-11-24)
     RunAccepted:
       type: object
@@ -216,7 +222,7 @@ components:
         reasons:
           type: object
           additionalProperties: { type: integer }
-          description: "Count per reason code for REJECTED, EXCLUDED and FAILED lines (see as-built section 4)."
+          description: "Count per reason code for REJECTED, EXCLUDED and FAILED lines (see as-built section 4). Added 2026-12-11 (CRTN-265/246), for lines whose allocation key is a Salesforce Id: MILESTONE_KEY_INVALID (allocationKeyMode MILESTONE_ID and the key is no Salesforce Id), MILESTONE_NOT_FOUND (no Milestone with that Id), MILESTONE_CLOSED (the Milestone is closed for expense entry). PROJECT_NOT_FOUND also covers a Milestone without a project."
         # start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (exceptions total, 2026-11-30; approved by the developer)
         exceptionsTotal:
           type: integer

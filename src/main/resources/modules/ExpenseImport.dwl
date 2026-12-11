@@ -315,10 +315,58 @@ fun markLeftDraft(outcomes, ready, relockResults) = do {
 }
 // end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (batch 2b)
 
+// start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
+// ---------------------------------------------------------------- allocation key mode
+// The project feed now sends the Salesforce Milestone Id as allocationNumber, so Emburse returns allocations[].number = <Milestone Id> and
+// allocations[].allocationId = <Milestone Id>_<Account Id>. certinia_expense.allocationKeyMode decides how a line is matched:
+//   LEGACY        old behaviour: the key is a project number (Legacy_Project_Id__c) and allocationId an External_Allocation_ID__c value.
+//   MILESTONE_ID  the key must be a Salesforce Id: the Milestone is read by Id and the Project is taken from it. A key that is no Id is rejected
+//                 as MILESTONE_KEY_INVALID (never sent to Salesforce, so a bad key cannot fail the whole run).
+//   AUTO          a key that looks like a Salesforce Id goes the MILESTONE_ID way, any other key goes the LEGACY way.
+// A missing mode (old config, tests) means LEGACY.
+fun keyMode(cfg) = upper((cfg.allocationKeyMode default "LEGACY") as String)
+
+// "<Id>" or "<Id>_<Id>" (15 or 18 characters each, at least one letter in the first Id) -> the first Id, else null
+fun idOf(value) = do {
+	var m = ((value default "") as String) match /^([A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?)(?:_[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?)?$/
+	---
+	if (not isEmpty(m) and (m[1] matches /.*[A-Za-z].*/)) m[1] else null
+}
+
+// The Milestone Id a line is matched with: allocations[].number first (projectKey), then allocations[].allocationId (milestoneKey). null = LEGACY path.
+fun milestoneIdOf(c, cfg) = do {
+	var mode = keyMode(cfg)
+	var fromNumber = idOf(c.projectKey)
+	var fromAllocationId = idOf(c.milestoneKey)
+	---
+	if (mode == "LEGACY") null
+	else if (fromNumber != null) fromNumber
+	else fromAllocationId
+}
+
+// MILESTONE_ID mode and the line has no usable Id
+fun keyInvalid(c, cfg) = (keyMode(cfg) == "MILESTONE_ID") and (milestoneIdOf(c, cfg) == null)
+
+// Keys for the Milestone-by-Id query, the legacy Project query and the Project-by-Id query
+fun milestoneIdKeys(lines, cfg) = ((lines default []) map ((c) -> milestoneIdOf(c, cfg))) filter ((k) -> k != null) distinctBy ((k) -> k)
+fun legacyProjectKeys(lines, cfg) = (((lines default []) filter ((c) -> (milestoneIdOf(c, cfg) == null) and not keyInvalid(c, cfg))) map ((c) -> c.projectKey)) filter ((k) -> not isEmpty(k default "")) distinctBy ((k) -> k)
+fun milestoneProjectIds(milestones) = (((milestones default []) map ((m) -> m.pse__Project__c)) filter ((k) -> not isEmpty(k default ""))) distinctBy ((k) -> k)
+
+// An Id given as 15 characters matches the 18 character Id Salesforce returns (the first 15 characters are the same)
+fun sameId(a, b) = (not isEmpty(a default "")) and (not isEmpty(b default "")) and (((a as String)[0 to 14]) == ((b as String)[0 to 14]))
+// end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
+
 // ---------------------------------------------------------------- resolve Resource and Project
-fun resolveOne(c, resources, projects, cfg) = do {
+// CRTN-265/246 2026-12-11: milestones (default none) are the Milestones read by Id for the lines whose key is a Salesforce Id; the Project of such a line
+// is the Project of its Milestone. A line with another key is resolved by project number as before.
+fun resolveOne(c, resources, projects, cfg, milestones = []) = do {
 	var res = (resources filter ($[cfg.resourceKeyField] == c.resourceKey))[0]
-	var proj = (projects filter ($[cfg.projectKeyField] == c.projectKey))[0]
+	var mid = milestoneIdOf(c, cfg)
+	var ms = if (mid == null) null else ((milestones default []) filter ((m) -> sameId(m.Id, mid)))[0]
+	var proj =
+		if (keyInvalid(c, cfg)) null
+		else if (mid != null) (if (ms == null) null else (projects filter ((p) -> p.Id == ms.pse__Project__c))[0])
+		else (projects filter ($[cfg.projectKeyField] == c.projectKey))[0]
 	var why =
 		if (res == null) "RESOURCE_NOT_FOUND"
 		else if (not (res.pse__Is_Resource_Active__c default false)) "RESOURCE_INACTIVE"
@@ -326,6 +374,11 @@ fun resolveOne(c, resources, projects, cfg) = do {
 		else if ((cfg.ownerFromResource default false) and isEmpty(res.pse__Salesforce_User__c default "")) "SALESFORCE_USER_NOT_FOUND"
 		else if ((cfg.ownerFromResource default false) and (not (res.pse__Salesforce_User__r.IsActive default false))) "SALESFORCE_USER_INACTIVE"
 		// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01)
+		// start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
+		else if (keyInvalid(c, cfg)) "MILESTONE_KEY_INVALID"
+		else if ((mid != null) and (ms == null)) "MILESTONE_NOT_FOUND"
+		else if ((mid != null) and (ms.pse__Closed_for_Expense_Entry__c default false)) "MILESTONE_CLOSED"
+		// end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
 		else if (proj == null) "PROJECT_NOT_FOUND"
 		else if (not (proj.pse__Is_Active__c default false)) "PROJECT_INACTIVE"
 		else if (proj.pse__Closed_for_Expense_Entry__c default false) "PROJECT_CLOSED"
@@ -338,6 +391,12 @@ fun resolveOne(c, resources, projects, cfg) = do {
 		else if (why == "RESOURCE_INACTIVE") "Resource " ++ ((res.Id default "") as String) ++ " (" ++ cfg.resourceKeyField ++ " " ++ ((c.resourceKey default "") as String) ++ ") is not active"
 		else if (why == "SALESFORCE_USER_NOT_FOUND") "Resource " ++ ((res.Id default "") as String) ++ " (" ++ cfg.resourceKeyField ++ " " ++ ((c.resourceKey default "") as String) ++ ") has no Salesforce User linked (pse__Salesforce_User__c is empty)"
 		else if (why == "SALESFORCE_USER_INACTIVE") "Salesforce User " ++ ((res.pse__Salesforce_User__c default "") as String) ++ " linked to Resource " ++ ((res.Id default "") as String) ++ " is inactive"
+		// start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
+		else if (why == "MILESTONE_KEY_INVALID") "The allocation key is not a Salesforce Id (allocationKeyMode MILESTONE_ID): " ++ ((c.projectKey default c.milestoneKey default "") as String)
+		else if (why == "MILESTONE_NOT_FOUND") "No Milestone has the Id " ++ ((mid default "") as String)
+		else if (why == "MILESTONE_CLOSED") "Milestone " ++ ((ms.Id default "") as String) ++ " is closed for expense entry"
+		else if ((why == "PROJECT_NOT_FOUND") and (mid != null)) "Milestone " ++ ((ms.Id default "") as String) ++ " has Project " ++ ((ms.pse__Project__c default "") as String) ++ ", which was not found"
+		// end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
 		else if (why == "PROJECT_NOT_FOUND") "No Project has " ++ cfg.projectKeyField ++ " = " ++ ((c.projectKey default "") as String)
 		else if (why != null) "Project " ++ ((proj.Id default "") as String) ++ " (" ++ cfg.projectKeyField ++ " " ++ ((c.projectKey default "") as String) ++ ")"
 		else null
@@ -360,17 +419,21 @@ fun resolveOne(c, resources, projects, cfg) = do {
 				projectKey: c.projectKey default null, // CRTN-234/245 2026-12-03: last part of the Certinia report Name (<PR number>-<report name>-<project key>)
 				reimbursementCurrency: c.reimbursementCurrency default null, // CRTN-234/245 2026-11-24: report header currency in ORIGINAL_AND_REIMBURSEMENT mode
 				// CRTN-234/245 2026-12-01: OwnerId = the Resource's Salesforce user when cfg.ownerFromResource (the line's expense and, below, its report)
-				record: (c.record default {}) ++ { pse__Resource__c: res.Id, pse__Project__c: proj.Id } ++ (if (cfg.ownerFromResource default false) { OwnerId: res.pse__Salesforce_User__c } else {}),
+				// CRTN-265/246 2026-12-11: a line matched by Milestone Id also gets the Milestone (resolveMilestones leaves it as it is)
+				record: (c.record default {}) ++ { pse__Resource__c: res.Id, pse__Project__c: proj.Id } ++ (if (ms != null) { pse__Milestone__c: ms.Id } else {}) ++ (if (cfg.ownerFromResource default false) { OwnerId: res.pse__Salesforce_User__c } else {}),
 				ownerId: if (cfg.ownerFromResource default false) res.pse__Salesforce_User__c else null,
 				resourceId: res.Id,
 				projectId: proj.Id,
-				milestoneKey: c.milestoneKey default null // CRTN-234/245 2026-11-25: resolved to pse__Milestone__c by resolveMilestones
+				milestoneKey: c.milestoneKey default null, // CRTN-234/245 2026-11-25: resolved to pse__Milestone__c by resolveMilestones
+				// CRTN-265/246 2026-12-11: set when the line was matched by Milestone Id (the Milestone is known, resolveMilestones skips it)
+				(milestoneId: ms.Id) if (ms != null),
+				(milestoneResolved: true) if (ms != null)
 			}
 		}
 }
 
-fun resolveAll(remaining, resources, projects, cfg) = do {
-	var all = remaining map (c) -> resolveOne(c, resources, projects, cfg)
+fun resolveAll(remaining, resources, projects, cfg, milestones = []) = do {
+	var all = remaining map (c) -> resolveOne(c, resources, projects, cfg, milestones)
 	---
 	{
 		rejected: (all filter ($.ready == null)) map (r) -> { lineKey: r.lineKey, outcome: r.outcome, reason: r.reason, detail: r.detail }, // CRTN-234/245 2026-12-01: detail
@@ -389,9 +452,10 @@ fun milestoneCoding(cfg) = not isEmpty(cfg.milestoneLookupField default "")
 
 fun resolveMilestones(ready, milestones, cfg) = do {
 	var all = ready map (r) -> do {
-		var key = (r.milestoneKey default "") as String
+		// CRTN-265/246 2026-12-11: a line matched by Milestone Id is already resolved (and checked for closed and project) in resolveOne
+		var key = if (r.milestoneResolved default false) "" else ((r.milestoneKey default "") as String)
 		var m = (milestones default []) filter ((x) -> (x[cfg.milestoneLookupField] default "") == key)
-		var hit = m[0]
+		var hit = if (isEmpty(key)) null else m[0] // CRTN-265/246 2026-12-11: no key = no hit (a Milestone with an empty field must not match an empty key)
 		var why =
 			if (isEmpty(key)) null
 			else if (hit == null) "MILESTONE_NOT_FOUND"

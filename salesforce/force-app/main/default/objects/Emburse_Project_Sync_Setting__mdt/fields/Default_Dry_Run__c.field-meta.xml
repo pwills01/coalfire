@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Default_Dry_Run__c</fullName>
+    <label>Default Dry Run</label>
+    <description>Dry run flag used by the daily run and offered as the default in the console and the Milestone action. True means nothing is sent to Emburse. Mule allocationSync.writeEnabled is a second, independent gate. CRTN-265/246.</description>
+    <inlineHelpText>Run as dry run by default.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>true</defaultValue>
+    <required>false</required>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+</CustomField>

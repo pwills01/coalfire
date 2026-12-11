@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Emburse_Allocation_Sync_Message__c</fullName>
+    <label>Emburse Allocation Sync Message</label>
+    <description>Latest reason or note from the sync, for example KEY_MISSING, an Emburse error message, or Dry run: would send. Clipped to 255 characters. CRTN-265/246.</description>
+    <inlineHelpText>Latest sync reason or message.</inlineHelpText>
+    <type>Text</type>
+    <length>255</length>
+    <required>false</required>
+</CustomField>

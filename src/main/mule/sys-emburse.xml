@@ -316,4 +316,110 @@ if (payload is Array) payload else []]]>
 	</sub-flow>
 	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
+	<!-- =====================================================================
+	     One call to the Emburse Person API v4 (persons and person entities). Used only for a REAL run (the caller checks personWriteActive):
+	     a dry run or a disabled write never reaches this sub-flow.
+	     Input : vars.personCall = { method, path, body, idempotent }   (path starts with /v4/persons...)
+	     Output: payload = the answer of Emburse (JSON), vars.personCallStatus = the HTTP status
+	     Guards: emburse.baseUrl must match personSync.allowedHostPattern (QA tenant only until the developer approves production).
+	     Retries (emburse.retryMaxAttempts / emburse.retryDelayMs) only when idempotent=true (GET, PUT, PATCH, the batch upsert). A POST of a person
+	     entity is never retried: a lost answer is unknown, the next run reads the entities first (GET) and sends only what is still missing.
+	     Headers: x-api-key and customer-code like the other Emburse calls; customer-id as well when personSync.customerId is set
+	     (TODO(VERIFY): the Person spec lists customer-id and chain-id, the help center example uses x-api-key and customer-code; try both in QA).
+	     200, 201, 204, 207, 404, 409 and 422 are answers, not errors; the callers read the status.
+	     ===================================================================== -->
+	<sub-flow name="sys-emburse-person-call-subflow" doc:name="sys-emburse-person-call-subflow">
+		<ee:transform doc:name="Host guard">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="personHostAllowed">
+					<![CDATA[%dw 2.0
+import modules::CertiniaWrite
+output application/java
+---
+CertiniaWrite::guardAllows(p('emburse.baseUrl'), p('personSync.allowedHostPattern'))]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="emburseFatal">
+					<![CDATA[%dw 2.0
+output application/java
+---
+null]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Host allowed?">
+			<when expression="#[not vars.personHostAllowed]">
+				<raise-error type="APP:WRITE_NOT_ALLOWED" description="Emburse person writes are only allowed to the host matching personSync.allowedHostPattern" doc:name="Raise WRITE_NOT_ALLOWED" />
+			</when>
+		</choice>
+		<try doc:name="Call Emburse with retries">
+			<until-successful maxRetries="${emburse.retryMaxAttempts}" millisBetweenRetries="${emburse.retryDelayMs}" doc:name="Retry transient errors">
+				<try doc:name="Keep fatal errors out of the retry">
+					<http:request config-ref="Emburse_REST_Request_config" method="#[vars.personCall.method]" url="#[p('emburse.baseUrl') ++ vars.personCall.path]" doc:name="Person API call">
+						<error-mapping sourceType="HTTP:BAD_REQUEST" targetType="APP:EMBURSE_REJECTED" />
+						<error-mapping sourceType="HTTP:UNAUTHORIZED" targetType="APP:EMBURSE_AUTH" />
+						<error-mapping sourceType="HTTP:FORBIDDEN" targetType="APP:EMBURSE_AUTH" />
+						<error-mapping sourceType="HTTP:TOO_MANY_REQUESTS" targetType="APP:EMBURSE_RATE_LIMITED" />
+						<error-mapping sourceType="HTTP:SERVICE_UNAVAILABLE" targetType="APP:EMBURSE_UNAVAILABLE" />
+						<error-mapping sourceType="HTTP:INTERNAL_SERVER_ERROR" targetType="APP:EMBURSE_UNAVAILABLE" />
+						<error-mapping sourceType="HTTP:BAD_GATEWAY" targetType="APP:EMBURSE_UNAVAILABLE" />
+						<error-mapping sourceType="HTTP:GATEWAY_TIMEOUT" targetType="APP:EMBURSE_UNAVAILABLE" />
+						<error-mapping sourceType="HTTP:TIMEOUT" targetType="APP:EMBURSE_UNAVAILABLE" />
+						<error-mapping sourceType="HTTP:CONNECTIVITY" targetType="APP:EMBURSE_UNAVAILABLE" />
+						<error-mapping sourceType="ANY" targetType="APP:EMBURSE_REJECTED" />
+						<http:body>
+							<![CDATA[#[output application/json
+---
+vars.personCall.body]]]>
+						</http:body>
+						<http:headers>
+							<![CDATA[#[output application/java
+---
+{ 'x-api-key': p('secure::emburse.apiKey'), 'customer-code': p('secure::emburse.customerCode'), 'chain-id': vars.correlationId default uuid(), 'Content-Type': 'application/json', 'Accept': 'application/json' }
+++ (if (isEmpty(p('personSync.customerId') default '')) {} else { 'customer-id': p('personSync.customerId') })]]]>
+						</http:headers>
+						<http:response-validator>
+							<http:success-status-code-validator values="200,201,204,207,404,409,422" />
+						</http:response-validator>
+					</http:request>
+					<error-handler>
+						<on-error-continue type="APP:EMBURSE_AUTH" logException="true" doc:name="Auth error: do not retry">
+							<set-variable variableName="emburseFatal" value="#[{ kind: 'AUTH', message: error.description default 'Emburse authentication failed' }]" doc:name="emburseFatal AUTH" />
+						</on-error-continue>
+						<on-error-continue type="APP:EMBURSE_REJECTED" logException="true" doc:name="Rejected: do not retry">
+							<set-variable variableName="emburseFatal" value="#[{ kind: 'REJECTED', message: error.description default 'Emburse rejected the request' }]" doc:name="emburseFatal REJECTED" />
+						</on-error-continue>
+						<on-error-continue when="#[not (vars.personCall.idempotent default false)]" type="APP:EMBURSE_UNAVAILABLE, APP:EMBURSE_RATE_LIMITED" logException="true" doc:name="Not idempotent: do not retry">
+							<set-variable variableName="emburseFatal" value="#[{ kind: 'UNAVAILABLE', message: 'Emburse did not answer; the call is not repeated because it is not idempotent' }]" doc:name="emburseFatal UNAVAILABLE" />
+						</on-error-continue>
+						<on-error-propagate type="APP:EMBURSE_UNAVAILABLE, APP:EMBURSE_RATE_LIMITED" logException="false" doc:name="Log the failed attempt">
+							<logger level="WARN" message="#[(vars.correlationId default '-') ++ ' emburse person call failed (will retry) kind=' ++ (error.errorType.identifier default 'UNKNOWN') ++ ' status=' ++ ((error.errorMessage.attributes.statusCode default 'none') as String) ++ ' method=' ++ vars.personCall.method]" category="com.coalfire.emburse" doc:name="Log failed attempt" />
+						</on-error-propagate>
+					</error-handler>
+				</try>
+			</until-successful>
+			<error-handler>
+				<on-error-propagate type="MULE:RETRY_EXHAUSTED" doc:name="Retries used up">
+					<logger level="ERROR" message="#[(vars.correlationId default '-') ++ ' emburse person call retries used up attempts=' ++ p('emburse.retryMaxAttempts') ++ ' method=' ++ vars.personCall.method]" category="com.coalfire.emburse" doc:name="Log retries used up" />
+					<raise-error type="APP:EMBURSE_UNAVAILABLE" description="Emburse did not answer after the configured retries" doc:name="Raise EMBURSE_UNAVAILABLE" />
+				</on-error-propagate>
+			</error-handler>
+		</try>
+		<choice doc:name="Fatal error from Emburse?">
+			<when expression="#[vars.emburseFatal.kind == 'AUTH']">
+				<raise-error type="APP:EMBURSE_AUTH" description="#[vars.emburseFatal.message]" doc:name="Raise EMBURSE_AUTH" />
+			</when>
+			<when expression="#[vars.emburseFatal.kind == 'REJECTED']">
+				<raise-error type="APP:EMBURSE_REJECTED" description="#[vars.emburseFatal.message]" doc:name="Raise EMBURSE_REJECTED" />
+			</when>
+			<when expression="#[vars.emburseFatal.kind == 'UNAVAILABLE']">
+				<raise-error type="APP:EMBURSE_UNAVAILABLE" description="#[vars.emburseFatal.message]" doc:name="Raise EMBURSE_UNAVAILABLE" />
+			</when>
+		</choice>
+		<set-variable variableName="personCallStatus" value="#[attributes.statusCode default 0]" doc:name="personCallStatus" />
+		<logger level="INFO" message="#[(vars.correlationId default '-') ++ ' emburse person call ' ++ vars.personCall.method ++ ' status=' ++ (vars.personCallStatus as String)]" category="com.coalfire.emburse" doc:name="Log person call" />
+	</sub-flow>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
+
 </mule> <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->

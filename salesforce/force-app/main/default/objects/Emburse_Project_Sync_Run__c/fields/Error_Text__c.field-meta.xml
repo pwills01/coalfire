@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Error_Text__c</fullName>
+    <label>Error Text</label>
+    <description>Short technical reason when the run failed before or while talking to Mule: HTTP status code and exception type only, never a request or response body. CRTN-265/246.</description>
+    <inlineHelpText>Why the run failed, if it did.</inlineHelpText>
+    <type>LongTextArea</type>
+    <length>32768</length>
+    <visibleLines>4</visibleLines>
+    <required>false</required>
+</CustomField>

@@ -1,0 +1,343 @@
+<template>
+    <!-- start - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync (new file) -->
+    <lightning-card>
+
+        <template lwc:if={isLoading}>
+            <lightning-spinner alternative-text="Loading" size="small"></lightning-spinner>
+        </template>
+
+        <template lwc:if={accessError}>
+            <div class="slds-var-p-horizontal_medium slds-text-color_error" role="alert" data-id="access-error">
+                {accessError}
+            </div>
+        </template>
+
+        <template lwc:if={hasAccess}>
+            <div class="slds-var-p-horizontal_medium">
+                <lightning-tabset active-tab-value={activeTab}>
+                    <!-- Select and sync -->
+                    <lightning-tab label="Select and sync" value="select" onactive={handleTabActive}>
+                        <div class="tab-body">
+                            <p class="slds-text-color_weak slds-var-m-bottom_small" data-id="daily-job">{dailyJobText}</p>
+
+                            <p class="slds-var-m-bottom_small" data-id="process-text">{processText}</p>
+
+                            <template lwc:if={hasActiveRun}>
+                                <div class="slds-var-m-bottom_small" role="status" data-id="active-run-note">
+                                    <span class="slds-text-color_weak">A sync is running. Wait for it to finish before starting another.</span>
+                                    <lightning-button
+                                        variant="base"
+                                        label="Open the running sync"
+                                        data-id="open-active-run"
+                                        onclick={handleOpenActiveRun}
+                                    ></lightning-button>
+                                </div>
+                            </template>
+
+                            <div class="slds-grid slds-wrap slds-gutters_x-small slds-grid_vertical-align-end slds-var-m-bottom_small">
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_4 slds-var-m-bottom_x-small">
+                                    <lightning-input
+                                        type="search"
+                                        label="Search milestones or customers"
+                                        value={searchText}
+                                        data-id="search"
+                                        onchange={handleSearchChange}
+                                        onkeyup={handleSearchKey}
+                                    ></lightning-input>
+                                </div>
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_3 slds-var-m-bottom_x-small">
+                                    <lightning-combobox
+                                        label="Milestone status"
+                                        value={statusFilter}
+                                        options={statusOptions}
+                                        data-id="status-filter"
+                                        onchange={handleStatusFilterChange}
+                                    ></lightning-combobox>
+                                </div>
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_3 slds-var-m-bottom_x-small">
+                                    <lightning-combobox
+                                        label="Sync status"
+                                        value={syncFilter}
+                                        options={syncFilterOptions}
+                                        data-id="sync-filter"
+                                        onchange={handleSyncFilterChange}
+                                    ></lightning-combobox>
+                                </div>
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_2 slds-var-m-bottom_x-small">
+                                    <lightning-button
+                                        variant="neutral"
+                                        label="Search"
+                                        icon-name="utility:search"
+                                        data-id="search-button"
+                                        onclick={handleSearchClick}
+                                    ></lightning-button>
+                                </div>
+                            </div>
+
+                            <div class="slds-grid slds-grid_vertical-align-center slds-var-m-bottom_small">
+                                <div class="slds-col slds-grow">
+                                    <span data-id="selection-count" aria-live="polite">{selectionText}</span>
+                                    <span class="slds-text-color_weak slds-var-m-left_small" data-id="total-count">{totalText}</span>
+                                </div>
+                                <div class="slds-col slds-no-flex">
+                                    <lightning-button
+                                        variant="neutral"
+                                        label="Clear selection"
+                                        data-id="clear-selection"
+                                        disabled={clearDisabled}
+                                        onclick={handleClearSelection}
+                                    ></lightning-button>
+                                    <lightning-button
+                                        variant="brand"
+                                        label={syncLabel}
+                                        class="slds-var-m-left_small"
+                                        data-id="sync-selected"
+                                        disabled={syncDisabled}
+                                        onclick={handleSync}
+                                    ></lightning-button>
+                                </div>
+                            </div>
+                            <template lwc:if={selectionNote}>
+                                <p class="slds-text-color_error slds-var-m-bottom_small" role="alert" data-id="selection-note">{selectionNote}</p>
+                            </template>
+
+                            <template lwc:if={listError}>
+                                <p class="slds-text-color_error" role="alert" data-id="list-error">{listError}</p>
+                            </template>
+                            <template lwc:elseif={isListLoading}>
+                                <lightning-spinner alternative-text="Loading milestones" size="small"></lightning-spinner>
+                            </template>
+                            <template lwc:elseif={hasRows}>
+                                <div class="table-scroll">
+                                    <table class="slds-table slds-table_bordered slds-table_cell-buffer" data-id="milestone-table">
+                                        <thead>
+                                            <tr class="slds-line-height_reset">
+                                                <th scope="col" class="check-col">
+                                                    <lightning-input
+                                                        type="checkbox"
+                                                        label="Select all milestones on this page"
+                                                        variant="label-hidden"
+                                                        checked={pageAllChecked}
+                                                        disabled={pageAllDisabled}
+                                                        data-id="select-page"
+                                                        onchange={handlePageCheck}
+                                                    ></lightning-input>
+                                                </th>
+                                                <th scope="col">Milestone</th>
+                                                <th scope="col">Milestone status</th>
+                                                <th scope="col">Customer</th>
+                                                <th scope="col">Sync status</th>
+                                                <th scope="col">Last synced</th>
+                                                <th scope="col">Note</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template for:each={rows} for:item="row">
+                                                <tr key={row.milestoneId} class="slds-hint-parent">
+                                                    <td class="check-col">
+                                                        <lightning-input
+                                                            type="checkbox"
+                                                            label={row.checkboxLabel}
+                                                            variant="label-hidden"
+                                                            checked={row.checked}
+                                                            disabled={row.disabled}
+                                                            data-id={row.milestoneId}
+                                                            onchange={handleRowCheck}
+                                                        ></lightning-input>
+                                                    </td>
+                                                    <th scope="row" data-label="Milestone">{row.name}</th>
+                                                    <td data-label="Milestone status">{row.milestoneStatus}</td>
+                                                    <td data-label="Customer">{row.customerName}</td>
+                                                    <td data-label="Sync status">
+                                                        <span class={row.badgeClass}>{row.syncStatus}</span>
+                                                    </td>
+                                                    <td data-label="Last synced">
+                                                        <template lwc:if={row.lastSyncedAt}>
+                                                            <lightning-formatted-date-time
+                                                                value={row.lastSyncedAt}
+                                                                year="numeric"
+                                                                month="short"
+                                                                day="2-digit"
+                                                                hour="2-digit"
+                                                                minute="2-digit"
+                                                            ></lightning-formatted-date-time>
+                                                        </template>
+                                                    </td>
+                                                    <td data-label="Note" class="slds-cell-wrap">{row.note}</td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div class="slds-grid slds-grid_align-center slds-grid_vertical-align-center slds-var-m-top_small">
+                                    <lightning-button
+                                        variant="neutral"
+                                        label="Previous"
+                                        icon-name="utility:chevronleft"
+                                        data-id="previous-page"
+                                        disabled={previousDisabled}
+                                        onclick={handlePrevious}
+                                    ></lightning-button>
+                                    <span class="slds-var-m-horizontal_small" data-id="page-text">{pageText}</span>
+                                    <lightning-button
+                                        variant="neutral"
+                                        label="Next"
+                                        icon-name="utility:chevronright"
+                                        icon-position="right"
+                                        data-id="next-page"
+                                        disabled={nextDisabled}
+                                        onclick={handleNext}
+                                    ></lightning-button>
+                                </div>
+                            </template>
+                            <template lwc:else>
+                                <p class="slds-text-color_weak" data-id="no-milestones">No revenue milestones match the filters.</p>
+                            </template>
+                        </div>
+                    </lightning-tab>
+
+                    <!-- Status -->
+                    <lightning-tab label="Status" value="status" onactive={handleTabActive}>
+                        <div class="tab-body">
+                            <template lwc:if={hasCurrentRun}>
+                                <div class="slds-grid slds-grid_vertical-align-center slds-wrap slds-var-m-bottom_small">
+                                    <span class="slds-text-heading_small slds-var-m-right_small" data-id="run-name">{currentRun.name}</span>
+                                    <span class={runBadgeClass} data-id="run-status">{runStatusText}</span>
+                                    <lightning-button
+                                        variant="base"
+                                        label="Open record"
+                                        class="slds-var-m-left_small"
+                                        data-id="open-run-record"
+                                        onclick={handleOpenRunRecord}
+                                    ></lightning-button>
+                                    <lightning-button
+                                        variant="neutral"
+                                        label="Refresh"
+                                        icon-name="utility:refresh"
+                                        class="slds-var-m-left_small"
+                                        data-id="refresh-status"
+                                        onclick={handleRefreshStatus}
+                                    ></lightning-button>
+                                    <lightning-button
+                                        variant="neutral"
+                                        label={retryRunLabel}
+                                        class="slds-var-m-left_small"
+                                        data-id="retry-run"
+                                        disabled={retryRunDisabled}
+                                        onclick={handleRetryRun}
+                                    ></lightning-button>
+                                </div>
+                                <template lwc:if={retryOfText}>
+                                    <p class="slds-text-color_weak" data-id="retry-of">{retryOfText}</p>
+                                </template>
+                                <p class="slds-text-color_weak" data-id="run-trigger">{runTriggerText}</p>
+                                <template lwc:if={isPolling}>
+                                    <p class="slds-text-color_weak" role="status" data-id="polling-note">
+                                        The sync is still running. This page refreshes every few seconds.
+                                    </p>
+                                </template>
+                                <template lwc:if={isConflict}>
+                                    <p class="slds-text-color_error" role="alert" data-id="conflict-note">
+                                        Another sync was already running, so this one did not start. Start it again when the other one has finished.
+                                    </p>
+                                </template>
+                                <template lwc:if={currentRun.errorText}>
+                                    <p class="slds-text-color_error" data-id="error-text">{currentRun.errorText}</p>
+                                </template>
+                                <p class="slds-var-m-vertical_medium" data-id="run-summary">{runSummary}</p>
+                                <template lwc:if={runDurationText}>
+                                    <p class="slds-text-color_weak" data-id="run-duration">Duration: {runDurationText}</p>
+                                </template>
+
+                                <div class="slds-grid slds-wrap slds-gutters_x-small" data-id="count-tiles">
+                                    <template for:each={countItems} for:item="item">
+                                        <div key={item.key} class="slds-col slds-size_1-of-2 slds-medium-size_1-of-5 slds-var-m-bottom_x-small">
+                                            <div class="slds-box slds-box_x-small slds-text-align_center">
+                                                <p class="slds-text-heading_large" data-id="count-value">{item.value}</p>
+                                                <p class="slds-text-color_weak">{item.label}</p>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+
+                                <template lwc:if={isCurrentRunFinal}>
+                                    <div class="slds-grid slds-grid_vertical-align-end slds-wrap slds-gutters_x-small slds-var-m-top_medium">
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_4">
+                                            <lightning-combobox
+                                                label="Show results"
+                                                value={outcomeFilter}
+                                                options={outcomeFilterOptions}
+                                                data-id="outcome-filter"
+                                                onchange={handleOutcomeFilterChange}
+                                            ></lightning-combobox>
+                                        </div>
+                                        <div class="slds-col slds-no-flex">
+                                            <lightning-button
+                                                variant="neutral"
+                                                label={retrySelectedLabel}
+                                                data-id="retry-selected"
+                                                disabled={retrySelectedDisabled}
+                                                onclick={handleRetrySelected}
+                                            ></lightning-button>
+                                        </div>
+                                    </div>
+                                    <template lwc:if={retrySelectedHint}>
+                                        <p class="slds-text-color_weak slds-var-m-top_x-small" role="status" data-id="retry-hint">{retrySelectedHint}</p>
+                                    </template>
+                                    <template lwc:if={hasItems}>
+                                        <div class="slds-var-m-top_small">
+                                            <lightning-datatable
+                                                key-field="itemId"
+                                                data={itemRows}
+                                                columns={itemColumns}
+                                                data-id="items-table"
+                                                onrowselection={handleItemSelection}
+                                            ></lightning-datatable>
+                                        </div>
+                                    </template>
+                                    <template lwc:else>
+                                        <p class="slds-text-color_weak slds-var-m-top_small" data-id="no-items">No results to show for this filter.</p>
+                                    </template>
+                                </template>
+                            </template>
+                            <template lwc:else>
+                                <p class="slds-text-color_weak" data-id="no-run">
+                                    No sync selected. Start a sync, or open one from the History tab.
+                                </p>
+                            </template>
+                        </div>
+                    </lightning-tab>
+
+                    <!-- History -->
+                    <lightning-tab label="History" value="history" onactive={handleTabActive}>
+                        <div class="tab-body">
+                            <div class="slds-var-m-bottom_small">
+                                <lightning-button
+                                    variant="neutral"
+                                    label="Refresh"
+                                    icon-name="utility:refresh"
+                                    data-id="refresh-history"
+                                    onclick={handleRefreshHistory}
+                                ></lightning-button>
+                            </div>
+                            <template lwc:if={hasHistory}>
+                                <lightning-datatable
+                                    key-field="recordId"
+                                    data={history}
+                                    columns={historyColumns}
+                                    hide-checkbox-column
+                                    data-id="history-table"
+                                    onrowaction={handleHistoryRowAction}
+                                ></lightning-datatable>
+                            </template>
+                            <template lwc:else>
+                                <p class="slds-text-color_weak" data-id="no-history">No syncs yet.</p>
+                            </template>
+                        </div>
+                    </lightning-tab>
+                </lightning-tabset>
+            </div>
+        </template>
+    </lightning-card>
+    <!-- end - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync -->
+</template>

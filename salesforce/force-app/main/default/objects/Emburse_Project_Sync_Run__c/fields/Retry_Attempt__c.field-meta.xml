@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Retry_Attempt__c</fullName>
+    <label>Retry Attempt</label>
+    <description>Retry generation: 0 for an original run, 1 for its first retry, and so on. Automatic retries stop at Auto_Retry_Max__c of the setting. CRTN-265/246.</description>
+    <inlineHelpText>Which retry this run is.</inlineHelpText>
+    <type>Number</type>
+    <precision>2</precision>
+    <scale>0</scale>
+    <required>false</required>
+</CustomField>

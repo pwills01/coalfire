@@ -31,6 +31,20 @@ fun finalize(decisions, results, dryRun: Boolean, writeActive: Boolean) =
 		}
 	)
 
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (requested milestones that the query did not return, 2026-12-11)
+// A BY_ID run can name milestones that the query leaves out (not a revenue milestone, or not found). Without a result they would stay
+// "Queued" in Salesforce, so each one gets a SKIPPED outcome. Compared on the first 15 characters (15 and 18 character ids are the same record).
+fun notReturned(req, records, cfg) = do {
+	var requested = if ((cfg.granularity == "MILESTONE") and (req.mode == "BY_ID")) (req.milestoneIds default []) else []
+	var found = (records default []) map ((r) -> (r.Id as String)[0 to 14])
+	var why = if (isEmpty(cfg.revenueMilestoneNameSuffix default "")) "MILESTONE_NOT_FOUND" else "NOT_REVENUE_MILESTONE"
+	---
+	((requested filter ((id) -> not (found contains (id as String)[0 to 14]))) distinctBy $) map ((id) -> {
+		recordId: id, key: id, outcome: "SKIPPED", reason: why
+	})
+}
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (requested milestones that the query did not return, 2026-12-11)
+
 fun countOf(outcomes, name) = sizeOf(outcomes filter ((o) -> o.outcome == name))
 
 fun counts(outcomes) = {
@@ -56,8 +70,16 @@ fun exceptions(outcomes) =
 // Records whose send succeeded in a real run: their hash is saved so the next run can say UNCHANGED
 fun toRemember(outcomes) = outcomes filter ((o) -> ["SENT", "CLOSED"] contains o.outcome)
 
+// One entry per record of the run for the Salesforce Project Sync console (key, recordId, outcome, reason only), capped
+fun reportOutcomes(outcomes, max: Number) = do {
+	var all = (outcomes default []) map ((o) -> { key: o.key, recordId: o.recordId, outcome: o.outcome, reason: o.reason })
+	---
+	if (sizeOf(all) > max) all[0 to max - 1] else all
+}
+
 // The report saved in Run_State_Store under the runId and returned by GET /feed-runs/{runId}
-fun runState(runId, status, req, cfg, writeActive: Boolean, startedAt, finishedAt, outcomes, runError) = do {
+// outcomesMax caps the outcomes list (allocationSync.reportOutcomesMax); outcomesTotal is always the full count
+fun runState(runId, status, req, cfg, writeActive: Boolean, startedAt, finishedAt, outcomes, runError, outcomesMax: Number = 2000, people = null) = do {
 	var ex = exceptions(outcomes default [])
 	---
 	{
@@ -74,7 +96,11 @@ fun runState(runId, status, req, cfg, writeActive: Boolean, startedAt, finishedA
 		reasons: reasons(outcomes default []),
 		exceptionsTotal: sizeOf(ex),
 		exceptions: if (sizeOf(ex) > 1000) ex[0 to 999] else ex,
+		outcomesTotal: sizeOf(outcomes default []),
+		outcomes: reportOutcomes(outcomes, outcomesMax),
 		(error: runError) if (runError != null)
+		// CRTN-265/246 - Sudarshan - persons and person entities of this run (PersonMap::section), absent when the people step is off
+		, (personSync: people) if (people != null)
 	}
 }
 // end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed

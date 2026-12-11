@@ -1,0 +1,20 @@
+/* start - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync (new file) */
+/* Project Sync tab. SLDS utilities carry the layout; this file only adds the spacing and the table scroll that no
+   utility covers. Spacing uses SLDS styling hooks with fallbacks (no hard-coded theme colours). */
+
+:host {
+    display: block;
+}
+
+.tab-body {
+    padding: var(--slds-g-spacing-4, 1rem) var(--slds-g-spacing-1, 0.25rem) var(--slds-g-spacing-2, 0.5rem);
+}
+
+.table-scroll {
+    overflow-x: auto;
+}
+
+.check-col {
+    width: 2.5rem;
+}
+/* end - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync */

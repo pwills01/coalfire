@@ -505,4 +505,47 @@ do {
 			<munit-tools:assert-that expression="#[sizeOf(payload.remember)]" is="#[MunitTools::equalTo(1)]" doc:name="only the SENT one is remembered" />
 		</munit:validation>
 	</munit:test>
+
+	<munit:test name="PF-OUT-02-report-lists-every-outcome-with-record-id-and-honours-the-cap" doc:name="PF-OUT-02 report outcomes list and cap">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationOutcomes
+output application/java
+var cfg = { granularity: "MILESTONE" }
+var req = { dryRun: false, mode: "ALL", trigger: "SCHEDULED" }
+var outs = [
+	{ key: "91924_4140", recordId: "a0Y000000000001AAA", outcome: "SENT", reason: null, hash: "h1" },
+	{ key: "91925_4140", recordId: "a0Y000000000002AAA", outcome: "UNCHANGED", reason: null, hash: "h2" },
+	{ key: "91926_4140", recordId: "a0Y000000000003AAA", outcome: "SKIPPED", reason: "NOT_OPEN_NOT_SENT" },
+	{ key: "91927_4140", recordId: "a0Y000000000004AAA", outcome: "HELD", reason: "CLIENT_MISSING" },
+	{ key: "91928_4140", recordId: "a0Y000000000005AAA", outcome: "FAILED", reason: "Invalid entity1 specified." }
+]
+---
+{
+	full: AllocationOutcomes::runState("r1", "COMPLETED_WITH_ERRORS", req, cfg, true, "s", "f", outs, null),
+	capped: AllocationOutcomes::runState("r2", "COMPLETED_WITH_ERRORS", req, cfg, true, "s", "f", outs, null, 2),
+	empty: AllocationOutcomes::runState("r3", "COMPLETED", req, cfg, true, "s", "f", [], null)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.full.outcomesTotal]" is="#[MunitTools::equalTo(5)]" doc:name="outcomesTotal counts every record" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.full.outcomes)]" is="#[MunitTools::equalTo(5)]" doc:name="all five listed under the default cap" />
+			<munit-tools:assert-that expression="#[payload.full.outcomes map $.outcome]" is="#[MunitTools::equalTo(['SENT', 'UNCHANGED', 'SKIPPED', 'HELD', 'FAILED'])]" doc:name="success, unchanged and skipped records are listed too" />
+			<munit-tools:assert-that expression="#[payload.full.outcomes[1].recordId]" is="#[MunitTools::equalTo(&quot;a0Y000000000002AAA&quot;)]" doc:name="recordId carried" />
+			<munit-tools:assert-that expression="#[payload.full.outcomes[4].reason]" is="#[MunitTools::equalTo(&quot;Invalid entity1 specified.&quot;)]" doc:name="reason carried" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.full.outcomes[0] pluck $$)]" is="#[MunitTools::equalTo(4)]" doc:name="only key, recordId, outcome, reason (no hash)" />
+			<munit-tools:assert-that expression="#[payload.full.exceptionsTotal]" is="#[MunitTools::equalTo(2)]" doc:name="exceptions unchanged: held plus failed" />
+			<munit-tools:assert-that expression="#[payload.full.exceptions map $.outcome]" is="#[MunitTools::equalTo(['HELD', 'FAILED'])]" doc:name="exceptions list unchanged" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.capped.outcomes)]" is="#[MunitTools::equalTo(2)]" doc:name="cap limits the list" />
+			<munit-tools:assert-that expression="#[payload.capped.outcomesTotal]" is="#[MunitTools::equalTo(5)]" doc:name="outcomesTotal stays uncapped" />
+			<munit-tools:assert-that expression="#[payload.empty.outcomesTotal]" is="#[MunitTools::equalTo(0)]" doc:name="empty run: total 0" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.empty.outcomes)]" is="#[MunitTools::equalTo(0)]" doc:name="empty run: no outcomes" />
+		</munit:validation>
+	</munit:test>
 </mule> <!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->

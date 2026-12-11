@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Outcome__c</fullName>
+    <label>Outcome</label>
+    <description>Outcome of this Milestone in the run, from the Mule run report: SENT, CLOSED, WOULD_SEND and WOULD_CLOSE (dry run), UNCHANGED, HELD, SKIPPED or FAILED. CRTN-265/246.</description>
+    <inlineHelpText>What happened to this Milestone in the run.</inlineHelpText>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>SENT</fullName>
+                <default>false</default>
+                <label>SENT</label>
+            </value>
+            <value>
+                <fullName>CLOSED</fullName>
+                <default>false</default>
+                <label>CLOSED</label>
+            </value>
+            <value>
+                <fullName>WOULD_SEND</fullName>
+                <default>false</default>
+                <label>WOULD_SEND</label>
+            </value>
+            <value>
+                <fullName>WOULD_CLOSE</fullName>
+                <default>false</default>
+                <label>WOULD_CLOSE</label>
+            </value>
+            <value>
+                <fullName>UNCHANGED</fullName>
+                <default>false</default>
+                <label>UNCHANGED</label>
+            </value>
+            <value>
+                <fullName>HELD</fullName>
+                <default>false</default>
+                <label>HELD</label>
+            </value>
+            <value>
+                <fullName>SKIPPED</fullName>
+                <default>false</default>
+                <label>SKIPPED</label>
+            </value>
+            <value>
+                <fullName>FAILED</fullName>
+                <default>false</default>
+                <label>FAILED</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+    <required>false</required>
+</CustomField>

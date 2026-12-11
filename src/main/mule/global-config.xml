@@ -142,4 +142,10 @@
 	<os:object-store name="Project_Feed_State_Store" doc:name="Object store - project feed state" persistent="true" />
 	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
+	<!-- Person sync state (no expiry): key person:<paylocityId> = { hash, status } of the last person sent successfully; key entities:<paylocityId> = { hash }
+	     of the last person entities pushed. Kept apart from Project_Feed_State_Store, so clearing one never resets the other. -->
+	<os:object-store name="Person_Sync_State_Store" doc:name="Object store - person sync state" persistent="true" />
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
+
 </mule>

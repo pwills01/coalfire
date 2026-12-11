@@ -3,17 +3,123 @@
      Deploy order: (1) DONE 2026-12-07 (by the developer): the by-hand rename of pse__Milestone__c.Emburse_Allocation_ID__c to External_Allocation_ID__c in Setup (keeps the data;
      the API cannot rename a field, a deploy would create a second field), then (2) this manifest, check-only first.
      The Admin profile field access is a separate partial profile: manual-deploy/manifest/admin-fls (check-only, deploy, re-retrieve, diff).
-     Consolidated 2026-12-08 from the former package-external-client-number.xml (same change set; kept as one incremental manifest instead of two). -->
+     Consolidated 2026-12-08 from the former package-external-client-number.xml (same change set; kept as one incremental manifest instead of two).
+     Extended 2026-12-08 (CRTN-265/246): the EmburseProjectSync components for the next deploy (objects and fields first, then permission sets, Apex, LWC, quick action, console page).
+     Not here on purpose: the Milestone layout (manual-deploy/manifest/milestone-layout) and the Admin profile (manual-deploy/manifest/admin-fls): a layout or profile deploy replaces the whole file, so each is its own check-only, re-retrieve and diff step. -->
 <Package xmlns="http://soap.sforce.com/2006/04/metadata">
     <types>
         <members>pse__Milestone__c.External_Allocation_ID__c</members>
         <members>pse__Proj__c.External_Client_Number__c</members>
+        <members>Emburse_Project_Sync_Run__c.Run_Id__c</members>
+        <members>Emburse_Project_Sync_Run__c.Trigger__c</members>
+        <members>Emburse_Project_Sync_Run__c.Status__c</members>
+        <members>Emburse_Project_Sync_Run__c.Dry_Run__c</members>
+        <members>Emburse_Project_Sync_Run__c.Mode__c</members>
+        <members>Emburse_Project_Sync_Run__c.Write_Active__c</members>
+        <members>Emburse_Project_Sync_Run__c.Requested_By__c</members>
+        <members>Emburse_Project_Sync_Run__c.Started_At__c</members>
+        <members>Emburse_Project_Sync_Run__c.Finished_At__c</members>
+        <members>Emburse_Project_Sync_Run__c.Duration_Seconds__c</members>
+        <members>Emburse_Project_Sync_Run__c.Received__c</members>
+        <members>Emburse_Project_Sync_Run__c.Sent_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Closed_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Would_Send_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Would_Close_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Unchanged_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Held_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Skipped_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Failed_Count__c</members>
+        <members>Emburse_Project_Sync_Run__c.Reasons_Json__c</members>
+        <members>Emburse_Project_Sync_Run__c.Error_Text__c</members>
+        <members>Emburse_Project_Sync_Run__c.Poll_Attempts__c</members>
+        <members>Emburse_Project_Sync_Run__c.Retry_Of__c</members>
+        <members>Emburse_Project_Sync_Run__c.Retry_Attempt__c</members>
+        <members>Emburse_Project_Sync_Run__c.Needs_Attention__c</members>
+        <members>Emburse_Project_Sync_Run__c.Item_Count__c</members>
+        <members>Emburse_Project_Sync_Item__c.Run__c</members>
+        <members>Emburse_Project_Sync_Item__c.Milestone__c</members>
+        <members>Emburse_Project_Sync_Item__c.Milestone_Id__c</members>
+        <members>Emburse_Project_Sync_Item__c.Project__c</members>
+        <members>Emburse_Project_Sync_Item__c.Allocation_Key__c</members>
+        <members>Emburse_Project_Sync_Item__c.Outcome__c</members>
+        <members>Emburse_Project_Sync_Item__c.Reason__c</members>
+        <members>Emburse_Project_Sync_Item__c.Retry_Class__c</members>
+        <members>Emburse_Project_Sync_Item__c.Retry_Count__c</members>
+        <members>Emburse_Project_Sync_Item__c.Is_Latest__c</members>
+        <members>pse__Milestone__c.Emburse_Allocation_Sync_Status__c</members>
+        <members>pse__Milestone__c.Emburse_Allocation_Last_Synced__c</members>
+        <members>pse__Milestone__c.Emburse_Allocation_Sync_Message__c</members>
+        <members>pse__Milestone__c.Emburse_Allocation_Last_Run__c</members>
+        <members>pse__Milestone__c.Emburse_Allocation_Synced__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Enabled__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Start_Hour__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Start_Minute__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Days_Of_Week__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Default_Dry_Run__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Mule_Path__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Max_Poll_Attempts__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Auto_Retry_Max__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Notify_Email__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Retention_Days__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt.Max_Milestones_Per_Run__c</members>
         <name>CustomField</name>
     </types>
     <types>
         <members>Emburse_Certinia_Integration</members>
         <members>Emburse_Expense_Integration</members>
+        <members>Emburse_Project_Sync_Operator</members>
+        <members>Emburse_Project_Sync_Admin</members>
         <name>PermissionSet</name>
+    </types>
+    <types>
+        <members>Emburse_Project_Sync_Run__c</members>
+        <members>Emburse_Project_Sync_Item__c</members>
+        <members>Emburse_Project_Sync_Setting__mdt</members>
+        <name>CustomObject</name>
+    </types>
+    <types>
+        <members>Emburse_Project_Sync_Run__c.Emburse_Project_Sync_Run_Compact</members>
+        <members>Emburse_Project_Sync_Item__c.Emburse_Project_Sync_Item_Compact</members>
+        <name>CompactLayout</name>
+    </types>
+    <types>
+        <members>Emburse_Project_Sync_Setting.Default</members>
+        <name>CustomMetadata</name>
+    </types>
+    <types>
+        <members>Emburse_Project_Sync_Run</members>
+        <members>Emburse_Project_Sync_Admin</members>
+        <name>CustomPermission</name>
+    </types>
+    <types>
+        <members>EmburseProjectSyncException</members>
+        <members>EmburseProjectSyncService</members>
+        <members>EmburseProjectSyncCallout</members>
+        <members>EmburseProjectSyncPoller</members>
+        <members>EmburseProjectSyncController</members>
+        <members>EmburseProjectSyncScheduler</members>
+        <members>EmburseProjectSyncPurgeBatch</members>
+        <members>EmburseProjectSyncTestDataFactory</members>
+        <members>EmburseProjectSyncServiceTest</members>
+        <members>EmburseProjectSyncCalloutTest</members>
+        <members>EmburseProjectSyncPollerTest</members>
+        <members>EmburseProjectSyncControllerTest</members>
+        <members>EmburseProjectSyncSchedulerTest</members>
+        <members>EmburseProjectSyncPurgeBatchTest</members>
+        <name>ApexClass</name>
+    </types>
+    <types>
+        <members>emburseProjectSyncConsole</members>
+        <members>emburseProjectSyncAction</members>
+        <name>LightningComponentBundle</name>
+    </types>
+    <types>
+        <members>pse__Milestone__c.Emburse_Project_Sync</members>
+        <name>QuickAction</name>
+    </types>
+    <types>
+        <members>Emburse_Sync_Console</members>
+        <name>FlexiPage</name>
     </types>
     <version>68.0</version>
 </Package>

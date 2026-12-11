@@ -49,6 +49,20 @@ fun csv(key: String) = p(key) default ""
 	personsEnabled: flag("allocationSync.personsEnabled"),
 	personIdField: csv("allocationSync.personIdField"),
 	personNameField: csv("allocationSync.personNameField"),
+	// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
+	approverIdField: csv("allocationSync.approverIdField"),
+	approverNameField: csv("allocationSync.approverNameField"),
+	onMissingApprover: csv("allocationSync.onMissingApprover"),
+	filterTerms1Enabled: flag("allocationSync.filterTerms1Enabled"),
+	assignmentRelationship: csv("allocationSync.assignmentRelationship"),
+	assignmentStatusField: csv("allocationSync.assignmentStatusField"),
+	assignmentStatuses: csv("allocationSync.assignmentStatuses"),
+	assignmentPersonIdField: csv("allocationSync.assignmentPersonIdField"),
+	typeField: csv("allocationSync.typeField"),
+	typeInternalValue: csv("allocationSync.typeInternalValue"),
+	typeCustomerValue: csv("allocationSync.typeCustomerValue"),
+	revenueMilestoneNameSuffix: csv("allocationSync.revenueMilestoneNameSuffix"),
+	// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, 2026-12-11)
 	writeEnabled: flag("allocationSync.writeEnabled"),
 	allowedHostPattern: csv("allocationSync.allowedHostPattern")
 }

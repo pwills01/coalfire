@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Is_Latest__c</fullName>
+    <label>Is Latest</label>
+    <description>True on the newest item of a Milestone; the Apex service clears the flag on the previous item when a new one is stored. The console and retries read only latest items. CRTN-265/246.</description>
+    <inlineHelpText>Newest item of this Milestone.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+    <required>false</required>
+</CustomField>
