@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, new file, 2026-12-11) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     DataWeave module tests for modules/PersonMap.dwl. Synthetic data only (no real names, e-mail addresses or ids).
+	     Catalog IDs: PS-SQL, PS-MAP, PS-DEC, PS-FIN, PS-ENT, PS-REP. The cfg is a test double of the personSync.* properties.
+	     ===================================================================== -->
+	<munit:config name="project-feed-person-test-suite.xml" />
+
+	<munit:test name="PS-SQL-01-contact-query" doc:name="PS-SQL contact query">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+var cfg = {
+	contactObject: "Contact", personIdField: "pse__Salesforce_User__r.EE_ID__c", firstNameField: "FirstName", lastNameField: "LastName",
+	emailField: "Email", currencyField: "CurrencyIsoCode", titleField: "pse__Resource_Role__c", activeField: "pse__Is_Resource_Active__c",
+	inactiveField: "Inactive__c", practiceCodeField: "pse__Practice__r.NetSuite_Class_ID__c", costCodeField: ""
+}
+---
+{
+	ok: PersonMap::soql(cfg, ["001669", "000042"]),
+	badId: PersonMap::soql(cfg, ["1' OR '1"]),
+	badObject: PersonMap::soql(cfg update { case .contactObject -> "Contact; DROP" }, ["1"]),
+	badField: PersonMap::soql(cfg update { case .emailField -> "Email FROM X" }, ["1"]),
+	noIdField: PersonMap::soql(cfg update { case .personIdField -> "" }, ["1"]),
+	chunks: PersonMap::idChunks(["a", "b", "c"], 2),
+	noChunks: PersonMap::idChunks([], 2)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.ok.invalid]" is="#[MunitTools::nullValue()]" doc:name="valid" />
+			<munit-tools:assert-that expression="#[payload.ok.soql]" is="#[MunitTools::containsString(&quot;FROM Contact WHERE pse__Salesforce_User__r.EE_ID__c IN ('001669','000042')&quot;)]" doc:name="ids stay text (padding kept)" />
+			<munit-tools:assert-that expression="#[payload.ok.soql]" is="#[MunitTools::containsString(&quot;pse__Practice__r.NetSuite_Class_ID__c&quot;)]" doc:name="practice code selected" />
+			<munit-tools:assert-that expression="#[payload.badId.invalid]" is="#[MunitTools::notNullValue()]" doc:name="bad id refused" />
+			<munit-tools:assert-that expression="#[payload.badObject.invalid]" is="#[MunitTools::notNullValue()]" doc:name="bad object refused" />
+			<munit-tools:assert-that expression="#[payload.badField.invalid]" is="#[MunitTools::notNullValue()]" doc:name="bad field refused" />
+			<munit-tools:assert-that expression="#[payload.noIdField.invalid]" is="#[MunitTools::notNullValue()]" doc:name="id field required" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.chunks)]" is="#[MunitTools::equalTo(2)]" doc:name="two chunks" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.noChunks)]" is="#[MunitTools::equalTo(0)]" doc:name="no ids no chunk" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PS-MAP-01-person-body-and-decisions" doc:name="PS-MAP person body and decisions">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::PersonMap
+import modules::AllocationMap
+output application/java
+var cfg = {
+	personIdField: "pse__Salesforce_User__r.EE_ID__c", firstNameField: "FirstName", lastNameField: "LastName", emailField: "Email",
+	currencyField: "CurrencyIsoCode", titleField: "pse__Resource_Role__c", activeField: "pse__Is_Resource_Active__c", inactiveField: "Inactive__c",
+	numberFormat: "###,###.00", defaultMosaic: "Primary", statusActive: "Active", statusInactive: "Deleted", vatLocationCurrency: "GBP", vatLocation: "GB",
+	maxUsernameLength: "50", maxTitleLength: "255", inactiveWithoutPrior: "PATCH"
+}
+var base = { Id: "003000000000001AAA", pse__Salesforce_User__r: { EE_ID__c: "001669" }, FirstName: "Test", LastName: "Person", Email: "test.person@example.invalid",
+	CurrencyIsoCode: "USD", pse__Resource_Role__c: "Consultant", pse__Is_Resource_Active__c: true, Inactive__c: false }
+var gb = base update { case .CurrencyIsoCode -> "GBP" }
+var inactive = base update { case .Inactive__c -> true }
+var noMail = base update { case .Email -> null }
+var longMail = base update { case .Email -> "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz@example.invalid" }
+var noTitle = base update { case .pse__Resource_Role__c -> null }
+var contacts = [base]
+var sent = PersonMap::decideOne("001669", contacts, cfg, null)
+---
+{
+	body: PersonMap::toPerson(base, cfg),
+	bodyGb: PersonMap::toPerson(gb, cfg),
+	bodyNoTitle: PersonMap::toPerson(noTitle, cfg),
+	new: sent,
+	unchanged: PersonMap::decideOne("001669", contacts, cfg, { hash: sent.hash, status: "Active" }),
+	changedAfterSend: PersonMap::decideOne("001669", [base update { case .LastName -> "Other" }], cfg, { hash: sent.hash, status: "Active" }),
+	notFound: PersonMap::decideOne("009999", contacts, cfg, null),
+	badId: PersonMap::decideOne("a b", contacts, cfg, null),
+	noEmail: PersonMap::decideOne("001669", [noMail], cfg, null),
+	tooLong: PersonMap::decideOne("001669", [longMail], cfg, null),
+	deleteNew: PersonMap::decideOne("001669", [inactive], cfg, null),
+	deleteSkip: PersonMap::decideOne("001669", [inactive], cfg update { case .inactiveWithoutPrior -> "SKIP" }, null),
+	deleteDone: PersonMap::decideOne("001669", [inactive], cfg, { hash: PersonMap::decideOne("001669", [inactive], cfg, null).hash, status: "Deleted" }),
+	reactivate: PersonMap::decideOne("001669", contacts, cfg, { hash: "x", status: "Deleted" }),
+	many: sizeOf(PersonMap::decideAll(["001669", "001669", "009999"], contacts, cfg, {}))
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.body.personUniqueId]" is="#[MunitTools::equalTo(&quot;001669&quot;)]" doc:name="padded Paylocity id kept as text" />
+			<munit-tools:assert-that expression="#[payload.body.username]" is="#[MunitTools::equalTo(payload.body.primaryEmailAddress)]" doc:name="username = e-mail" />
+			<munit-tools:assert-that expression="#[payload.body.status]" is="#[MunitTools::equalTo(&quot;Active&quot;)]" doc:name="active" />
+			<munit-tools:assert-that expression="#[payload.body.title]" is="#[MunitTools::equalTo(&quot;Consultant&quot;)]" doc:name="title from role" />
+			<munit-tools:assert-that expression="#[payload.body.vatLocation]" is="#[MunitTools::nullValue()]" doc:name="no vat for USD" />
+			<munit-tools:assert-that expression="#[payload.bodyGb.vatLocation]" is="#[MunitTools::equalTo(&quot;GB&quot;)]" doc:name="vat for GBP" />
+			<munit-tools:assert-that expression="#[payload.bodyNoTitle.title]" is="#[MunitTools::nullValue()]" doc:name="empty title left out" />
+			<munit-tools:assert-that expression="#[payload.new.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="new person pending" />
+			<munit-tools:assert-that expression="#[payload.new.action]" is="#[MunitTools::equalTo(&quot;UPSERT&quot;)]" doc:name="upsert" />
+			<munit-tools:assert-that expression="#[payload.unchanged.outcome]" is="#[MunitTools::equalTo(&quot;UNCHANGED&quot;)]" doc:name="same hash unchanged" />
+			<munit-tools:assert-that expression="#[payload.changedAfterSend.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="changed field re-sent" />
+			<munit-tools:assert-that expression="#[payload.notFound.reason]" is="#[MunitTools::equalTo(&quot;PERSON_NOT_FOUND&quot;)]" doc:name="not found held" />
+			<munit-tools:assert-that expression="#[payload.badId.reason]" is="#[MunitTools::equalTo(&quot;PERSON_ID_INVALID&quot;)]" doc:name="bad id held" />
+			<munit-tools:assert-that expression="#[payload.noEmail.reason]" is="#[MunitTools::equalTo(&quot;PERSON_DATA_MISSING&quot;)]" doc:name="no e-mail held" />
+			<munit-tools:assert-that expression="#[payload.tooLong.reason]" is="#[MunitTools::equalTo(&quot;PERSON_USERNAME_TOO_LONG&quot;)]" doc:name="username over 50 held" />
+			<munit-tools:assert-that expression="#[payload.deleteNew.action]" is="#[MunitTools::equalTo(&quot;PATCH&quot;)]" doc:name="inactive is PATCH Deleted" />
+			<munit-tools:assert-that expression="#[payload.deleteNew.body.status]" is="#[MunitTools::equalTo(&quot;Deleted&quot;)]" doc:name="body status Deleted" />
+			<munit-tools:assert-that expression="#[payload.deleteSkip.outcome]" is="#[MunitTools::equalTo(&quot;SKIPPED&quot;)]" doc:name="inactive never sent can be skipped by config" />
+			<munit-tools:assert-that expression="#[payload.deleteDone.outcome]" is="#[MunitTools::equalTo(&quot;UNCHANGED&quot;)]" doc:name="already deleted unchanged" />
+			<munit-tools:assert-that expression="#[payload.reactivate.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="deleted then active again is re-sent" />
+			<munit-tools:assert-that expression="#[payload.many]" is="#[MunitTools::equalTo(2)]" doc:name="ids de-duplicated" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PS-FIN-01-outcomes-and-entities" doc:name="PS-FIN outcomes and entities">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+var cfg = {
+	currencyField: "CurrencyIsoCode", personIdField: "pse__Salesforce_User__r.EE_ID__c", statusActive: "Active", statusInactive: "Deleted",
+	entityRoleName: "Part Of", entityTypeSubsidiary: "SUBSIDIARY", entityTypeCost: "COST", entityTypePractice: "PRACTICE",
+	subsidiaryByCurrency: "USD=2,GBP=6", practiceCodeField: "pse__Practice__r.NetSuite_Class_ID__c", costCodeField: ""
+}
+var usd = { pse__Salesforce_User__r: { EE_ID__c: "001669" }, CurrencyIsoCode: "USD", pse__Practice__r: { NetSuite_Class_ID__c: "241" } }
+var eur = { pse__Salesforce_User__r: { EE_ID__c: "000002" }, CurrencyIsoCode: "EUR", pse__Practice__r: null }
+var pending = [
+	{ personUniqueId: "001669", outcome: "PENDING", action: "UPSERT", status: "Active" },
+	{ personUniqueId: "000002", outcome: "PENDING", action: "UPSERT", status: "Active" },
+	{ personUniqueId: "000003", outcome: "PENDING", action: "PATCH", status: "Deleted" },
+	{ personUniqueId: "000004", outcome: "HELD", reason: "PERSON_NOT_FOUND", action: null, status: null }
+]
+var results = [
+	{ personUniqueId: "001669", result: "SUCCESS" },
+	{ personUniqueId: "000002", result: "FAIL", errorMessage: "bad" },
+	{ personUniqueId: "000003", result: "SUCCESS" }
+]
+var fin = PersonMap::finalize(pending, results, false, true)
+var dry = PersonMap::finalize(pending, [], true, false)
+var off = PersonMap::finalize(pending, [], false, false)
+var noRes = PersonMap::finalize(pending, [], false, true)
+var ents = PersonMap::entityDecisions([
+	{ personUniqueId: "001669", outcome: "SENT", status: "Active" },
+	{ personUniqueId: "000002", outcome: "SENT", status: "Active" },
+	{ personUniqueId: "000003", outcome: "DELETED", status: "Deleted" }
+], [usd, eur], cfg, {})
+---
+{
+	fin: fin,
+	dry: dry,
+	off: off,
+	noRes: noRes,
+	remember: PersonMap::toRemember(fin) map ((o) -> o.personUniqueId),
+	desiredUsd: PersonMap::desiredEntities(usd, cfg),
+	desiredEur: PersonMap::desiredEntities(eur, cfg),
+	ents: ents,
+	entsUnchanged: PersonMap::entityDecisions([{ personUniqueId: "001669", outcome: "UNCHANGED", status: "Active" }], [usd], cfg,
+		{ "entities:001669": { hash: ents[0].hash } }),
+	plan: PersonMap::plan(PersonMap::desiredEntities(usd, cfg), [{ entityTypeCode: "SUBSIDIARY", entityCode: "6", personEntityId: "pe1" }]),
+	entFin: PersonMap::finalizeEntities([{ personUniqueId: "001669", outcome: "PENDING", reason: null }, { personUniqueId: "000002", outcome: "PENDING", reason: null }],
+		[{ personUniqueId: "001669", entityTypeCode: "SUBSIDIARY", op: "POST", result: "SUCCESS" }, { personUniqueId: "000002", entityTypeCode: "PRACTICE", op: "POST", result: "FAIL", errorMessage: "no" }], false, true),
+	report: PersonMap::section(fin)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.fin[0].outcome]" is="#[MunitTools::equalTo(&quot;SENT&quot;)]" doc:name="success is SENT" />
+			<munit-tools:assert-that expression="#[payload.fin[1].outcome]" is="#[MunitTools::equalTo(&quot;FAILED&quot;)]" doc:name="fail is FAILED" />
+			<munit-tools:assert-that expression="#[payload.fin[1].reason]" is="#[MunitTools::equalTo(&quot;bad&quot;)]" doc:name="reason kept" />
+			<munit-tools:assert-that expression="#[payload.fin[2].outcome]" is="#[MunitTools::equalTo(&quot;DELETED&quot;)]" doc:name="patch success is DELETED" />
+			<munit-tools:assert-that expression="#[payload.fin[3].outcome]" is="#[MunitTools::equalTo(&quot;HELD&quot;)]" doc:name="held untouched" />
+			<munit-tools:assert-that expression="#[payload.dry[0].outcome]" is="#[MunitTools::equalTo(&quot;WOULD_SEND&quot;)]" doc:name="dry run would send" />
+			<munit-tools:assert-that expression="#[payload.dry[2].outcome]" is="#[MunitTools::equalTo(&quot;WOULD_DELETE&quot;)]" doc:name="dry run would delete" />
+			<munit-tools:assert-that expression="#[payload.dry[0].reason]" is="#[MunitTools::nullValue()]" doc:name="dry run has no reason" />
+			<munit-tools:assert-that expression="#[payload.off[0].reason]" is="#[MunitTools::equalTo(&quot;WRITE_DISABLED&quot;)]" doc:name="write off says why" />
+			<munit-tools:assert-that expression="#[payload.noRes[0].reason]" is="#[MunitTools::equalTo(&quot;NO_RESULT&quot;)]" doc:name="no result is a failure" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.remember)]" is="#[MunitTools::equalTo(2)]" doc:name="only SENT and DELETED are remembered" />
+			<munit-tools:assert-that expression="#[payload.remember[1]]" is="#[MunitTools::equalTo(&quot;000003&quot;)]" doc:name="deleted person remembered" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.desiredUsd)]" is="#[MunitTools::equalTo(2)]" doc:name="subsidiary and practice, cost skipped while blank" />
+			<munit-tools:assert-that expression="#[payload.desiredUsd[0].entityCode]" is="#[MunitTools::equalTo(&quot;2&quot;)]" doc:name="USD subsidiary 2" />
+			<munit-tools:assert-that expression="#[payload.desiredUsd[1].entityCode]" is="#[MunitTools::equalTo(&quot;241&quot;)]" doc:name="practice from class id" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.desiredEur)]" is="#[MunitTools::equalTo(0)]" doc:name="EUR has no subsidiary and no practice" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.ents)]" is="#[MunitTools::equalTo(2)]" doc:name="deleted person gets no entities" />
+			<munit-tools:assert-that expression="#[payload.ents[0].outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="entities pending" />
+			<munit-tools:assert-that expression="#[payload.ents[1].outcome]" is="#[MunitTools::equalTo(&quot;SKIPPED&quot;)]" doc:name="no codes skipped" />
+			<munit-tools:assert-that expression="#[payload.entsUnchanged[0].outcome]" is="#[MunitTools::equalTo(&quot;UNCHANGED&quot;)]" doc:name="same entities unchanged" />
+			<munit-tools:assert-that expression="#[payload.plan[0].op]" is="#[MunitTools::equalTo(&quot;PUT&quot;)]" doc:name="changed code is PUT" />
+			<munit-tools:assert-that expression="#[payload.plan[0].personEntityId]" is="#[MunitTools::equalTo(&quot;pe1&quot;)]" doc:name="PUT uses the existing id" />
+			<munit-tools:assert-that expression="#[payload.plan[1].op]" is="#[MunitTools::equalTo(&quot;POST&quot;)]" doc:name="missing type is POST" />
+			<munit-tools:assert-that expression="#[payload.entFin[0].outcome]" is="#[MunitTools::equalTo(&quot;SYNCED&quot;)]" doc:name="entities synced" />
+			<munit-tools:assert-that expression="#[payload.entFin[1].outcome]" is="#[MunitTools::equalTo(&quot;FAILED&quot;)]" doc:name="entity failure" />
+			<munit-tools:assert-that expression="#[payload.report.counts.received]" is="#[MunitTools::equalTo(4)]" doc:name="report counts" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.report.exceptions)]" is="#[MunitTools::equalTo(2)]" doc:name="held and failed listed" />
+		</munit:validation>
+	</munit:test>
+</mule>
+<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, new file, 2026-12-11) -->

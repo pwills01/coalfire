@@ -6,12 +6,12 @@ import modules::AllocationMap
  * record on every run (an event only says "look at this record"), then compared with what was last sent.
  *
  * Closed (first match wins; every list is a property, FQ-04 is open and these are assumed defaults):
- *   PROJECT_STAGE_<x>              Stage is in feed.closeOnProjectStages (default Completed, Canceled)
+ *   PROJECT_STAGE_<x>              Stage is in allocationSync.closeOnProjectStages (default Completed, Canceled)
  *   PROJECT_INACTIVE               Active is false
  *   PROJECT_CLOSED_FOR_EXPENSE     Closed for Expense Entry is true
- *   PROJECT_NOT_SENDABLE           feed.useSendFlag and the Send to Third-Party Expenses formula is false
+ *   PROJECT_NOT_SENDABLE           allocationSync.useSendFlag and the Send to Third-Party Expenses formula is false
  *   MILESTONE_CLOSED_FOR_EXPENSE   (granularity MILESTONE) milestone Closed for Expense Entry is true
- *   MILESTONE_STATUS_<x>           (granularity MILESTONE) status is in feed.closeOnMilestoneStatuses
+ *   MILESTONE_STATUS_<x>           (granularity MILESTONE) status is in allocationSync.closeOnMilestoneStatuses
  * A field that is not configured, or whose value is null, never closes anything.
  *
  * decide returns one item per record:
@@ -72,6 +72,10 @@ fun decide(rec, cfg, prior, runNow) = do {
 	---
 	if (AllocationMap::blank(key)) item(rec, null, client, "HELD", "KEY_MISSING", false, null, null)
 	else if (AllocationMap::blank(client)) item(rec, key, null, "HELD", "CLIENT_MISSING", false, null, null)
+	// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (type and approver holds, 2026-12-11)
+	else if ((not AllocationMap::blank(cfg.typeField)) and (AllocationMap::typeCodeOf(rec, cfg) == null)) item(rec, key, client, "HELD", "TYPE_UNKNOWN", false, null, null)
+	else if (((cfg.onMissingApprover default "OMIT") == "HOLD") and ((cfg.personsEnabled default false) == true) and (not AllocationMap::blank(cfg.approverIdField)) and (AllocationMap::approverId(rec, cfg) == null)) item(rec, key, client, "HELD", "APPROVER_MISSING", false, null, null)
+	// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (type and approver holds, 2026-12-11)
 	else if (closed and (prior == null) and (not cfg.closeUnknown)) item(rec, key, client, "SKIPPED", "NOT_OPEN_NOT_SENT", true, null, null)
 	else if ((not closed) and (prior != null) and (prior.closed == true) and (cfg.reopenPolicy == "HOLD")) item(rec, key, client, "HELD", "REOPEN_NOT_CONFIRMED", false, null, null)
 	else if ((prior != null) and (prior.hash == h) and (prior.closed == closed)) item(rec, key, client, "UNCHANGED", null, closed, h, null)

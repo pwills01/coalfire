@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Allocation_Key__c</fullName>
+    <label>Allocation Key</label>
+    <description>The Emburse allocation number built from Milestone External Allocation ID, as reported by Mule (key). Blank when the key is missing. CRTN-265/246.</description>
+    <inlineHelpText>Emburse allocation number of this Milestone.</inlineHelpText>
+    <type>Text</type>
+    <length>80</length>
+    <required>false</required>
+</CustomField>

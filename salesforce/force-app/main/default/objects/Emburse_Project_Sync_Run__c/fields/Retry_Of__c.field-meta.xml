@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Retry_Of__c</fullName>
+    <label>Retry Of</label>
+    <description>The earlier run whose retryable items this run re-sends. Blank for scheduled and first manual runs. CRTN-265/246.</description>
+    <inlineHelpText>The run this run retries.</inlineHelpText>
+    <type>Lookup</type>
+    <referenceTo>Emburse_Project_Sync_Run__c</referenceTo>
+    <relationshipName>Retry_Runs</relationshipName>
+    <relationshipLabel>Retry Runs</relationshipLabel>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <required>false</required>
+</CustomField>

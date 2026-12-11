@@ -301,6 +301,98 @@ var off = ExpenseImport::resolveMilestones([r("ok", "65556_1")], [], { milestone
 	</munit:test>
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25) -->
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11) -->
+	<munit:test name="PI-04d-allocation-key-mode-salesforce-id" doc:name="PI-04d Salesforce Id allocation keys">
+		<munit:execution>
+			<ee:transform doc:name="Resolve in AUTO, MILESTONE_ID and LEGACY">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var base = { resourceKeyField: "Employee_ID__c", projectKeyField: "Legacy_Project_Id__c", milestoneLookupField: "External_Allocation_ID__c" }
+var auto = base ++ { allocationKeyMode: "AUTO" }
+var strict = base ++ { allocationKeyMode: "MILESTONE_ID" }
+var legacy = base ++ { allocationKeyMode: "LEGACY" }
+var none = base
+// number = allocations[].number (project key), milestoneKey = allocations[].allocationId
+fun cand(k, num, allocId) = { lineKey: k, resourceKey: "E1", projectKey: num, milestoneKey: allocId, reportKey: "R", record: {} }
+var resources = [{ Id: "r1", Employee_ID__c: "E1", pse__Is_Resource_Active__c: true }]
+var projects = [{ Id: "p1", Legacy_Project_Id__c: "P1", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false }]
+var milestones = [
+	{ Id: "a2X000000000001AAA", pse__Project__c: "p1", pse__Closed_for_Expense_Entry__c: false },
+	{ Id: "a2X000000000002AAA", pse__Project__c: "p1", pse__Closed_for_Expense_Entry__c: false },
+	{ Id: "a2X000000000003AAA", pse__Project__c: "p1", pse__Closed_for_Expense_Entry__c: true },
+	{ Id: "a2X000000000005AAA", pse__Project__c: "p9", pse__Closed_for_Expense_Entry__c: false }
+]
+var lines = [
+	cand("a", "a2X000000000001AAA", "a2X000000000001AAA_001000000000001AAA"),
+	cand("b", "a2X000000000002", "a2X000000000002_001000000000001"),
+	cand("c", "a2X000000000003AAA", "a2X000000000003AAA_001000000000001AAA"),
+	cand("d", "a2X000000000004AAA", "a2X000000000004AAA_001000000000001AAA"),
+	cand("e", "P1", "65556_1"),
+	cand("f", "a2X000000000005AAA", "a2X000000000005AAA_001000000000001AAA")
+]
+var r = ExpenseImport::resolveAll(lines, resources, projects, auto, milestones)
+var strictRes = ExpenseImport::resolveAll([cand("x", "P1", "65556_1")], resources, projects, strict, milestones)
+var legacyRes = ExpenseImport::resolveAll([cand("y", "a2X000000000001AAA", "a2X000000000001AAA_001000000000001AAA")], resources, projects, legacy, milestones)
+var noneRes = ExpenseImport::resolveAll([cand("z", "P1", "65556_1")], resources, projects, none, milestones)
+var already = ExpenseImport::resolveMilestones([{ lineKey: "k", projectId: "p1", milestoneKey: "a2X000000000001AAA_001000000000001AAA", milestoneId: "mX", milestoneResolved: true, record: { pse__Milestone__c: "mX" } }], [{ Id: "mZ", External_Allocation_ID__c: null, pse__Project__c: "p1" }], auto)
+var emptyKey = ExpenseImport::resolveMilestones([{ lineKey: "k2", projectId: "p1", milestoneKey: null, record: {} }], [{ Id: "mZ", External_Allocation_ID__c: null, pse__Project__c: "p1" }], auto)
+---
+{
+	reasons: r.rejected map ($.reason),
+	details: r.rejected map ($.detail),
+	readyKeys: r.ready map ($.lineKey),
+	idLine: (r.ready filter ($.lineKey == "a"))[0],
+	fifteenLine: (r.ready filter ($.lineKey == "b"))[0],
+	legacyLine: (r.ready filter ($.lineKey == "e"))[0],
+	idKeys: ExpenseImport::milestoneIdKeys(lines, auto),
+	legacyKeys: ExpenseImport::legacyProjectKeys(lines, auto),
+	strictReason: strictRes.rejected[0].reason,
+	strictDetail: strictRes.rejected[0].detail,
+	strictLegacyKeys: ExpenseImport::legacyProjectKeys([cand("x", "P1", "65556_1")], strict),
+	legacyReason: legacyRes.rejected[0].reason,
+	legacyIdKeys: ExpenseImport::milestoneIdKeys(lines, legacy),
+	noModeIdKeys: ExpenseImport::milestoneIdKeys(lines, none),
+	noModeReady: sizeOf(noneRes.ready),
+	projectIds: ExpenseImport::milestoneProjectIds(milestones),
+	alreadyReady: sizeOf(already.ready), alreadyRejected: sizeOf(already.rejected), alreadyMilestone: already.ready[0].record.pse__Milestone__c,
+	emptyKeyMilestone: emptyKey.ready[0].record.pse__Milestone__c
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.reasons]" is="#[MunitTools::equalTo(['MILESTONE_CLOSED', 'MILESTONE_NOT_FOUND', 'PROJECT_NOT_FOUND'])]" doc:name="AUTO rejections" />
+			<munit-tools:assert-that expression="#[payload.details[1]]" is="#[MunitTools::containsString('a2X000000000004AAA')]" doc:name="not found names the Id" />
+			<munit-tools:assert-that expression="#[payload.details[2]]" is="#[MunitTools::containsString('p9')]" doc:name="project not found names the milestone project" />
+			<munit-tools:assert-that expression="#[payload.readyKeys]" is="#[MunitTools::equalTo(['a', 'b', 'e'])]" doc:name="AUTO ready lines" />
+			<munit-tools:assert-that expression="#[payload.idLine.record.pse__Milestone__c]" is="#[MunitTools::equalTo('a2X000000000001AAA')]" doc:name="Id line gets the milestone" />
+			<munit-tools:assert-that expression="#[payload.idLine.record.pse__Project__c]" is="#[MunitTools::equalTo('p1')]" doc:name="Id line gets the project of the milestone" />
+			<munit-tools:assert-that expression="#[payload.idLine.milestoneResolved]" is="#[MunitTools::equalTo(true)]" doc:name="Id line is marked resolved" />
+			<munit-tools:assert-that expression="#[payload.fifteenLine.record.pse__Milestone__c]" is="#[MunitTools::equalTo('a2X000000000002AAA')]" doc:name="15 character Id matches the 18 character one" />
+			<munit-tools:assert-that expression="#[payload.legacyLine.record.pse__Project__c]" is="#[MunitTools::equalTo('p1')]" doc:name="legacy key still resolves the project" />
+			<munit-tools:assert-that expression="#[payload.legacyLine.milestoneResolved]" is="#[MunitTools::nullValue()]" doc:name="legacy line is not marked resolved" />
+			<munit-tools:assert-that expression="#[payload.idKeys]" is="#[MunitTools::equalTo(['a2X000000000001AAA', 'a2X000000000002', 'a2X000000000003AAA', 'a2X000000000004AAA', 'a2X000000000005AAA'])]" doc:name="only Ids are queried as milestones" />
+			<munit-tools:assert-that expression="#[payload.legacyKeys]" is="#[MunitTools::equalTo(['P1'])]" doc:name="only the other keys are queried as project numbers" />
+			<munit-tools:assert-that expression="#[payload.strictReason]" is="#[MunitTools::equalTo('MILESTONE_KEY_INVALID')]" doc:name="MILESTONE_ID rejects a key that is no Id" />
+			<munit-tools:assert-that expression="#[payload.strictDetail]" is="#[MunitTools::containsString('not a Salesforce Id')]" doc:name="the detail says why" />
+			<munit-tools:assert-that expression="#[payload.strictLegacyKeys]" is="#[MunitTools::equalTo([])]" doc:name="MILESTONE_ID sends no project number to Salesforce" />
+			<munit-tools:assert-that expression="#[payload.legacyReason]" is="#[MunitTools::equalTo('PROJECT_NOT_FOUND')]" doc:name="LEGACY treats an Id as a project number" />
+			<munit-tools:assert-that expression="#[payload.legacyIdKeys]" is="#[MunitTools::equalTo([])]" doc:name="LEGACY queries no milestone by Id" />
+			<munit-tools:assert-that expression="#[payload.noModeIdKeys]" is="#[MunitTools::equalTo([])]" doc:name="no mode set means LEGACY" />
+			<munit-tools:assert-that expression="#[payload.noModeReady]" is="#[MunitTools::equalTo(1)]" doc:name="no mode set: old behaviour" />
+			<munit-tools:assert-that expression="#[payload.projectIds]" is="#[MunitTools::equalTo(['p1', 'p9'])]" doc:name="projects to read by Id" />
+			<munit-tools:assert-that expression="#[payload.alreadyReady]" is="#[MunitTools::equalTo(1)]" doc:name="a resolved line passes the milestone step" />
+			<munit-tools:assert-that expression="#[payload.alreadyRejected]" is="#[MunitTools::equalTo(0)]" doc:name="a resolved line is not rejected" />
+			<munit-tools:assert-that expression="#[payload.alreadyMilestone]" is="#[MunitTools::equalTo('mX')]" doc:name="a resolved line keeps its milestone" />
+			<munit-tools:assert-that expression="#[payload.emptyKeyMilestone]" is="#[MunitTools::nullValue()]" doc:name="an empty key never matches a milestone with an empty field" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11) -->
+
 	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (Milestone on the report, 2026-11-26) -->
 	<munit:test name="PI-04c-report-split-by-milestone-and-milestone-on-the-report" doc:name="PI-04c report milestone">
 		<munit:execution>
@@ -311,7 +403,7 @@ var off = ExpenseImport::resolveMilestones([r("ok", "65556_1")], [], { milestone
 import modules::ExpenseImport
 import mergeWith from dw::core::Objects
 output application/java
-var on = { reportModel: "PER_EMBURSE_REPORT", milestoneLookupField: "Emburse_Allocation_ID__c", milestoneKeyField: "allocationId", reportExternalIdField: "Emburse_Report_ID__c" }
+var on = { reportModel: "PER_EMBURSE_REPORT", milestoneLookupField: "External_Allocation_ID__c", milestoneKeyField: "allocationId", reportExternalIdField: "Emburse_Report_ID__c" }
 var off = on mergeWith { milestoneLookupField: "" }
 fun cand(ms) = { lineKey: "L-" ++ ms, reportNumber: "R1", reportKey: "R1", projectKey: "91924", milestoneKey: ms }
 var twoMs = { R1: ["91924_1", "91924_2"] }

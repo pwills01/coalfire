@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Trigger__c</fullName>
+    <label>Trigger</label>
+    <description>How the run started: SCHEDULED (daily job), MANUAL (console or Milestone action), RETRY (manual retry of failed items), AUTO_RETRY (automatic retry after a scheduled run) or EVENT (started by a change in Salesforce, when the event sync switch is on). CRTN-265/246.</description>
+    <inlineHelpText>How the run was started.</inlineHelpText>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>SCHEDULED</fullName>
+                <default>false</default>
+                <label>SCHEDULED</label>
+            </value>
+            <value>
+                <fullName>MANUAL</fullName>
+                <default>false</default>
+                <label>MANUAL</label>
+            </value>
+            <value>
+                <fullName>RETRY</fullName>
+                <default>false</default>
+                <label>RETRY</label>
+            </value>
+            <value>
+                <fullName>AUTO_RETRY</fullName>
+                <default>false</default>
+                <label>AUTO_RETRY</label>
+            </value>
+            <value>
+                <fullName>EVENT</fullName>
+                <default>false</default>
+                <label>EVENT</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+    <required>false</required>
+</CustomField>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomTab xmlns="http://soap.sforce.com/2006/04/metadata">
+    <customObject>false</customObject>
+    <description>Emburse integration console: expense import (Emburse to Certinia) and project/milestone allocation sync (Certinia to Emburse). CRTN-234/245, CRTN-265/246.</description>
+    <flexiPage>Emburse_Sync_Console</flexiPage>
+    <label>Emburse Sync Console</label>
+    <motif>Custom20: Money</motif>
+</CustomTab>

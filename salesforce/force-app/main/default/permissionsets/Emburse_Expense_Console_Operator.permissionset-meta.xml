@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
     <label>Emburse Expense Console Operator</label>
-    <description>CRTN-234/245: for Finance and Admins who run the Emburse expense import from the Expense Import Console and read run history. Run history is visible to all runs for now (open item: Finance history scope). Assigned by the Salesforce admin.</description>
+    <description>CRTN-234/245: for Finance and Admins who run the Emburse expense import from the Emburse Sync Console and read run history. Run history is visible to all runs for now (open item: Finance history scope). Assigned by the Salesforce admin.</description>
     <hasActivationRequired>false</hasActivationRequired>
     <classAccesses>
         <apexClass>EmburseImportController</apexClass>
@@ -189,7 +189,7 @@
         <viewAllRecords>true</viewAllRecords>
     </objectPermissions>
     <tabSettings>
-        <tab>Emburse_Import_Console</tab>
+        <tab>Emburse_Sync_Console</tab>
         <visibility>Visible</visibility>
     </tabSettings>
 </PermissionSet>

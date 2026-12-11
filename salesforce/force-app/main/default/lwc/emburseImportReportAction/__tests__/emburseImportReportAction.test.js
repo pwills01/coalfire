@@ -60,7 +60,7 @@ describe('c-emburse-import-report-action', () => {
         expect(toastHandler.mock.calls[0][0].detail.variant).toBe('success');
         expect(toastHandler.mock.calls[0][0].detail.message).toContain('EIR-00007');
         expect(toastHandler.mock.calls[0][0].detail.message).toContain('{0}');
-        expect(toastHandler.mock.calls[0][0].detail.messageData[0].label).toBe('Expense Import Console');
+        expect(toastHandler.mock.calls[0][0].detail.messageData[0].label).toBe('Emburse Sync Console');
     });
 
     it('shows the refusal of Apex as an error toast', async () => {

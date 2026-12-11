@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>External_Client_Number__c</fullName>
+    <label>External Client Number</label>
+    <description>Client (customer) number of this Project in the external expense system (CRTN-265/246, FQ-23). The Certinia to external system allocation sync sends it as the allocation clientNumber for the Project and for every Milestone under it; a Project without a value is held as CLIENT_MISSING and nothing is sent. 1 means the internal company client. Named External, not Emburse, because the source of the number is not final. Not unique: many Projects share one client.</description>
+    <inlineHelpText>Client number used by the expense system for this Project's client (1 = internal). Needed before the Project's Milestones can be sent as allocations.</inlineHelpText>
+    <type>Text</type>
+    <length>50</length>
+    <required>false</required>
+    <externalId>false</externalId>
+    <unique>false</unique>
+    <trackTrending>false</trackTrending>
+</CustomField>

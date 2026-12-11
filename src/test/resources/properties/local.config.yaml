@@ -588,7 +588,16 @@ certinia_expense:
   # legacy key today. While blank, milestone coding is OFF: no milestone is looked up or written, lines keep the Project only.
   # 2026-11-25 (developer): the field is created by the CRTN-234/245 milestone package (CFG-DATA-023). It must be DEPLOYED to the org before a run, otherwise the milestone lookup fails.
   # How the <n> in <project>_<n> is assigned is not decided (Q-100): the value of the field is the Emburse allocationId, whatever it is. Only this config names the field.
-  milestoneKeyField: "Emburse_Allocation_ID__c"
+  milestoneKeyField: "External_Allocation_ID__c"
+  # start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
+  # How an Emburse allocation is matched to Certinia. The project feed sends the Salesforce Milestone Id as allocationNumber, so Emburse returns
+  # allocations[].number = <Milestone Id> and allocations[].allocationId = <Milestone Id>_<Account Id>.
+  #   AUTO         a key that looks like a Salesforce Id is read through the Milestone (the Project is taken from the Milestone); any other key uses the old
+  #                project number (projectKeyField) and milestoneKeyField path.
+  #   MILESTONE_ID only Salesforce Ids; any other key is rejected as MILESTONE_KEY_INVALID.
+  #   LEGACY       the old behaviour only (project number and External_Allocation_ID__c).
+  allocationKeyMode: "LEGACY"
+  # end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
   assignmentObject: "pse__Assignment__c"
   # Expense types Certinia's (unrestricted) pse__Type__c picklist is meant to hold, comma separated: the 17 values found in the
@@ -609,15 +618,15 @@ certinia_guard:
 # so an answer changes this file, not the code. Blank = not configured (left out of the allocation, never invented).
 # Design: emburse-certinia/emburse-certinia-SDD-project-feed.md. Open questions: ...-open-questions-certinia-to-emburse.md (FQ-nn).
 # ---------------------------------------------------------------------------
-feed:
+allocationSync:
   # Safety. Nothing is sent to Emburse unless the request has dryRun=false AND writeEnabled is true AND the Emburse host
   # (emburse.baseUrl) matches allowedHostPattern. Approval of the first write is FQ-13.
   dryRun: "true"
   writeEnabled: "false"
   allowedHostPattern: "https://qa-service\\.chromeriver\\.com(/.*)?"
   # PROJECT = one allocation per Certinia project (SPP style, Trent's samples 2026-12-01). MILESTONE = one per milestone
-  # (then allocationNumberField must be a milestone field, for example Emburse_Allocation_ID__c). FQ-01, FQ-23.
-  granularity: "PROJECT"
+  # (then allocationNumberField must be a milestone field, for example External_Allocation_ID__c). FQ-01, FQ-23.
+  granularity: "MILESTONE"
   projectObject: "pse__Proj__c"
   milestoneObject: "pse__Milestone__c"
   # Extra SOQL condition for mode ALL (our own code only, never external data). Blank = every project.
@@ -627,18 +636,27 @@ feed:
   batchSize: "50"
   lockTtlMinutes: "60"
   # --- source fields (blank = not configured) ---
-  # allocationNumber: SPP project id. Legacy_Project_Id__c holds it on the test projects (91924). FQ-01.
-  allocationNumberField: "Legacy_Project_Id__c"
-  # clientNumber: SPP client id. No Certinia field known yet (FQ-23): records without it are HELD CLIENT_MISSING.
-  clientNumberField: ""
+  # allocationNumber: with MILESTONE granularity the Milestone key External_Allocation_ID__c (<project SPP number>_<sequence>, for example 91924_1). With PROJECT granularity use a Project field (Legacy_Project_Id__c). FQ-01.
+  allocationNumberField: "External_Allocation_ID__c"
+  # clientNumber: External_Client_Number__c on the Project (read through the Milestone lookup). Named External because the source is not final (FQ-23). A project without it is HELD CLIENT_MISSING.
+  clientNumberField: "External_Client_Number__c"
   clientNameField: "pse__Account__r.Name"
   projectNameField: "Name"
   currencyField: "CurrencyIsoCode"
-  # Project close date (Trent: cfProjectCloseDate). Blank = the run date is used when closing. FQ-24.
-  closeDateField: ""
-  # UDF1 = practice id, UDF2 = location id (numeric in the Emburse samples). Sources unknown: blank = omitted. FQ-24.
+  # Project-level fallbacks (used when the Milestone value is blank). Close date: Project End Date. Blank = the run date is used when closing. FQ-24.
+  closeDateField: "pse__End_Date__c"
+  # UDF1 = practice id, UDF2 = location id (numeric in the Emburse samples). Blank = omitted. FQ-24.
   udf1Field: ""
-  udf2Field: ""
+  udf2Field: "NS_Cost_Center_ID__c"
+  # --- Milestone-level sources (MILESTONE granularity, confirmed 2026-12-07). A value on the Milestone wins; the project field above is the fallback. ---
+  # Close date = Milestone Actual Date (SPP cfProjectCloseDate), UDF1 = practice id (cfNetSuitePracticeID), UDF2 = location / cost center id (cfNetSuiteLocID).
+  # Project NetSuite_Practice_ID__c does not exist in staging, so udf1Field stays blank. Blank = not configured. FQ-24.
+  milestoneCloseDateField: "pse__Actual_Date__c"
+  milestoneUdf1Field: "NetSuite_Practice_ID__c"
+  milestoneUdf2Field: "NetSuite_Cost_Center_ID__c"
+  # Time of day and UTC offset appended to the close date before it is formatted (assumption: midnight UTC, as in the Emburse samples). FQ-18, FQ-25.
+  # If the offset is not Z, change closedDateFormat to print the offset (XXX) instead of the literal Z.
+  closedDateTimeSuffix: "T00:00:00Z"
   # --- lifecycle (FQ-04 is open: these are assumed defaults) ---
   stageField: "pse__Stage__c"
   activeField: "pse__Is_Active__c"
@@ -663,8 +681,79 @@ feed:
   closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'"
   # 0 = no limit. TODO(VERIFY): Emburse limit for allocationName (FQ-25).
   maxNameLength: "0"
-  # --- people (phase 1: off; the Person API is read only) ---
+  # Most records listed in the report field "outcomes" (every record of the run: key, recordId, outcome, reason). outcomesTotal is the full count.
+  reportOutcomesMax: "2000"
+  # start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, entities, revenue milestones, 2026-12-11)
+  # --- people on the allocation (confirmed 2026-12-11) ---
+  # udaPersons = the Milestone's expense approver, filterTerms1 = the resources assigned to the Milestone. Paylocity id = User.EE_ID__c of the Contact's Salesforce user (kept as text: zero padded, for example 001669).
   personsEnabled: "false"
   personIdField: ""
   personNameField: ""
+  approverIdField: ""
+  approverNameField: ""
+  # OMIT = send the allocation without udaPersons and report it; HOLD = hold the allocation (APPROVER_MISSING). FQ-45, FQ-55
+  onMissingApprover: "OMIT"
+  # filterTerms1: assignments of the Milestone (relationship on the Milestone), their status and the resource's Paylocity id. FQ-54
+  filterTerms1Enabled: "false"
+  assignmentRelationship: "pse__Assignments__r"
+  assignmentStatusField: "pse__Status__c"
+  assignmentStatuses: "Tentative,Scheduled"
+  assignmentPersonIdField: "pse__Resource__r.pse__Salesforce_User__r.EE_ID__c"
+  # Client or internal (type C / NC): from the project type, read through the Milestone's project. Blank typeField = the old rule (clientNumber equals internalClientNumber). FQ-44
+  typeField: ""
+  typeInternalValue: "Internal"
+  typeCustomerValue: "Customer Project"
+  # Only revenue milestones are allocations. The Milestone name must end with this text (blank = every milestone). Applies in every mode, also BY_ID. FQ-49
+  revenueMilestoneNameSuffix: ""
+  # end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, entities, revenue milestones, 2026-12-11)
 # end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed
+
+# start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11)
+# Persons and person entities of the milestone sync (SDD 2.4, 2.7). Persons are synced first, then their entities, then the allocations, only for the people a run of milestones needs
+# (the approver and the assigned resources). Same two gates as the allocation write: request dryRun=false AND writeEnabled=true AND the host matches allowedHostPattern. Every value below can change with a client confirmation.
+personSync:
+  enabled: "false"
+  writeEnabled: "false"
+  allowedHostPattern: "https://qa-service\\.chromeriver\\.com(/.*)?"
+  # Persons per POST /v4/persons/batch. 75 is only how the Snowflake job is coded; Emburse publishes no limit (FQ-39). TODO(VERIFY)
+  batchSize: "75"
+  # Person API header customer-id (integer). Blank = not sent; the help center example sends customer-code only (FQ-39). TODO(VERIFY)
+  customerId: ""
+  # Ids of one Contact query (own ids only, validated)
+  queryChunk: "150"
+  # --- Certinia sources (paths on Contact; blank = not configured) ---
+  contactObject: "Contact"
+  # personUniqueId = the Paylocity id: User.EE_ID__c through the Contact's Salesforce user (FQ-31). Kept as text.
+  personIdField: "pse__Salesforce_User__r.EE_ID__c"
+  firstNameField: "FirstName"
+  lastNameField: "LastName"
+  emailField: "Email"
+  currencyField: "CurrencyIsoCode"
+  # title = job code (FQ-36)
+  titleField: "pse__Resource_Role__c"
+  activeField: "pse__Is_Resource_Active__c"
+  inactiveField: "Inactive__c"
+  # --- constants confirmed 2026-12-10 ---
+  numberFormat: "###,###.00"
+  defaultMosaic: "Primary"
+  statusActive: "Active"
+  statusInactive: "Deleted"
+  # vatLocation is sent only when the currency matches (GBP -> GB)
+  vatLocationCurrency: "GBP"
+  vatLocation: "GB"
+  maxUsernameLength: "50"
+  maxTitleLength: "255"
+  # PATCH = an inactive person this feed never sent is still marked Deleted in Emburse; SKIP = nothing is sent
+  inactiveWithoutPrior: "PATCH"
+  # --- person entities ---
+  entityRoleName: "Part Of"
+  entityTypeSubsidiary: "SUBSIDIARY"
+  entityTypeCost: "COST"
+  entityTypePractice: "PRACTICE"
+  # SUBSIDIARY code by currency (FQ-40; EUR has no code yet: the entity is held)
+  subsidiaryByCurrency: "USD=2,GBP=6"
+  # PRACTICE code: the resource's practice NetSuite class id (FQ-42). No practice = no PRACTICE entity (pushed later when it is filled)
+  practiceCodeField: "pse__Practice__r.NetSuite_Class_ID__c"
+  # COST code: no Certinia source found yet (FQ-41). Blank = no COST entity
+  costCodeField: ""
+# end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11)

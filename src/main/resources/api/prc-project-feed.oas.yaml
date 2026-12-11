@@ -1,18 +1,23 @@
 # start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (new file)
 # DRAFT contract (2026-12-02), phase 1. Written from the approved plan and the design in
 # emburse-certinia/emburse-certinia-SDD-project-feed.md. Every behaviour that Coalfire has not confirmed is a property
-# (feed.*), not code. Replace, do not extend, if the architect supplies a contract.
+# (allocationSync.*), not code. Replace, do not extend, if the architect supplies a contract.
 # end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed
 openapi: 3.0.3
 info:
   title: prc-project-feed-api
-  version: 0.1.0-draft
+  version: 0.3.0-draft
   description: >
-    Process API: sends Certinia projects (or milestones, feed.granularity) to Emburse as allocations, and closes the
+    Process API: sends Certinia projects (or milestones, allocationSync.granularity) to Emburse as allocations, and closes the
     allocation in Emburse when the project or milestone is closed in Certinia. The POST starts a background run and
     answers 202 at once. Poll GET for the run report. dryRun defaults to true and writes are additionally switched off
-    by feed.writeEnabled (default false): nothing is sent to Emburse until both allow it. The Person API is never
-    written. Calls only the sys-certinia and sys-emburse sub-flows, in-process. Auth: X-APIM-ID on every route.
+    by allocationSync.writeEnabled (default false): nothing is sent to Emburse until both allow it. Before the allocations, a run
+    syncs the persons the milestones need (the approver and the assigned resources, by Paylocity id) and their person entities
+    (SUBSIDIARY, PRACTICE, COST) with the Person API v4 when personSync.enabled is true; that step has its own switches
+    (personSync.writeEnabled, default false, plus the request dryRun, like the allocations), it never runs for the whole workforce, and
+    a failure of it is reported in personSync and never stops the allocations. In MILESTONE granularity only revenue milestones
+    are read (allocationSync.revenueMilestoneNameSuffix). Calls only the sys-certinia and sys-emburse sub-flows, in-process.
+    Auth: X-APIM-ID on every route.
 servers:
   - url: https://{host}/prc-project-feed/api/v1
     description: Mule app behind the API gateway (host is config, not hardcoded)
@@ -122,12 +127,12 @@ components:
         dryRun:
           type: boolean
           default: true
-          description: "true = read, decide and report, never send to Emburse. Default from feed.dryRun (true). A real send also needs feed.writeEnabled=true and an allow-listed Emburse host."
+          description: "true = read, decide and report, never send to Emburse. Default from allocationSync.dryRun (true). A real send also needs allocationSync.writeEnabled=true and an allow-listed Emburse host."
         mode:
           type: string
           enum: [ALL, BY_ID]
           default: ALL
-          description: "ALL = every project in scope (feed.scopeWhere). BY_ID = only the ids below."
+          description: "ALL = every project in scope (allocationSync.scopeWhere). BY_ID = only the ids below."
         projectIds:
           type: array
           maxItems: 200
@@ -160,7 +165,7 @@ components:
         runId: { type: string }
         status: { type: string, enum: [QUEUED, RUNNING, COMPLETED, COMPLETED_WITH_ERRORS, FAILED] }
         dryRun: { type: boolean }
-        writeActive: { type: boolean, description: "true only when dryRun is false AND feed.writeEnabled is true." }
+        writeActive: { type: boolean, description: "true only when dryRun is false AND allocationSync.writeEnabled is true." }
         mode: { type: string, enum: [ALL, BY_ID] }
         granularity: { type: string, enum: [PROJECT, MILESTONE] }
         trigger: { type: string, enum: [SCHEDULED, EVENT, MANUAL] }
@@ -177,8 +182,48 @@ components:
           type: array
           maxItems: 1000
           items: { $ref: "#/components/schemas/RecordOutcome" }
+        outcomesTotal: { type: integer, description: "Number of records of the run (uncapped). outcomes may list fewer." }
+        outcomes:
+          type: array
+          maxItems: 2000
+          description: "One entry per record of the run (SENT, CLOSED, WOULD_SEND, WOULD_CLOSE, UNCHANGED, HELD, SKIPPED, FAILED), capped by allocationSync.reportOutcomesMax (default 2000). recordId is the pse__Milestone__c id under MILESTONE granularity. Read by the Salesforce Project Sync console to store a result per milestone."
+          items: { $ref: "#/components/schemas/RecordOutcome" }
+        personSync:
+          $ref: "#/components/schemas/PersonSyncReport"
         error:
           $ref: "#/components/schemas/Error"
+    PersonSyncReport:
+      type: object
+      description: >
+        The people step of the run (PersonMap::section). Present only when personSync.enabled is true. No names and no e-mail addresses:
+        only the Paylocity id (personUniqueId). counts is a map outcome -> number (received plus one key per outcome that occurred).
+      properties:
+        persons:
+          $ref: "#/components/schemas/PersonSyncSection"
+        personEntities:
+          $ref: "#/components/schemas/PersonSyncSection"
+        error:
+          $ref: "#/components/schemas/Error"
+    PersonSyncSection:
+      type: object
+      properties:
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+          description: "received, and per outcome: persons SENT, DELETED, WOULD_SEND, WOULD_DELETE, UNCHANGED, HELD, SKIPPED, FAILED; person entities SYNCED, WOULD_SYNC, UNCHANGED, SKIPPED, FAILED."
+        reasons:
+          type: object
+          additionalProperties: { type: integer }
+          description: "Count per reason for HELD, SKIPPED and FAILED: PERSON_NOT_FOUND, PERSON_ID_INVALID, PERSON_DATA_MISSING, PERSON_USERNAME_TOO_LONG, INACTIVE_NOT_SENT, NO_ENTITY_CODES, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped)."
+        exceptions:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            properties:
+              personUniqueId: { type: string, description: "Paylocity id (text, can have leading zeros)." }
+              outcome: { type: string, enum: [HELD, FAILED] }
+              reason: { type: string, nullable: true }
     Counts:
       type: object
       description: "Invariant: received = sent + closed + wouldSend + wouldClose + unchanged + held + skipped + failed"
@@ -198,7 +243,7 @@ components:
         key: { type: string, description: "allocationNumber, or the Certinia record id when the key is missing." }
         recordId: { type: string, description: "Salesforce record id." }
         outcome: { type: string, enum: [SENT, CLOSED, WOULD_SEND, WOULD_CLOSE, UNCHANGED, HELD, SKIPPED, FAILED] }
-        reason: { type: string, nullable: true, description: "KEY_MISSING, CLIENT_MISSING, REOPEN_NOT_CONFIRMED, NOT_OPEN_NOT_SENT, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped)." }
+        reason: { type: string, nullable: true, description: "KEY_MISSING, CLIENT_MISSING, TYPE_UNKNOWN, APPROVER_MISSING (only when allocationSync.onMissingApprover is HOLD), NOT_REVENUE_MILESTONE or MILESTONE_NOT_FOUND (SKIPPED: a milestone named in a BY_ID request that the revenue filter or the query left out), REOPEN_NOT_CONFIRMED, NOT_OPEN_NOT_SENT, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped)." }
     Error:
       type: object
       description: Error body from ErrorMap.dwl and error-response.dwl (existing contract).

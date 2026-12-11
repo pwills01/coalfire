@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Start_Hour__c</fullName>
+    <label>Start Hour</label>
+    <description>Hour of day (0 to 23) of the daily run in the time zone of the user the job is scheduled as. Informational; the real fire time is the cron of the scheduled job. CRTN-265/246.</description>
+    <inlineHelpText>Hour (0-23).</inlineHelpText>
+    <type>Number</type>
+    <precision>2</precision>
+    <scale>0</scale>
+    <required>false</required>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+</CustomField>

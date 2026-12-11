@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, new file, 2026-12-11) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     Flow tests of the people step (prc-project-feed-people-subflow). Synthetic data only. The person sync configuration is mocked
+	     (the local properties keep personSync.enabled=false); Certinia and Emburse are mocked. Each test uses its own Paylocity id because
+	     the person state store is persistent. Catalog IDs: PP-FLOW.
+	     ===================================================================== -->
+	<munit:config name="project-feed-people-test-suite.xml" />
+
+	<munit:test name="PP-FLOW-01-dry-run-reports-would-send-and-never-calls-emburse" doc:name="PP-FLOW-01 dry run">
+		<munit:behavior>
+			<set-variable variableName="personCfg" value="#[{ enabled: true, writeEnabled: false, allowedHostPattern: '', batchSize: 75, queryChunk: 150, contactObject: 'Contact', personIdField: 'pse__Salesforce_User__r.EE_ID__c', firstNameField: 'FirstName', lastNameField: 'LastName', emailField: 'Email', currencyField: 'CurrencyIsoCode', titleField: 'pse__Resource_Role__c', activeField: 'pse__Is_Resource_Active__c', inactiveField: 'Inactive__c', numberFormat: '###,###.00', defaultMosaic: 'Primary', statusActive: 'Active', statusInactive: 'Deleted', vatLocationCurrency: 'GBP', vatLocation: 'GB', maxUsernameLength: '50', maxTitleLength: '255', inactiveWithoutPrior: 'PATCH', entityRoleName: 'Part Of', entityTypeSubsidiary: 'SUBSIDIARY', entityTypeCost: 'COST', entityTypePractice: 'PRACTICE', subsidiaryByCurrency: 'USD=2,GBP=6', practiceCodeField: 'pse__Practice__r.NetSuite_Class_ID__c', costCodeField: '' }]" doc:name="personCfg (test double of personSync.*)" />
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Certinia contacts">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ Id: '003000000000001AAA', pse__Salesforce_User__r: { EE_ID__c: '009101' }, FirstName: 'Test', LastName: 'Person', Email: 'test.person@example.invalid', CurrencyIsoCode: 'USD', pse__Resource_Role__c: 'Consultant', pse__Is_Resource_Active__c: true, Inactive__c: false, pse__Practice__r: { NetSuite_Class_ID__c: '241' } }]]" mediaType="application/java" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="runReq" value="#[{ dryRun: true, mode: 'ALL', trigger: 'MANUAL' }]" doc:name="runReq" />
+			<set-variable variableName="feedCfg" value="#[{ personsEnabled: true, approverIdField: 'Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c', approverNameField: '', filterTerms1Enabled: false, assignmentRelationship: '' }]" doc:name="feedCfg" />
+			<set-variable variableName="decisions" value="#[[{ outcome: 'PENDING', recordId: 'a0Y000000000001AAA' }]]" doc:name="decisions" />
+			<set-variable variableName="feedRecords" value="#[[{ Id: 'a0Y000000000001AAA', Expense_reports_approver__r: { pse__Salesforce_User__r: { EE_ID__c: '009101' } } }]]" doc:name="feedRecords" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="prc-project-feed-people-subflow" doc:name="People step" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.personReport.error]" is="#[MunitTools::nullValue()]" doc:name="no error" />
+			<munit-tools:assert-that expression="#[vars.personReport.persons.counts.WOULD_SEND]" is="#[MunitTools::equalTo(1)]" doc:name="person would be sent" />
+			<munit-tools:assert-that expression="#[vars.personReport.personEntities.counts.WOULD_SYNC]" is="#[MunitTools::equalTo(1)]" doc:name="entities would be synced" />
+			<munit-tools:verify-call processor="http:request" times="0" doc:name="Emburse never called" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PP-FLOW-02-real-run-sends-person-then-entities-and-remembers" doc:name="PP-FLOW-02 real write, mocked HTTP">
+		<munit:behavior>
+			<set-variable variableName="personCfg" value="#[{ enabled: true, writeEnabled: true, allowedHostPattern: '', batchSize: 75, queryChunk: 150, contactObject: 'Contact', personIdField: 'pse__Salesforce_User__r.EE_ID__c', firstNameField: 'FirstName', lastNameField: 'LastName', emailField: 'Email', currencyField: 'CurrencyIsoCode', titleField: 'pse__Resource_Role__c', activeField: 'pse__Is_Resource_Active__c', inactiveField: 'Inactive__c', numberFormat: '###,###.00', defaultMosaic: 'Primary', statusActive: 'Active', statusInactive: 'Deleted', vatLocationCurrency: 'GBP', vatLocation: 'GB', maxUsernameLength: '50', maxTitleLength: '255', inactiveWithoutPrior: 'PATCH', entityRoleName: 'Part Of', entityTypeSubsidiary: 'SUBSIDIARY', entityTypeCost: 'COST', entityTypePractice: 'PRACTICE', subsidiaryByCurrency: 'USD=2,GBP=6', practiceCodeField: 'pse__Practice__r.NetSuite_Class_ID__c', costCodeField: '' }]" doc:name="personCfg (test double of personSync.*)" />
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Certinia contacts">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ Id: '003000000000001AAA', pse__Salesforce_User__r: { EE_ID__c: '009102' }, FirstName: 'Test', LastName: 'Person', Email: 'test.person@example.invalid', CurrencyIsoCode: 'USD', pse__Resource_Role__c: 'Consultant', pse__Is_Resource_Active__c: true, Inactive__c: false, pse__Practice__r: { NetSuite_Class_ID__c: '241' } }]]" mediaType="application/java" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse person API">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ personUniqueId: '009102', result: 'SUCCESS' }]]" mediaType="application/java" />
+					<munit-tools:attributes value="#[{ statusCode: 200 }]" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="runReq" value="#[{ dryRun: false, mode: 'ALL', trigger: 'MANUAL' }]" doc:name="runReq" />
+			<set-variable variableName="feedCfg" value="#[{ personsEnabled: true, approverIdField: 'Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c', approverNameField: '', filterTerms1Enabled: false, assignmentRelationship: '' }]" doc:name="feedCfg" />
+			<set-variable variableName="decisions" value="#[[{ outcome: 'PENDING', recordId: 'a0Y000000000001AAA' }]]" doc:name="decisions" />
+			<set-variable variableName="feedRecords" value="#[[{ Id: 'a0Y000000000001AAA', Expense_reports_approver__r: { pse__Salesforce_User__r: { EE_ID__c: '009102' } } }]]" doc:name="feedRecords" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="prc-project-feed-people-subflow" doc:name="People step" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.personReport.error]" is="#[MunitTools::nullValue()]" doc:name="no error" />
+			<munit-tools:assert-that expression="#[vars.personReport.persons.counts.SENT]" is="#[MunitTools::equalTo(1)]" doc:name="person sent" />
+			<munit-tools:assert-that expression="#[vars.personReport.personEntities.counts.SYNCED]" is="#[MunitTools::equalTo(1)]" doc:name="entities synced" />
+			<munit-tools:verify-call processor="http:request" times="4" doc:name="batch + read entities + two entity POSTs (subsidiary, practice)" />
+			<munit-tools:verify-call processor="os:store" times="2" doc:name="person hash and entities hash remembered" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PP-FLOW-03-people-failure-is-reported-and-does-not-stop-the-run" doc:name="PP-FLOW-03 people failure">
+		<munit:behavior>
+			<set-variable variableName="personCfg" value="#[{ enabled: true, writeEnabled: false, allowedHostPattern: '', batchSize: 75, queryChunk: 150, contactObject: 'Contact', personIdField: 'pse__Salesforce_User__r.EE_ID__c', firstNameField: 'FirstName', lastNameField: 'LastName', emailField: 'Email', currencyField: 'CurrencyIsoCode', titleField: 'pse__Resource_Role__c', activeField: 'pse__Is_Resource_Active__c', inactiveField: 'Inactive__c', numberFormat: '###,###.00', defaultMosaic: 'Primary', statusActive: 'Active', statusInactive: 'Deleted', vatLocationCurrency: 'GBP', vatLocation: 'GB', maxUsernameLength: '50', maxTitleLength: '255', inactiveWithoutPrior: 'PATCH', entityRoleName: 'Part Of', entityTypeSubsidiary: 'SUBSIDIARY', entityTypeCost: 'COST', entityTypePractice: 'PRACTICE', subsidiaryByCurrency: 'USD=2,GBP=6', practiceCodeField: 'pse__Practice__r.NetSuite_Class_ID__c', costCodeField: '' }]" doc:name="personCfg (test double of personSync.*)" />
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Certinia contacts fail">
+				<munit-tools:then-return>
+					<munit-tools:error typeId="SALESFORCE:CONNECTIVITY" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="runReq" value="#[{ dryRun: true, mode: 'ALL', trigger: 'MANUAL' }]" doc:name="runReq" />
+			<set-variable variableName="feedCfg" value="#[{ personsEnabled: true, approverIdField: 'Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c', approverNameField: '', filterTerms1Enabled: false, assignmentRelationship: '' }]" doc:name="feedCfg" />
+			<set-variable variableName="decisions" value="#[[{ outcome: 'PENDING', recordId: 'a0Y000000000001AAA' }]]" doc:name="decisions" />
+			<set-variable variableName="feedRecords" value="#[[{ Id: 'a0Y000000000001AAA', Expense_reports_approver__r: { pse__Salesforce_User__r: { EE_ID__c: '009103' } } }]]" doc:name="feedRecords" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="prc-project-feed-people-subflow" doc:name="People step" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.personReport.error.code]" is="#[MunitTools::equalTo('SALESFORCE:CONNECTIVITY')]" doc:name="error reported" />
+			<munit-tools:verify-call processor="http:request" times="0" doc:name="Emburse never called" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PP-FLOW-04-step-off-by-configuration-does-nothing" doc:name="PP-FLOW-04 disabled">
+		<munit:behavior>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="runReq" value="#[{ dryRun: true, mode: 'ALL', trigger: 'MANUAL' }]" doc:name="runReq" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="prc-project-feed-people-subflow" doc:name="People step" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.personReport]" is="#[MunitTools::nullValue()]" doc:name="no person report (local properties: personSync.enabled=false)" />
+			<munit-tools:verify-call processor="salesforce:query" times="0" doc:name="Certinia not queried" />
+		</munit:validation>
+	</munit:test>
+</mule>
+<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, new file, 2026-12-11) -->

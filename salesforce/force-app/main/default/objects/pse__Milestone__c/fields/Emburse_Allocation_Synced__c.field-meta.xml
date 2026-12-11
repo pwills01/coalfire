@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Emburse_Allocation_Synced__c</fullName>
+    <label>Emburse Allocation Synced</label>
+    <description>Checked when the Milestone allocation is in Emburse: sync status is Synced or Closed in Emburse. Use it as a list view or report filter. CRTN-265/246.</description>
+    <inlineHelpText>Checked when this Milestone is synced to Emburse.</inlineHelpText>
+    <type>Checkbox</type>
+    <formula><![CDATA[ISPICKVAL(Emburse_Allocation_Sync_Status__c, "Synced") || ISPICKVAL(Emburse_Allocation_Sync_Status__c, "Closed in Emburse")]]></formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+</CustomField>

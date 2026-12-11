@@ -9,7 +9,7 @@
 	<!-- =====================================================================
 	     DataWeave module tests for the Certinia -> Emburse project feed (CRTN-265/246).
 	     Synthetic data only (no real names, ids or amounts). Catalog IDs: PF-REQ, PF-SQL, PF-MAP, PF-LC, PF-OUT.
-	     The configuration in each test is a test double of the feed.* properties.
+	     The configuration in each test is a test double of the allocationSync.* properties.
 	     ===================================================================== -->
 	<munit:config name="project-feed-modules-test-suite.xml" />
 
@@ -92,7 +92,7 @@ var rec = {
 {
 	all: AllocationMap::soql(cfg, { mode: "ALL", projectIds: [], milestoneIds: [] }),
 	byId: AllocationMap::soql(cfg, { mode: "BY_ID", projectIds: ["a0X000000000001AAA"], milestoneIds: ["a0Y000000000002AAA"] }),
-	ms: AllocationMap::soql(cfg update { case .granularity -> "MILESTONE" case .allocationNumberField -> "Emburse_Allocation_ID__c" }, { mode: "BY_ID", projectIds: [], milestoneIds: ["a0Y000000000002AAA"] }),
+	ms: AllocationMap::soql(cfg update { case .granularity -> "MILESTONE" case .allocationNumberField -> "External_Allocation_ID__c" }, { mode: "BY_ID", projectIds: [], milestoneIds: ["a0Y000000000002AAA"] }),
 	badField: AllocationMap::soql(cfg update { case .udf2Field -> "Bad Field; DROP" }, { mode: "ALL", projectIds: [], milestoneIds: [] }),
 	badGran: AllocationMap::soql(cfg update { case .granularity -> "X" }, { mode: "ALL", projectIds: [], milestoneIds: [] })
 }]]>
@@ -170,6 +170,65 @@ do {
 			<munit-tools:assert-that expression="#[payload.closedNoDate.closedDate]" is="#[MunitTools::equalTo(&quot;2026-12-02T10:00:00Z&quot;)]" doc:name="closedDate falls back to the run time" />
 		</munit:validation>
 	</munit:test>
+
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (milestone-level sources, 2026-12-07) -->
+	<munit:test name="PF-MAP-02-milestone-allocation-view-and-field-fallback" doc:name="PF-MAP-02 milestone view">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "MILESTONE", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "External_Allocation_ID__c", clientNumberField: "External_Client_Number__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "pse__End_Date__c", udf1Field: "", udf2Field: "NS_Cost_Center_ID__c",
+	milestoneCloseDateField: "pse__Actual_Date__c", milestoneUdf1Field: "NetSuite_Practice_ID__c", milestoneUdf2Field: "NetSuite_Cost_Center_ID__c", closedDateTimeSuffix: "T00:00:00Z",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "pse__Send_to_Third_Party_Expenses_Application__c", useSendFlag: true,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: false, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: ""
+}
+var runNow = |2026-12-02T10:00:00Z|
+var project = {
+	Name: "Synthetic Project", CurrencyIsoCode: "USD", pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Send_to_Third_Party_Expenses_Application__c: true, pse__Account__r: { Name: "Synthetic Client" }, External_Client_Number__c: "4140",
+	NS_Cost_Center_ID__c: "57", pse__End_Date__c: "2026-12-31"
+}
+var mrec = {
+	Id: "a0Y000000000002AAA", External_Allocation_ID__c: "91924_1", Name: "Synthetic Milestone", pse__Status__c: "Planned", pse__Closed_for_Expense_Entry__c: false,
+	NetSuite_Practice_ID__c: "179", NetSuite_Cost_Center_ID__c: "", pse__Actual_Date__c: "2026-11-25", pse__Project__r: project
+}
+---
+{
+	a: AllocationMap::toAllocation(mrec, cfg, false, runNow),
+	closed: AllocationMap::toAllocation(mrec, cfg, true, runNow),
+	closedFallback: AllocationMap::toAllocation(mrec update { case .pse__Actual_Date__c -> null }, cfg, true, runNow),
+	closedOffset: AllocationMap::toAllocation(mrec, cfg update { case .closedDateTimeSuffix -> "T00:00:00-05:00" case .closedDateFormat -> "yyyy-MM-dd'T'HH:mm:ssXXX" }, true, runNow),
+	soql: AllocationMap::soql(cfg, { mode: "ALL", projectIds: [], milestoneIds: [] })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.a.allocationNumber]" is="#[MunitTools::equalTo(&quot;91924_1&quot;)]" doc:name="allocationNumber = milestone key" />
+			<munit-tools:assert-that expression="#[payload.a.clientNumber]" is="#[MunitTools::equalTo(&quot;4140&quot;)]" doc:name="clientNumber read through the project lookup" />
+			<munit-tools:assert-that expression="#[payload.a.allocationName]" is="#[MunitTools::equalTo(&quot;Synthetic Project - Synthetic Milestone&quot;)]" doc:name="project - milestone name" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.a.udas)]" is="#[MunitTools::equalTo(2)]" doc:name="UDF1 and UDF2 present" />
+			<munit-tools:assert-that expression="#[payload.a.udas[0].value]" is="#[MunitTools::equalTo(&quot;179&quot;)]" doc:name="UDF1 from the Milestone" />
+			<munit-tools:assert-that expression="#[payload.a.udas[1].value]" is="#[MunitTools::equalTo(&quot;57&quot;)]" doc:name="UDF2 blank on the Milestone: project fallback" />
+			<munit-tools:assert-that expression="#[payload.closed.closedDate]" is="#[MunitTools::equalTo(&quot;2026-11-25T00:00:00Z&quot;)]" doc:name="closedDate from the Milestone Actual Date" />
+			<munit-tools:assert-that expression="#[payload.closedFallback.closedDate]" is="#[MunitTools::equalTo(&quot;2026-12-31T00:00:00Z&quot;)]" doc:name="closedDate falls back to the project End Date" />
+			<munit-tools:assert-that expression="#[payload.closedOffset.closedDate]" is="#[MunitTools::equalTo(&quot;2026-11-25T00:00:00-05:00&quot;)]" doc:name="closedDateTimeSuffix sets the time and offset" />
+			<munit-tools:assert-that expression="#[payload.soql.soql]" is="#[MunitTools::containsString(&quot;pse__Actual_Date__c&quot;)]" doc:name="Milestone close date is selected" />
+			<munit-tools:assert-that expression="#[payload.soql.soql]" is="#[MunitTools::containsString(&quot;pse__Project__r.External_Client_Number__c&quot;)]" doc:name="client number selected through the project" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (milestone-level sources, 2026-12-07) -->
 
 	<munit:test name="PF-LC-01-close-reasons" doc:name="PF-LC-01 close reasons">
 		<munit:execution>
@@ -251,9 +310,9 @@ var rec = {
 }
 ---
 do {
-	var m = cfg update { case .granularity -> "MILESTONE" case .allocationNumberField -> "Emburse_Allocation_ID__c" }
+	var m = cfg update { case .granularity -> "MILESTONE" case .allocationNumberField -> "External_Allocation_ID__c" }
 	var mrec = {
-		Id: "a0Y000000000002AAA", Emburse_Allocation_ID__c: "91924_1", Name: "Synthetic Milestone", pse__Status__c: "Planned",
+		Id: "a0Y000000000002AAA", External_Allocation_ID__c: "91924_1", Name: "Synthetic Milestone", pse__Status__c: "Planned",
 		pse__Closed_for_Expense_Entry__c: false, pse__Project__r: rec
 	}
 	---
@@ -444,6 +503,49 @@ do {
 			<munit-tools:assert-that expression="#[payload.rep.exceptionsTotal]" is="#[MunitTools::equalTo(2)]" doc:name="held plus failed are exceptions" />
 			<munit-tools:assert-that expression="#[payload.rep.writeActive]" is="#[MunitTools::equalTo(true)]" doc:name="writeActive echoed" />
 			<munit-tools:assert-that expression="#[sizeOf(payload.remember)]" is="#[MunitTools::equalTo(1)]" doc:name="only the SENT one is remembered" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PF-OUT-02-report-lists-every-outcome-with-record-id-and-honours-the-cap" doc:name="PF-OUT-02 report outcomes list and cap">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationOutcomes
+output application/java
+var cfg = { granularity: "MILESTONE" }
+var req = { dryRun: false, mode: "ALL", trigger: "SCHEDULED" }
+var outs = [
+	{ key: "91924_4140", recordId: "a0Y000000000001AAA", outcome: "SENT", reason: null, hash: "h1" },
+	{ key: "91925_4140", recordId: "a0Y000000000002AAA", outcome: "UNCHANGED", reason: null, hash: "h2" },
+	{ key: "91926_4140", recordId: "a0Y000000000003AAA", outcome: "SKIPPED", reason: "NOT_OPEN_NOT_SENT" },
+	{ key: "91927_4140", recordId: "a0Y000000000004AAA", outcome: "HELD", reason: "CLIENT_MISSING" },
+	{ key: "91928_4140", recordId: "a0Y000000000005AAA", outcome: "FAILED", reason: "Invalid entity1 specified." }
+]
+---
+{
+	full: AllocationOutcomes::runState("r1", "COMPLETED_WITH_ERRORS", req, cfg, true, "s", "f", outs, null),
+	capped: AllocationOutcomes::runState("r2", "COMPLETED_WITH_ERRORS", req, cfg, true, "s", "f", outs, null, 2),
+	empty: AllocationOutcomes::runState("r3", "COMPLETED", req, cfg, true, "s", "f", [], null)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.full.outcomesTotal]" is="#[MunitTools::equalTo(5)]" doc:name="outcomesTotal counts every record" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.full.outcomes)]" is="#[MunitTools::equalTo(5)]" doc:name="all five listed under the default cap" />
+			<munit-tools:assert-that expression="#[payload.full.outcomes map $.outcome]" is="#[MunitTools::equalTo(['SENT', 'UNCHANGED', 'SKIPPED', 'HELD', 'FAILED'])]" doc:name="success, unchanged and skipped records are listed too" />
+			<munit-tools:assert-that expression="#[payload.full.outcomes[1].recordId]" is="#[MunitTools::equalTo(&quot;a0Y000000000002AAA&quot;)]" doc:name="recordId carried" />
+			<munit-tools:assert-that expression="#[payload.full.outcomes[4].reason]" is="#[MunitTools::equalTo(&quot;Invalid entity1 specified.&quot;)]" doc:name="reason carried" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.full.outcomes[0] pluck $$)]" is="#[MunitTools::equalTo(4)]" doc:name="only key, recordId, outcome, reason (no hash)" />
+			<munit-tools:assert-that expression="#[payload.full.exceptionsTotal]" is="#[MunitTools::equalTo(2)]" doc:name="exceptions unchanged: held plus failed" />
+			<munit-tools:assert-that expression="#[payload.full.exceptions map $.outcome]" is="#[MunitTools::equalTo(['HELD', 'FAILED'])]" doc:name="exceptions list unchanged" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.capped.outcomes)]" is="#[MunitTools::equalTo(2)]" doc:name="cap limits the list" />
+			<munit-tools:assert-that expression="#[payload.capped.outcomesTotal]" is="#[MunitTools::equalTo(5)]" doc:name="outcomesTotal stays uncapped" />
+			<munit-tools:assert-that expression="#[payload.empty.outcomesTotal]" is="#[MunitTools::equalTo(0)]" doc:name="empty run: total 0" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.empty.outcomes)]" is="#[MunitTools::equalTo(0)]" doc:name="empty run: no outcomes" />
 		</munit:validation>
 	</munit:test>
 </mule> <!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->

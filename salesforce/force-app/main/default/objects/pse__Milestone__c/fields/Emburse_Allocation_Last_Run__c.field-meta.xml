@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Emburse_Allocation_Last_Run__c</fullName>
+    <label>Emburse Allocation Last Run</label>
+    <description>The project sync run that last changed the sync status of this Milestone. Cleared when the run is purged. CRTN-265/246.</description>
+    <inlineHelpText>The run that last updated this Milestone.</inlineHelpText>
+    <type>Lookup</type>
+    <referenceTo>Emburse_Project_Sync_Run__c</referenceTo>
+    <relationshipName>Emburse_Allocation_Milestones</relationshipName>
+    <relationshipLabel>Emburse Allocation Milestones</relationshipLabel>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <required>false</required>
+</CustomField>
