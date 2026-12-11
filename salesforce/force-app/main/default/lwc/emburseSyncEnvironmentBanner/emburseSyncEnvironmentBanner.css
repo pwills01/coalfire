@@ -2,9 +2,19 @@
     display: block;
 }
 
-/* Sits above the tabs with space around it and a divider underneath (SLDS styling hooks with fallbacks). */
+/*
+ * The badge sits at the right end of the tab row (Expenses Import / Allocation Sync), not above it, and there is no
+ * divider. The banner takes no height in the page flow: the badge is placed over the row of the tabs below it.
+ * If the page header or the tab row changes height, adjust --emburse-env-badge-top.
+ */
 .banner {
-    margin-bottom: var(--slds-g-spacing-3, 0.75rem);
-    padding: var(--slds-g-spacing-2, 0.5rem) var(--slds-g-spacing-4, 1rem) var(--slds-g-spacing-3, 0.75rem);
-    border-bottom: var(--slds-g-sizing-border-1, 1px) solid var(--slds-g-color-border-base-1, #c9c9c9);
+    position: relative;
+    height: 0;
+    z-index: 2;
+}
+
+.banner lightning-badge {
+    position: absolute;
+    top: var(--emburse-env-badge-top, 1.6rem);
+    right: var(--slds-g-spacing-6, 1.5rem);
 }

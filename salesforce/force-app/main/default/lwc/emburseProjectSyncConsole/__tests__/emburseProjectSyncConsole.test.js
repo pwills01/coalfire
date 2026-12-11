@@ -60,6 +60,7 @@ const ROW_1 = { milestoneId: 'm1', name: 'Alpha Revenue Milestone', customerName
 // The Apex controller no longer blocks rows; the helpers still honour canSync=false, which this row exercises.
 const ROW_2 = { milestoneId: 'm2', name: 'Beta Revenue Milestone', customerName: 'Customer A', milestoneStatus: 'Open', closedForExpense: false, syncStatus: 'Not Synced', canSync: false, blockReason: 'Blocked for the test' };
 const ROW_3 = { milestoneId: 'm3', name: 'Gamma Revenue Milestone', customerName: 'Customer B', milestoneStatus: 'Open', closedForExpense: false, syncStatus: 'Failed', syncMessage: 'Emburse said no', canSync: true };
+const ROW_4 = { milestoneId: 'm4', name: 'Delta Revenue Milestone', customerName: 'Customer B', milestoneStatus: 'Open', closedForExpense: false, syncStatus: 'Not Synced', canSync: true };
 const PAGE = { rows: [ROW_1, ROW_2, ROW_3], total: 3, pageNumber: 1, pageSize: 50 };
 
 const QUEUED_RUN = { recordId: 'a02000000000001AAA', name: 'EPSR-00001', status: 'QUEUED', dryRun: false, triggerType: 'MANUAL', isTerminal: false, retryableCount: 0 };
@@ -174,20 +175,14 @@ describe('c-emburse-project-sync-console', () => {
         expect(element.shadowRoot.querySelector('lightning-tabset')).toBeNull();
     });
 
-    it('shows the three tabs and the daily job information', async () => {
+    it('shows the three tabs and no note about the daily job', async () => {
         const element = await mountReady();
 
         ['select', 'status', 'history'].forEach((value) => expect(findTab(element, value)).toBeDefined());
-        expect(byId(element, 'daily-job').textContent).toContain('Every day at 5:00 AM ET');
+        expect(byId(element, 'daily-job')).toBeNull();
         // The daily job is backend only: nothing in the console schedules it.
         expect(findTab(element, 'admin')).toBeUndefined();
         expect(element.shadowRoot.querySelectorAll('lightning-tab')).toHaveLength(3);
-    });
-
-    it('says the daily job is not scheduled when there is none', async () => {
-        const element = await mountReady({ ...SETTINGS, jobScheduled: false });
-
-        expect(byId(element, 'daily-job').textContent).toContain('not scheduled');
     });
 
     // ------------------------------------------------------------ milestone list and selection
@@ -216,7 +211,7 @@ describe('c-emburse-project-sync-console', () => {
         setChecked(element, 'm1', true);
         await flushPromises();
 
-        expect(byId(element, 'selection-count').textContent).toContain('1 of 200 selected');
+        expect(byId(element, 'selection-count').textContent).toContain('1 selected');
         expect(byId(element, 'sync-selected').disabled).toBe(false);
         expect(byId(element, 'clear-selection').disabled).toBe(false);
     });
@@ -227,7 +222,7 @@ describe('c-emburse-project-sync-console', () => {
         setChecked(element, 'select-page', true);
         await flushPromises();
 
-        expect(byId(element, 'selection-count').textContent).toContain('2 of 200 selected');
+        expect(byId(element, 'selection-count').textContent).toContain('2 selected');
         expect(byId(element, 'm1').checked).toBe(true);
         expect(byId(element, 'm2').checked).toBe(false);
         expect(byId(element, 'm3').checked).toBe(true);
@@ -239,7 +234,7 @@ describe('c-emburse-project-sync-console', () => {
         setChecked(element, 'select-page', true);
         await flushPromises();
 
-        expect(byId(element, 'selection-count').textContent).toContain('1 of 1 selected');
+        expect(byId(element, 'selection-count').textContent).toContain('1 selected');
         expect(byId(element, 'selection-note').textContent).toContain('at most 1');
     });
 
@@ -251,33 +246,63 @@ describe('c-emburse-project-sync-console', () => {
         byId(element, 'clear-selection').click();
         await flushPromises();
 
-        expect(byId(element, 'selection-count').textContent).toContain('0 of 200 selected');
+        expect(byId(element, 'selection-count').textContent).toContain('0 selected');
         expect(byId(element, 'sync-selected').disabled).toBe(true);
     });
 
-    it('pages through the list and disables Previous on the first page', async () => {
+    // ------------------------------------------------------------ infinite scroll
+    function scrollToEnd(element) {
+        const scroller = byId(element, 'milestone-scroll');
+        Object.defineProperty(scroller, 'scrollHeight', { value: 1000, configurable: true });
+        Object.defineProperty(scroller, 'clientHeight', { value: 400, configurable: true });
+        Object.defineProperty(scroller, 'scrollTop', { value: 590, configurable: true, writable: true });
+        scroller.dispatchEvent(new CustomEvent('scroll'));
+    }
+
+    it('has no Previous and Next buttons', async () => {
         const element = await mountReady(SETTINGS, { ...PAGE, total: 120 });
 
-        expect(byId(element, 'page-text').textContent).toBe('Page 1 of 3');
-        expect(byId(element, 'previous-page').disabled).toBe(true);
-        expect(byId(element, 'next-page').disabled).toBe(false);
+        expect(byId(element, 'previous-page')).toBeNull();
+        expect(byId(element, 'next-page')).toBeNull();
+        expect(byId(element, 'page-text')).toBeNull();
+    });
 
-        byId(element, 'next-page').click();
+    it('loads the next page when the list is scrolled to its end and keeps the rows already shown', async () => {
+        const element = await mountReady(SETTINGS, { ...PAGE, total: 4 });
+
+        scrollToEnd(element);
+        await flushPromises();
+        if (typeof getMilestones.getLastConfig === 'function') {
+            expect(getMilestones.getLastConfig().pageNumber).toBe(2);
+        }
+        getMilestones.emit({ rows: [ROW_4], total: 4, pageNumber: 2, pageSize: 50 });
         await flushPromises();
 
-        expect(byId(element, 'page-text').textContent).toBe('Page 2 of 3');
-        expect(byId(element, 'previous-page').disabled).toBe(false);
+        expect(byId(element, 'm1')).not.toBeNull();
+        expect(byId(element, 'm4')).not.toBeNull();
+        expect(byId(element, 'loading-more')).toBeNull();
+    });
+
+    it('does not load another page when every milestone is already shown', async () => {
+        const element = await mountReady();
+
+        scrollToEnd(element);
+        await flushPromises();
+
+        if (typeof getMilestones.getLastConfig === 'function') {
+            expect(getMilestones.getLastConfig().pageNumber).toBe(1);
+        }
+        expect(byId(element, 'loading-more')).toBeNull();
     });
 
     it('sends the filters to the milestone query and goes back to page 1', async () => {
         const element = await mountReady(SETTINGS, { ...PAGE, total: 120 });
-        byId(element, 'next-page').click();
+        scrollToEnd(element);
         await flushPromises();
 
         byId(element, 'sync-filter').dispatchEvent(new CustomEvent('change', { detail: { value: 'FAILED' } }));
         await flushPromises();
 
-        expect(byId(element, 'page-text').textContent).toBe('Page 1 of 3');
         if (typeof getMilestones.getLastConfig === 'function') {
             expect(getMilestones.getLastConfig().syncFilter).toBe('FAILED');
             expect(getMilestones.getLastConfig().pageNumber).toBe(1);

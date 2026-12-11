@@ -27,6 +27,7 @@ import {
     describeRun,
     durationText,
     isTerminalStatus,
+    mergeRows,
     reduceError,
     retryableMilestoneIds,
     runBadgeClass,
@@ -36,6 +37,8 @@ import {
 const POLL_INTERVAL_MS = 15000;
 const HISTORY_SIZE = 20;
 // Default record type of an object without record types; the Milestone has only the Master record type.
+/** Distance from the end of the list (pixels) at which the next page is loaded. */
+const SCROLL_THRESHOLD_PX = 80;
 const MASTER_RECORD_TYPE_ID = '012000000000000AAA';
 const ALL = 'ALL';
 const DATE_TIME_ATTRIBUTES = { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' };
@@ -73,7 +76,8 @@ const HISTORY_COLUMNS = [
 /**
  * Allocation Sync tab of the Emburse Sync Console (Certinia revenue milestones to Emburse allocations, CRTN-265/246).
  * Select milestones and sync them, follow the run on the Status tab, retry what failed from Status or History.
- * The daily job is backend only: this component shows when it runs and never schedules anything.
+ * The daily job is backend only (EmburseProjectSyncScheduler); this component neither schedules it nor mentions it.
+ * The milestone list is one scrolling list: the next page is loaded and appended when the user scrolls near the end.
  * Operators need the custom permission Emburse_Project_Sync_Run (or the admin one); Apex checks the same permissions.
  */
 export default class EmburseProjectSyncConsole extends NavigationMixin(LightningElement) {
@@ -96,6 +100,8 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
     selectedIds = [];
     selectionNote = '';
     page;
+    loadedRows = [];
+    loadingMore = false;
     listError;
     statusOptions = [{ label: 'All statuses', value: ALL }];
 
@@ -107,6 +113,8 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
     history = [];
 
     _wiredPage;
+    _capped = false;
+    _refreshAfterReset = false;
     _pollTimer;
     _openedRunId;
 
@@ -139,10 +147,24 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
     wiredMilestones(result) {
         this._wiredPage = result;
         if (result.data) {
-            this.page = result.data;
+            const data = result.data;
+            this.page = data;
             this.listError = undefined;
+            // Infinite scroll: page 1 replaces the list, every later page is appended (a row is never shown twice).
+            this.loadedRows = !data.pageNumber || data.pageNumber <= 1 ? [...(data.rows || [])] : mergeRows(this.loadedRows, data.rows);
+            if (data.pageNumber && data.pageNumber < this.pageNumber) {
+                // Apex clamps the page to its offset limit: there is nothing more to load.
+                this._capped = true;
+            }
+            this.loadingMore = false;
+            if (this._refreshAfterReset && (!data.pageNumber || data.pageNumber <= 1)) {
+                this._refreshAfterReset = false;
+                refreshApex(this._wiredPage);
+            }
         } else if (result.error) {
             this.page = undefined;
+            this.loadedRows = [];
+            this.loadingMore = false;
             this.listError = reduceError(result.error);
         }
     }
@@ -198,25 +220,12 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         return 'Only revenue milestones are synced. For each milestone the sync first checks that the approver and the people on its assignments exist in Emburse, with their entities (subsidiary, cost center, practice). A missing person or entity is created first, and then the allocation is sent.';
     }
 
-    get dailyJobText() {
-        if (!this.settings) {
-            return '';
-        }
-        if (!this.settings.jobScheduled) {
-            return 'The daily sync is not scheduled. It is switched on in the backend by an administrator.';
-        }
-        const next = this.settings.nextFireTime
-            ? ` Next run: ${new Intl.DateTimeFormat('en-US', DATE_TIME_ATTRIBUTES).format(new Date(this.settings.nextFireTime))}.`
-            : '';
-        return `Daily sync: ${this.settings.scheduleText || 'scheduled'}.${next}`;
-    }
-
     get hasActiveRun() {
         return !!(this.settings && this.settings.activeRunRecordId);
     }
 
     get rows() {
-        return buildMilestoneRows(this.page ? this.page.rows : [], this.selectedIds);
+        return buildMilestoneRows(this.loadedRows, this.selectedIds);
     }
 
     get hasRows() {
@@ -231,20 +240,9 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         return this.page ? `${this.page.total} milestones` : '';
     }
 
-    get totalPages() {
-        return this.page && this.page.total > 0 ? Math.ceil(this.page.total / PAGE_SIZE) : 1;
-    }
-
-    get pageText() {
-        return `Page ${this.pageNumber} of ${this.totalPages}`;
-    }
-
-    get previousDisabled() {
-        return this.pageNumber <= 1;
-    }
-
-    get nextDisabled() {
-        return this.pageNumber >= this.totalPages;
+    /** True while more milestones can be loaded by scrolling. */
+    get hasMore() {
+        return !this._capped && !!this.page && this.loadedRows.length < this.page.total;
     }
 
     get selectedCount() {
@@ -252,7 +250,7 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
     }
 
     get selectionText() {
-        return `${this.selectedCount} of ${this.maxMilestones} selected`;
+        return `${this.selectedCount} selected`;
     }
 
     get syncDisabled() {
@@ -412,6 +410,12 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
     }
 
     refreshMilestones() {
+        // The list is one scrolling list of several pages: reload it from the first page so no stale page stays.
+        if (this.pageNumber !== 1) {
+            this._refreshAfterReset = true;
+            this.resetList();
+            return undefined;
+        }
         if (this._wiredPage) {
             return refreshApex(this._wiredPage);
         }
@@ -471,28 +475,35 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         const term = (this.searchText || '').trim();
         if (term !== this.appliedSearch) {
             this.appliedSearch = term;
-            this.pageNumber = 1;
+            this.resetList();
         }
     }
 
     handleStatusFilterChange(event) {
         this.statusFilter = event.detail.value;
-        this.pageNumber = 1;
+        this.resetList();
     }
 
     handleSyncFilterChange(event) {
         this.syncFilter = event.detail.value;
+        this.resetList();
+    }
+
+    /** Back to the first page of the list (a new search, filter or reload). */
+    resetList() {
         this.pageNumber = 1;
+        this._capped = false;
+        this.loadingMore = false;
     }
 
-    handlePrevious() {
-        if (this.pageNumber > 1) {
-            this.pageNumber -= 1;
+    /** Loads the next page when the list is scrolled near its end. */
+    handleListScroll(event) {
+        const list = event.target;
+        if (!this.hasMore || this.loadingMore || !list) {
+            return;
         }
-    }
-
-    handleNext() {
-        if (this.pageNumber < this.totalPages) {
+        if (list.scrollTop + list.clientHeight >= list.scrollHeight - SCROLL_THRESHOLD_PX) {
+            this.loadingMore = true;
             this.pageNumber += 1;
         }
     }

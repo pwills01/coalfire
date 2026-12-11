@@ -298,3 +298,15 @@ export function buildItemRows(items) {
     }));
 }
 // end - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync
+
+/**
+ * Appends the rows of a newly loaded page to the rows already shown; a milestone that is already shown is not added again.
+ * @param {object[]} current rows shown now
+ * @param {object[]} incoming rows of the page just loaded
+ * @returns {object[]} the combined list
+ */
+export function mergeRows(current, incoming) {
+    const shown = new Set((current || []).map((row) => row.milestoneId));
+    const added = (incoming || []).filter((row) => !shown.has(row.milestoneId));
+    return [...(current || []), ...added];
+}

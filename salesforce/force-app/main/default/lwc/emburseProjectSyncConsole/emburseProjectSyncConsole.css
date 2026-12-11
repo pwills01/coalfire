@@ -12,6 +12,15 @@
 
 .table-scroll {
     overflow-x: auto;
+    overflow-y: auto;
+    max-height: 32rem;
+}
+
+/* The header stays visible while the milestones scroll. */
+.table-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
 }
 
 .check-col {

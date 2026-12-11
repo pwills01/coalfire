@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
-    <!-- CRTN-265/246 default record. Enabled is false until the developer enables the daily sync.
-         Default_Dry_Run is false (2026-12-11, developer decision): the console starts real syncs and has no dry-run option. The first gate is still
-         Mule allocationSync.writeEnabled, which stays false until the first Emburse write is approved, so nothing reaches Emburse before that.
+    <!-- CRTN-265/246 default record (dev phase, 2026-12-12).
+         Enabled is true: the daily sync runs once an administrator schedules the job (EmburseProjectSyncScheduler.schedule); 10:00 America/New_York.
+         Default_Dry_Run is true (developer decision 2026-12-12): every sync (console, quick action, daily job, event sync) is a check only until it is set to false.
+         Mule allocationSync.dryRun and writeEnabled are the second and third gates, so nothing reaches Emburse before the first write is approved.
          Event_Sync_Enabled is false: Salesforce changes do not start syncs until the developer turns it on (see SDD 10.1).
-         Set Default_Dry_Run to true to make every sync (console, quick action, daily job, event sync) a check only again.
-         Start 05:00 America/New_York is the working default of FQ-08 (before the 10:00 expense import).
          Notify_Email__c is left blank on purpose (no real address in source control). -->
     <label>Default</label>
     <protected>false</protected>
@@ -23,7 +22,7 @@
     </values>
     <values>
         <field>Enabled__c</field>
-        <value xsi:type="xsd:boolean">false</value>
+        <value xsi:type="xsd:boolean">true</value>
     </values>
     <values>
         <field>Event_Sync_Enabled__c</field>
@@ -55,7 +54,7 @@
     </values>
     <values>
         <field>Start_Hour__c</field>
-        <value xsi:type="xsd:double">5.0</value>
+        <value xsi:type="xsd:double">10.0</value>
     </values>
     <values>
         <field>Start_Minute__c</field>

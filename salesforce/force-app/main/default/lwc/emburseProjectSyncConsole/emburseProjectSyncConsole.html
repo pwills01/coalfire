@@ -18,8 +18,6 @@
                     <!-- Select and sync -->
                     <lightning-tab label="Select and sync" value="select" onactive={handleTabActive}>
                         <div class="tab-body">
-                            <p class="slds-text-color_weak slds-var-m-bottom_small" data-id="daily-job">{dailyJobText}</p>
-
                             <p class="slds-var-m-bottom_small" data-id="process-text">{processText}</p>
 
                             <template lwc:if={hasActiveRun}>
@@ -108,14 +106,14 @@
                                 <lightning-spinner alternative-text="Loading milestones" size="small"></lightning-spinner>
                             </template>
                             <template lwc:elseif={hasRows}>
-                                <div class="table-scroll">
+                                <div class="table-scroll" data-id="milestone-scroll" onscroll={handleListScroll}>
                                     <table class="slds-table slds-table_bordered slds-table_cell-buffer" data-id="milestone-table">
                                         <thead>
                                             <tr class="slds-line-height_reset">
                                                 <th scope="col" class="check-col">
                                                     <lightning-input
                                                         type="checkbox"
-                                                        label="Select all milestones on this page"
+                                                        label="Select all loaded milestones"
                                                         variant="label-hidden"
                                                         checked={pageAllChecked}
                                                         disabled={pageAllDisabled}
@@ -169,26 +167,9 @@
                                         </tbody>
                                     </table>
                                 </div>
-                                <div class="slds-grid slds-grid_align-center slds-grid_vertical-align-center slds-var-m-top_small">
-                                    <lightning-button
-                                        variant="neutral"
-                                        label="Previous"
-                                        icon-name="utility:chevronleft"
-                                        data-id="previous-page"
-                                        disabled={previousDisabled}
-                                        onclick={handlePrevious}
-                                    ></lightning-button>
-                                    <span class="slds-var-m-horizontal_small" data-id="page-text">{pageText}</span>
-                                    <lightning-button
-                                        variant="neutral"
-                                        label="Next"
-                                        icon-name="utility:chevronright"
-                                        icon-position="right"
-                                        data-id="next-page"
-                                        disabled={nextDisabled}
-                                        onclick={handleNext}
-                                    ></lightning-button>
-                                </div>
+                                <template lwc:if={loadingMore}>
+                                    <p class="slds-text-align_center slds-text-color_weak slds-var-m-top_small" role="status" data-id="loading-more">Loading more milestones...</p>
+                                </template>
                             </template>
                             <template lwc:else>
                                 <p class="slds-text-color_weak" data-id="no-milestones">No revenue milestones match the filters.</p>

@@ -2,6 +2,7 @@
 // start - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync (new file)
 import {
     applySelection,
+    mergeRows,
     buildItemRows,
     buildMilestoneRows,
     countTiles,
@@ -91,6 +92,19 @@ describe('countTiles and describeRun', () => {
         expect(done).toContain('5 milestones received');
         expect(done).toContain('3 processed');
         expect(done).toContain('2 need attention');
+    });
+});
+
+describe('mergeRows', () => {
+    it('appends the rows of the next page and skips the ones already shown', () => {
+        const merged = mergeRows([{ milestoneId: 'a' }, { milestoneId: 'b' }], [{ milestoneId: 'b' }, { milestoneId: 'c' }]);
+
+        expect(merged.map((row) => row.milestoneId)).toEqual(['a', 'b', 'c']);
+    });
+
+    it('handles empty input', () => {
+        expect(mergeRows(undefined, [{ milestoneId: 'a' }])).toHaveLength(1);
+        expect(mergeRows([{ milestoneId: 'a' }], undefined)).toHaveLength(1);
     });
 });
 
