@@ -856,5 +856,142 @@ var state = ExpenseImport::runState("r1", "COMPLETED_WITH_ERRORS", false, 5, "t0
 		</munit:validation>
 	</munit:test>
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (PI-ERR, 2026-11-30) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register tests, 2026-12-04) -->
+	<munit:test name="PI-GAP-01-resource-and-project-gaps-in-the-run-report" doc:name="PI-GAP-01 gaps and cleared">
+		<munit:execution>
+			<ee:transform doc:name="Resolve and build the report">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { resourceKeyField: "Employee_ID__c", projectKeyField: "Legacy_Project_Id__c" }
+fun cand(k, res, proj, amount, pr) = { lineKey: k, resourceKey: res, resourceName: "Jane Doe", projectKey: proj, reportKey: "R", reportNumber: pr, record: { pse__Amount__c: amount, CurrencyIsoCode: "USD", pse__Expense_Date__c: "2026-11-01" } }
+var resources = [
+	{ Id: "r1", Employee_ID__c: "E1", pse__Is_Resource_Active__c: true },
+	{ Id: "r2", Employee_ID__c: "E2", pse__Is_Resource_Active__c: false }
+]
+var projects = [{ Id: "p1", Legacy_Project_Id__c: "P1", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false }]
+var r = ExpenseImport::resolveAll([cand("a", "E9", "P1", 10, "PR-A"), cand("b", "E9", "P1", 15.5, "PR-B"), cand("c", "E1", "P9", 5, "PR-A"), cand("d", "E1", "P1", 1, "PR-C"), cand("e", "E2", "P1", 2, "PR-D")], resources, projects, cfg)
+var state = ExpenseImport::runState("r1", "COMPLETED", true, 1, "t0", "t1", r.rejected, 1, [], null, null, [], r.cleared)
+var e9 = (state.gaps filter ($.gapKey == "RESOURCE_NOT_FOUND|E9"))[0]
+---
+{
+	total: state.gapsTotal,
+	types: state.gaps map $.gapKey,
+	e9Lines: e9.lines,
+	e9Amount: e9.amount == 25.5,
+	e9Reports: e9.reports,
+	e9Name: e9.name,
+	e9MixedCurrency: e9.mixedCurrency,
+	inactiveRefId: ((state.gaps filter ($.gapKey == "RESOURCE_INACTIVE|E2"))[0]).refId,
+	exceptions: sizeOf(state.exceptions),
+	exceptionHasGap: not isEmpty(state.exceptions filter ($.gap != null)),
+	clearedAllPresent: sizeOf(["RESOURCE_NOT_FOUND|E1", "RESOURCE_INACTIVE|E1", "PROJECT_NOT_FOUND|P1", "RESOURCE_NOT_FOUND|E2"] filter (state.cleared contains $)) == 4,
+	cleared: state.cleared
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.total]" is="#[MunitTools::equalTo(3)]" doc:name="three distinct gaps for five lines" />
+			<munit-tools:assert-that expression="#[payload.types]" is="#[MunitTools::equalTo(['PROJECT_NOT_FOUND|P9', 'RESOURCE_INACTIVE|E2', 'RESOURCE_NOT_FOUND|E9'])]" doc:name="gap keys sorted" />
+			<munit-tools:assert-that expression="#[payload.e9Lines]" is="#[MunitTools::equalTo(2)]" doc:name="two lines of E9" />
+			<munit-tools:assert-that expression="#[payload.e9Amount]" is="#[MunitTools::equalTo(true)]" doc:name="amount summed" />
+			<munit-tools:assert-that expression="#[payload.e9Reports]" is="#[MunitTools::equalTo(['PR-A', 'PR-B'])]" doc:name="reports distinct and sorted" />
+			<munit-tools:assert-that expression="#[payload.e9Name]" is="#[MunitTools::equalTo('Jane Doe')]" doc:name="name kept" />
+			<munit-tools:assert-that expression="#[payload.e9MixedCurrency]" is="#[MunitTools::equalTo(false)]" doc:name="one currency" />
+			<munit-tools:assert-that expression="#[payload.inactiveRefId]" is="#[MunitTools::equalTo('r2')]" doc:name="resource id on the inactive gap" />
+			<munit-tools:assert-that expression="#[payload.exceptions]" is="#[MunitTools::equalTo(4)]" doc:name="exceptions are per line" />
+			<munit-tools:assert-that expression="#[payload.exceptionHasGap]" is="#[MunitTools::equalTo(false)]" doc:name="gap entry not in exceptions" />
+			<munit-tools:assert-that expression="#[payload.clearedAllPresent]" is="#[MunitTools::equalTo(true)]" doc:name="lookups that worked" />
+			<munit-tools:assert-that expression="#[payload.cleared]" is="#[MunitTools::not(MunitTools::hasItem('RESOURCE_INACTIVE|E2'))]" doc:name="open gap not cleared" />
+			<munit-tools:assert-that expression="#[payload.cleared]" is="#[MunitTools::not(MunitTools::hasItem('RESOURCE_NOT_FOUND|E9'))]" doc:name="gap key never cleared" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PI-GAP-02-assignment-and-milestone-gaps" doc:name="PI-GAP-02 assignment and milestone gaps">
+		<munit:execution>
+			<ee:transform doc:name="Milestones then assignments">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { requireAssignment: true, milestoneLookupField: "Emburse_Milestone_ID__c" }
+fun line(k, rid, rkey, mk) = { lineKey: k, resourceId: rid, resourceKey: rkey, resourceName: "Jane Doe", projectId: "p1", projectKey: "P1", milestoneKey: mk, reportNumber: "PR1", record: { pse__Amount__c: 7, CurrencyIsoCode: "USD", pse__Expense_Date__c: "2026-11-01" } }
+var milestones = [{ Id: "m2", Emburse_Milestone_ID__c: "M2", pse__Project__c: "p1", pse__Closed_for_Expense_Entry__c: false }]
+var assignments = [{ pse__Resource__c: "r2", pse__Project__c: "p1", pse__Status__c: "Active", pse__Closed_for_Expense_Entry__c: false }]
+var m = ExpenseImport::resolveMilestones([line("a", "r1", "E1", "M1"), line("b", "r2", "E2", "M2")], milestones, cfg)
+var a = ExpenseImport::attachAssignments([line("b", "r2", "E2", null), line("c", "r3", "E3", null)], assignments, cfg)
+---
+{
+	milestoneGap: m.rejected[0].gap.gapType,
+	milestoneGapKey: m.rejected[0].gap.key,
+	milestoneCleared: m.cleared,
+	assignmentGap: a.rejected[0].gap.gapType,
+	assignmentGapKey: a.rejected[0].gap.key,
+	assignmentCleared: a.cleared
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.milestoneGap]" is="#[MunitTools::equalTo('MILESTONE_NOT_FOUND')]" doc:name="milestone gap" />
+			<munit-tools:assert-that expression="#[payload.milestoneGapKey]" is="#[MunitTools::equalTo('P1:M1')]" doc:name="milestone gap key project:milestone" />
+			<munit-tools:assert-that expression="#[payload.milestoneCleared]" is="#[MunitTools::equalTo(['MILESTONE_NOT_FOUND|P1:M2'])]" doc:name="found milestone cleared" />
+			<munit-tools:assert-that expression="#[payload.assignmentGap]" is="#[MunitTools::equalTo('ASSIGNMENT_REQUIRED_NOT_FOUND')]" doc:name="assignment gap" />
+			<munit-tools:assert-that expression="#[payload.assignmentGapKey]" is="#[MunitTools::equalTo('E3:P1')]" doc:name="assignment gap key resource:project" />
+			<munit-tools:assert-that expression="#[payload.assignmentCleared]" is="#[MunitTools::equalTo(['ASSIGNMENT_REQUIRED_NOT_FOUND|E2:P1'])]" doc:name="found assignment cleared" />
+		</munit:validation>
+	</munit:test>
+
+	<!-- start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (gaps are about the revenue milestone, 2026-12-12) -->
+	<munit:test name="PI-GAP-03-revenue-milestone-gaps" doc:name="PI-GAP-03 gaps of lines keyed by a Salesforce Id">
+		<munit:execution>
+			<ee:transform doc:name="Resolve lines keyed by a Milestone Id">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var auto = { resourceKeyField: "Employee_ID__c", projectKeyField: "Legacy_Project_Id__c", allocationKeyMode: "AUTO" }
+var strict = { resourceKeyField: "Employee_ID__c", projectKeyField: "Legacy_Project_Id__c", allocationKeyMode: "MILESTONE_ID" }
+fun cand(k, num) = { lineKey: k, resourceKey: "E1", projectKey: num, milestoneKey: num ++ "_001000000000001AAA", reportKey: "R", record: {} }
+var resources = [{ Id: "r1", Employee_ID__c: "E1", pse__Is_Resource_Active__c: true }]
+var projects = [{ Id: "p1", Legacy_Project_Id__c: "P1", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false }]
+var milestones = [
+	{ Id: "a2X000000000001AAA", Name: "Alpha Revenue Milestone", pse__Project__c: "p1", pse__Closed_for_Expense_Entry__c: false },
+	{ Id: "a2X000000000003AAA", Name: "Closed Revenue Milestone", pse__Project__c: "p1", pse__Closed_for_Expense_Entry__c: true }
+]
+var r = ExpenseImport::resolveAll([cand("a", "a2X000000000001AAA"), cand("b", "a2X000000000003AAA"), cand("c", "a2X000000000004AAA")], resources, projects, auto, milestones)
+var s = ExpenseImport::resolveAll([cand("x", "P1")], resources, projects, strict, milestones)
+---
+{
+	gaps: r.rejected map ($.gap.gapType ++ "|" ++ $.gap.key),
+	closedName: ((r.rejected filter ($.reason == "MILESTONE_CLOSED"))[0]).gap.name,
+	notFoundName: ((r.rejected filter ($.reason == "MILESTONE_NOT_FOUND"))[0]).gap.name,
+	cleared: r.cleared,
+	invalid: s.rejected map ($.gap.gapType ++ "|" ++ $.gap.key)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.gaps]" is="#[MunitTools::equalTo(['MILESTONE_CLOSED|a2X000000000003AAA', 'MILESTONE_NOT_FOUND|a2X000000000004AAA'])]" doc:name="gaps are keyed by the Milestone Id, not by a project" />
+			<munit-tools:assert-that expression="#[payload.closedName]" is="#[MunitTools::equalTo('Closed Revenue Milestone')]" doc:name="the milestone name is kept" />
+			<munit-tools:assert-that expression="#[payload.notFoundName]" is="#[MunitTools::nullValue()]" doc:name="no name for a milestone that does not exist" />
+			<munit-tools:assert-that expression="#[payload.cleared]" is="#[MunitTools::hasItem('MILESTONE_NOT_FOUND|a2X000000000001AAA')]" doc:name="a found milestone clears not found" />
+			<munit-tools:assert-that expression="#[payload.cleared]" is="#[MunitTools::hasItem('MILESTONE_CLOSED|a2X000000000001AAA')]" doc:name="an open milestone clears closed" />
+			<munit-tools:assert-that expression="#[payload.cleared]" is="#[MunitTools::not(MunitTools::hasItem('MILESTONE_CLOSED|a2X000000000003AAA'))]" doc:name="a closed milestone stays a gap" />
+			<munit-tools:assert-that expression="#[payload.invalid]" is="#[MunitTools::equalTo(['MILESTONE_KEY_INVALID|P1'])]" doc:name="a key that is not an Id is a gap of its own type" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (gaps are about the revenue milestone, 2026-12-12) -->
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (data-gap register tests, 2026-12-04) -->
 </mule>
 <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
