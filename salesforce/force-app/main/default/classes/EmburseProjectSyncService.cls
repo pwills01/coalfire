@@ -24,6 +24,8 @@ public without sharing class EmburseProjectSyncService {
     public static final String TRIGGER_RETRY = 'RETRY';
     /** Trigger value of a run started by the system to retry failed milestones of a scheduled run. */
     public static final String TRIGGER_AUTO_RETRY = 'AUTO_RETRY';
+    /** Run started by a change in Salesforce (EmburseEventSyncQueueable), after the event sync kill switch is turned on. */
+    public static final String TRIGGER_EVENT = 'EVENT';
 
     public static final String MODE_ALL = 'ALL';
     public static final String MODE_BY_ID = 'BY_ID';
@@ -137,6 +139,10 @@ public without sharing class EmburseProjectSyncService {
         public String notifyEmail;
         public Integer retentionDays = 90;
         public Integer maxMilestonesPerRun = MAX_MILESTONES_HARD;
+        /** Milestone names must end with this text to be listed and synced (Mule allocationSync.revenueMilestoneNameSuffix). Blank = no rule. */
+        public String revenueMilestoneSuffix = 'Revenue Milestone';
+        /** Kill switch of the change-driven sync (Event_Sync_Enabled__c). False until the developer turns it on. */
+        public Boolean eventSyncEnabled = false;
     }
 
     /** One record result of the Mule report: a milestone id, the allocation key, the outcome and the reason. */
@@ -176,6 +182,8 @@ public without sharing class EmburseProjectSyncService {
         result.notifyEmail = record.Notify_Email__c;
         result.retentionDays = record.Retention_Days__c?.intValue() ?? result.retentionDays;
         result.maxMilestonesPerRun = clampMaxMilestones(record.Max_Milestones_Per_Run__c?.intValue());
+        result.revenueMilestoneSuffix = record.Revenue_Milestone_Suffix__c;
+        result.eventSyncEnabled = record.Event_Sync_Enabled__c == true;
         return result;
     }
 
@@ -265,7 +273,7 @@ public without sharing class EmburseProjectSyncService {
 
     /**
      * Creates a Run record in status QUEUED (system mode, see class comment).
-     * @param triggerType SCHEDULED, MANUAL, RETRY or AUTO_RETRY
+     * @param triggerType SCHEDULED, MANUAL, RETRY, AUTO_RETRY or EVENT
      * @param dryRun true for a dry run
      * @param mode ALL or BY_ID
      * @param retryOfRunId the Run this one retries, may be null
@@ -363,7 +371,7 @@ public without sharing class EmburseProjectSyncService {
      * per milestone (they hold the request), marks the milestones Queued (real runs only) and enqueues the callout.
      * @param milestoneIds validated milestone ids (at most MAX_MILESTONES_HARD)
      * @param dryRun true for a dry run
-     * @param triggerType MANUAL, RETRY or AUTO_RETRY
+     * @param triggerType MANUAL, RETRY, AUTO_RETRY or EVENT
      * @param retryOfRunId the Run that is retried, may be null
      * @param retryAttempt number of the retry, may be null
      * @param delayMinutes minutes before the callout starts, null or 0 for at once
@@ -374,7 +382,7 @@ public without sharing class EmburseProjectSyncService {
         List<Id> milestoneIds, Boolean dryRun, String triggerType, Id retryOfRunId, Integer retryAttempt, Integer delayMinutes
     ) {
         if (findActiveRunId() != null) {
-            throw new EmburseProjectSyncException('A project sync is already in progress. Wait for it to finish before starting another one.');
+            throw new EmburseProjectSyncException('An allocation sync is already in progress. Wait for it to finish before starting another one.');
         }
         Map<Id, pse__Milestone__c> milestones = loadMilestones(new Set<Id>(milestoneIds));
         if (milestones.size() != new Set<Id>(milestoneIds).size()) {
@@ -389,7 +397,7 @@ public without sharing class EmburseProjectSyncService {
                 Milestone__c = milestone.Id,
                 Milestone_Id__c = String.valueOf(milestone.Id),
                 Project__c = milestone.pse__Project__c,
-                Allocation_Key__c = milestone.External_Allocation_ID__c,
+                Allocation_Key__c = String.valueOf(milestone.Id), // the allocation key sent to Emburse is the Milestone Id (2026-12-11)
                 Retry_Count__c = run.Retry_Attempt__c
             ));
         }
@@ -429,7 +437,7 @@ public without sharing class EmburseProjectSyncService {
 
     private static Map<Id, pse__Milestone__c> loadMilestones(Set<Id> milestoneIds) {
         return new Map<Id, pse__Milestone__c>([
-            SELECT Id, pse__Project__c, External_Allocation_ID__c, Emburse_Allocation_Sync_Status__c,
+            SELECT Id, pse__Project__c, Emburse_Allocation_Sync_Status__c,
                    Emburse_Allocation_Last_Synced__c, Emburse_Allocation_Sync_Message__c, Emburse_Allocation_Last_Run__c
             FROM pse__Milestone__c
             WHERE Id IN :milestoneIds
@@ -461,9 +469,12 @@ public without sharing class EmburseProjectSyncService {
 
     /**
      * @param triggerType the Run trigger
-     * @return the value of the Mule trigger enum: SCHEDULED for the daily job and its automatic retries, MANUAL otherwise
+     * @return the value of the Mule trigger enum: SCHEDULED for the daily job and its automatic retries, EVENT for a change-driven run, MANUAL otherwise
      */
     public static String muleTrigger(String triggerType) {
+        if (triggerType == TRIGGER_EVENT) {
+            return 'EVENT';
+        }
         return (triggerType == TRIGGER_SCHEDULED || triggerType == TRIGGER_AUTO_RETRY) ? 'SCHEDULED' : 'MANUAL';
     }
 
@@ -729,7 +740,7 @@ public without sharing class EmburseProjectSyncService {
         Emburse_Project_Sync_Item__c item, Outcome outcome, String outcomeValue, String reason,
         pse__Milestone__c milestone, Integer retryCount
     ) {
-        String key = truncate(outcome.key ?? milestone.External_Allocation_ID__c, 80);
+        String key = truncate(outcome.key ?? String.valueOf(milestone.Id), 80);
         String reasonText = truncate(reason, TEXT_FIELD_MAX_CHARS);
         String retryClass = classify(outcomeValue, reason);
         Boolean changed = item.Outcome__c != outcomeValue || item.Reason__c != reasonText

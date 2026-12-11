@@ -96,7 +96,7 @@ private with sharing class EmburseProjectSyncServiceTest {
     @IsTest
     static void shouldThrow_WhenIdBelongsToAnotherObject() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
-            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject(true);
+            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
             try {
                 EmburseProjectSyncService.parseMilestoneIds(new List<String>{ String.valueOf(project.Id) }, 200);
                 Assert.fail('Expected EmburseProjectSyncException');

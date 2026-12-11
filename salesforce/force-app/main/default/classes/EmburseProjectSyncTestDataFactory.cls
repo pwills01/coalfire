@@ -21,16 +21,17 @@ public class EmburseProjectSyncTestDataFactory {
 
     private static final String CONTROLLER_CLASS = 'EmburseProjectSyncController';
     private static final Set<String> MILESTONE_FIELDS = new Set<String>{
-        'pse__Project__c', 'pse__Status__c', 'pse__Closed_for_Expense_Entry__c', 'External_Allocation_ID__c',
+        'pse__Project__c', 'pse__Status__c', 'pse__Closed_for_Expense_Entry__c',
         'Emburse_Allocation_Sync_Status__c', 'Emburse_Allocation_Last_Synced__c', 'Emburse_Allocation_Sync_Message__c',
         'Emburse_Allocation_Last_Run__c'
     };
-    /** Fields the tests write on milestones: the new sync fields (no field access for the deploying user in a check-only deploy) and the key. */
+    /** Fields the tests write on milestones: the new sync fields (no field access for the deploying user in a check-only deploy). */
     private static final Set<String> RUNNER_MILESTONE_FIELDS = new Set<String>{
-        'External_Allocation_ID__c', 'Emburse_Allocation_Sync_Status__c', 'Emburse_Allocation_Last_Synced__c',
+        'Emburse_Allocation_Sync_Status__c', 'Emburse_Allocation_Last_Synced__c',
         'Emburse_Allocation_Sync_Message__c', 'Emburse_Allocation_Last_Run__c', 'Emburse_Allocation_Synced__c'
     };
-    private static final Set<String> PROJECT_FIELDS = new Set<String>{ 'External_Client_Number__c' };
+    /** No custom project field is written by the tests any more (the customer is the Account of the project). */
+    private static final Set<String> PROJECT_FIELDS = new Set<String>();
 
     /**
      * Configurable HttpCalloutMock: fixed status and body, or a thrown CalloutException (timeout).
@@ -126,10 +127,9 @@ public class EmburseProjectSyncTestDataFactory {
     // ---------------------------------------------------------------- records
 
     /**
-     * @param withClientNumber true to fill External_Client_Number__c on the project
      * @return an inserted active, non-template project with its account (the project rules require an account)
      */
-    public static pse__Proj__c insertProject(Boolean withClientNumber) {
+    public static pse__Proj__c insertProject() {
         Account account = new Account(Name = 'EPS Test Account ' + String.valueOf(Crypto.getRandomInteger()));
         Database.DMLOptions options = new Database.DMLOptions();
         options.duplicateRuleHeader.allowSave = true;
@@ -137,8 +137,7 @@ public class EmburseProjectSyncTestDataFactory {
         pse__Proj__c project = new pse__Proj__c(
             Name = 'EPS Test Project',
             pse__Account__c = account.Id,
-            pse__Is_Active__c = true,
-            External_Client_Number__c = withClientNumber == true ? '1000' : null
+            pse__Is_Active__c = true
         );
         insert project;
         return project;
@@ -147,18 +146,26 @@ public class EmburseProjectSyncTestDataFactory {
     /**
      * @param project the parent project
      * @param count number of milestones
-     * @param withKey true to fill External_Allocation_ID__c
-     * @return inserted milestones named EPS Milestone 1..count, status Planned
+     * @return inserted revenue milestones named "EPS 1 Revenue Milestone" .. "EPS <count> Revenue Milestone", status Planned
      */
-    public static List<pse__Milestone__c> insertMilestones(pse__Proj__c project, Integer count, Boolean withKey) {
+    public static List<pse__Milestone__c> insertMilestones(pse__Proj__c project, Integer count) {
+        return insertMilestonesNamed(project, count, ' Revenue Milestone');
+    }
+
+    /**
+     * @param project the parent project
+     * @param count number of milestones
+     * @param nameSuffix text after "EPS <n>" in the name; the console lists only names ending with "Revenue Milestone"
+     * @return inserted milestones, status Planned
+     */
+    public static List<pse__Milestone__c> insertMilestonesNamed(pse__Proj__c project, Integer count, String nameSuffix) {
         List<pse__Milestone__c> milestones = new List<pse__Milestone__c>();
         for (Integer i = 1; i <= count; i++) {
             milestones.add(new pse__Milestone__c(
-                Name = 'EPS Milestone ' + i,
+                Name = 'EPS ' + i + nameSuffix,
                 pse__Project__c = project.Id,
                 pse__Target_Date__c = Date.today().addDays(30),
-                pse__Status__c = 'Planned',
-                External_Allocation_ID__c = withKey == true ? 'EPS-' + project.Id + '-' + i : null
+                pse__Status__c = 'Planned'
             ));
         }
         insert milestones;
@@ -167,10 +174,10 @@ public class EmburseProjectSyncTestDataFactory {
 
     /**
      * @param count number of milestones
-     * @return inserted milestones with keys, on a new project that has a client number
+     * @return inserted revenue milestones on a new project
      */
     public static List<pse__Milestone__c> insertMilestones(Integer count) {
-        return insertMilestones(insertProject(true), count, true);
+        return insertMilestones(insertProject(), count);
     }
 
     /**
@@ -235,7 +242,7 @@ public class EmburseProjectSyncTestDataFactory {
         for (pse__Milestone__c milestone : milestones) {
             items.add(new Emburse_Project_Sync_Item__c(
                 Run__c = run.Id, Milestone__c = milestone.Id, Milestone_Id__c = String.valueOf(milestone.Id),
-                Project__c = milestone.pse__Project__c, Allocation_Key__c = milestone.External_Allocation_ID__c
+                Project__c = milestone.pse__Project__c, Allocation_Key__c = String.valueOf(milestone.Id)
             ));
         }
         insert items;
@@ -256,7 +263,7 @@ public class EmburseProjectSyncTestDataFactory {
     ) {
         Emburse_Project_Sync_Item__c item = new Emburse_Project_Sync_Item__c(
             Run__c = runRecordId, Milestone__c = milestone.Id, Milestone_Id__c = String.valueOf(milestone.Id),
-            Project__c = milestone.pse__Project__c, Allocation_Key__c = milestone.External_Allocation_ID__c,
+            Project__c = milestone.pse__Project__c, Allocation_Key__c = String.valueOf(milestone.Id),
             Outcome__c = outcome, Reason__c = reason,
             Retry_Class__c = EmburseProjectSyncService.classify(outcome, reason), Is_Latest__c = isLatest
         );
@@ -305,7 +312,7 @@ public class EmburseProjectSyncTestDataFactory {
         for (pse__Milestone__c milestone : milestones) {
             EmburseProjectSyncService.Outcome entry = new EmburseProjectSyncService.Outcome();
             entry.milestoneId = milestone.Id;
-            entry.key = milestone.External_Allocation_ID__c;
+            entry.key = String.valueOf(milestone.Id);
             entry.outcome = outcome;
             entry.reason = reason;
             result.add(entry);

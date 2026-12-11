@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
     <label>Emburse Project Sync Admin</label>
-    <description>CRTN-265/246: everything the Operator can do, plus the daily job state and dry run option in the Project Sync tab and the right to schedule the daily project sync job (EmburseProjectSyncScheduler). Assigned by the Salesforce admin.</description>
+    <description>CRTN-265/246: everything the Operator can do, plus the daily job state in the Allocation Sync tab and the right to schedule the daily project sync job (EmburseProjectSyncScheduler). Assigned by the Salesforce admin.</description>
     <hasActivationRequired>false</hasActivationRequired>
     <classAccesses>
         <apexClass>EmburseProjectSyncController</apexClass>

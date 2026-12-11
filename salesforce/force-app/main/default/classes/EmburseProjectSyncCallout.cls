@@ -81,7 +81,7 @@ public with sharing class EmburseProjectSyncCallout implements Queueable, Databa
         } else if (code == 409) {
             EmburseProjectSyncService.markFinal(
                 run, EmburseProjectSyncService.STATUS_CONFLICT,
-                'Another project sync is already in progress (HTTP 409).'
+                'Another allocation sync is already in progress (HTTP 409).'
             );
             EmburseProjectSyncService.finalizeRun(run);
         } else if (code >= 500 && attempt < MAX_ATTEMPTS) {

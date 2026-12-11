@@ -1,6 +1,6 @@
 /**
  * Tests of EmburseProjectSyncController (CRTN-265/246): permission checks per method, the milestone list (paging,
- * filters, can-sync flags), starting a sync (dry-run rule, validation, active run), retries, run and item reads.
+ * filters, revenue-only list), starting a sync (setting-driven dry run, validation, active run), retries, run and item reads.
  *
  * Users come from @TestSetup (EmburseProjectSyncTestDataFactory.createUsers): operator (Run permission), admin (Run and
  * Admin permissions) and a user without permissions. Test data is created before System.runAs so that the data setup
@@ -43,11 +43,11 @@ private with sharing class EmburseProjectSyncControllerTest {
     }
 
     /** Runs the call and returns the message of the AuraHandledException, or null when nothing was thrown. */
-    private static String messageOfFailedStart(User user, List<String> ids, Boolean dryRun) {
+    private static String messageOfFailedStart(User user, List<String> ids) {
         String message;
         System.runAs(user) {
             try {
-                EmburseProjectSyncController.startSyncForMilestones(ids, dryRun);
+                EmburseProjectSyncController.startSyncForMilestones(ids);
             } catch (AuraHandledException e) {
                 message = e.getMessage();
             }
@@ -72,7 +72,7 @@ private with sharing class EmburseProjectSyncControllerTest {
                 } else if (methodName == 'getRunItems') {
                     EmburseProjectSyncController.getRunItems(null, null);
                 } else if (methodName == 'startSyncForMilestones') {
-                    EmburseProjectSyncController.startSyncForMilestones(new List<String>(), true);
+                    EmburseProjectSyncController.startSyncForMilestones(new List<String>());
                 } else if (methodName == 'startSyncForMilestone') {
                     EmburseProjectSyncController.startSyncForMilestone(null);
                 } else if (methodName == 'retryRun') {
@@ -118,7 +118,6 @@ private with sharing class EmburseProjectSyncControllerTest {
             Assert.areEqual('ops@example.com', asAdmin.notifyEmail, 'Admin sees the address');
             Assert.isFalse(asOperator.isAdmin, 'Operator is not an admin');
             Assert.isNull(asOperator.notifyEmail, 'Operator does not see the address');
-            Assert.isTrue(asAdmin.defaultDryRun, 'Default dry run');
             Assert.areEqual(200, asAdmin.maxMilestones, 'Maximum');
             Assert.isFalse(asAdmin.jobScheduled, 'No scheduled job in a test');
         }
@@ -182,32 +181,49 @@ private with sharing class EmburseProjectSyncControllerTest {
     }
 
     @IsTest
-    static void shouldFlagRowsThatCannotSync_WhenKeyOrClientNumberIsMissing() {
+    static void shouldListOnlyRevenueMilestones_WhenSuffixSettingIsSet() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
-            pse__Proj__c withClient = EmburseProjectSyncTestDataFactory.insertProject(true);
-            pse__Proj__c withoutClient = EmburseProjectSyncTestDataFactory.insertProject(false);
-            EmburseProjectSyncTestDataFactory.insertMilestones(withClient, 1, true);
-            EmburseProjectSyncTestDataFactory.insertMilestones(withClient, 1, false);
-            EmburseProjectSyncTestDataFactory.insertMilestones(withoutClient, 1, true);
+            givenSettings(false);
+            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
+            List<pse__Milestone__c> revenue = EmburseProjectSyncTestDataFactory.insertMilestones(project, 2);
+            EmburseProjectSyncTestDataFactory.insertMilestonesNamed(project, 1, ' Planning Milestone');
+            EmburseProjectSyncController.MilestonePageDto revenueOnly;
+            EmburseProjectSyncController.MilestonePageDto noRule;
+
+            System.runAs(admin()) {
+                revenueOnly = EmburseProjectSyncController.getMilestones(null, null, null, 25, 1);
+                EmburseProjectSyncService.Settings open = EmburseProjectSyncService.getSettings();
+                open.revenueMilestoneSuffix = '';
+                noRule = EmburseProjectSyncController.getMilestones(null, null, null, 25, 1);
+            }
+
+            Assert.areEqual(2, revenueOnly.total, 'Only the revenue milestones are listed');
+            Assert.areEqual(
+                new Set<Id>{ revenue[0].Id, revenue[1].Id },
+                new Set<Id>{ revenueOnly.rows[0].milestoneId, revenueOnly.rows[1].milestoneId },
+                'The listed rows are the revenue milestones'
+            );
+            Assert.areEqual(3, noRule.total, 'A blank suffix setting lists every milestone');
+        }
+    }
+
+    @IsTest
+    static void shouldShowCustomerAndAllowSync_WhenListingMilestones() {
+        System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
+            givenSettings(false);
+            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
+            EmburseProjectSyncTestDataFactory.insertMilestones(project, 1);
+            String customer = [SELECT Account.Name FROM pse__Proj__c WHERE Id = :project.Id].Account.Name;
             EmburseProjectSyncController.MilestonePageDto page;
 
             System.runAs(admin()) {
                 page = EmburseProjectSyncController.getMilestones(null, null, null, 25, 1);
             }
 
-            Integer syncable = 0;
-            Set<String> reasons = new Set<String>();
-            for (EmburseProjectSyncController.MilestoneRowDto row : page.rows) {
-                syncable += row.canSync ? 1 : 0;
-                if (!row.canSync) {
-                    reasons.add(row.blockReason);
-                }
-            }
-            Assert.areEqual(1, syncable, 'Only the complete milestone can be synced');
-            Assert.areEqual(
-                new Set<String>{ 'Allocation key is missing on the milestone.', 'Client number is missing on the project.' }, reasons,
-                'Each blocked row says why'
-            );
+            Assert.areEqual(1, page.rows.size(), 'One row');
+            Assert.areEqual(customer, page.rows[0].customerName, 'The customer is the account of the project');
+            Assert.isTrue(page.rows[0].canSync, 'The Salesforce Id is the allocation key, so nothing blocks the row');
+            Assert.isNull(page.rows[0].blockReason, 'No block reason');
         }
     }
 
@@ -224,13 +240,15 @@ private with sharing class EmburseProjectSyncControllerTest {
             EmburseProjectSyncController.MilestonePageDto held;
             EmburseProjectSyncController.MilestonePageDto byName;
             EmburseProjectSyncController.MilestonePageDto byStatus;
+            EmburseProjectSyncController.MilestonePageDto byCustomer;
 
             System.runAs(admin()) {
                 failed = EmburseProjectSyncController.getMilestones(null, null, 'FAILED', 25, 1);
                 synced = EmburseProjectSyncController.getMilestones(null, null, 'SYNCED', 25, 1);
                 held = EmburseProjectSyncController.getMilestones(null, null, 'HELD', 25, 1);
-                byName = EmburseProjectSyncController.getMilestones('EPS Milestone 2', null, null, 25, 1);
+                byName = EmburseProjectSyncController.getMilestones('EPS 2 Revenue', null, null, 25, 1);
                 byStatus = EmburseProjectSyncController.getMilestones(null, 'No Such Status', null, 25, 1);
+                byCustomer = EmburseProjectSyncController.getMilestones('EPS Test Account', null, null, 25, 1);
             }
 
             Assert.areEqual(milestones[0].Id, failed.rows[0].milestoneId, 'Failed filter');
@@ -238,26 +256,14 @@ private with sharing class EmburseProjectSyncControllerTest {
             Assert.areEqual(milestones[2].Id, held.rows[0].milestoneId, 'Held filter');
             Assert.areEqual(1, byName.total, 'Search by name');
             Assert.areEqual(0, byStatus.total, 'Milestone status filter');
+            Assert.areEqual(3, byCustomer.total, 'Search by customer (account) name');
         }
     }
 
     // ---------------------------------------------------------------- starting a sync
 
     @IsTest
-    static void shouldRefuseRealSync_WhenOperatorAndDefaultIsDryRun() {
-        System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
-            givenSettings(true);
-            List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(1);
-
-            String message = messageOfFailedStart(operator(), idsOf(milestones), false);
-
-            Assert.isNotNull(message, 'A real sync is refused');
-            Assert.isTrue(message.contains('Real syncs are not enabled'), 'Message, got: ' + message);
-        }
-    }
-
-    @IsTest
-    static void shouldQueueDryRun_WhenOperatorStartsWithoutChoosing() {
+    static void shouldQueueDryRun_WhenSettingIsDryRun() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             givenSettings(true);
             List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(2);
@@ -266,11 +272,11 @@ private with sharing class EmburseProjectSyncControllerTest {
 
             System.runAs(operator()) {
                 Test.startTest();
-                dto = EmburseProjectSyncController.startSyncForMilestones(idsOf(milestones), null);
+                dto = EmburseProjectSyncController.startSyncForMilestones(idsOf(milestones));
                 Test.stopTest();
             }
 
-            Assert.isTrue(dto.dryRun, 'The setting default applies');
+            Assert.isTrue(dto.dryRun, 'The backend setting decides');
             Assert.areEqual('QUEUED', dto.status, 'Queued run returned');
             Assert.areEqual('MANUAL', dto.triggerType, 'Manual trigger');
             Assert.areEqual(0, [SELECT COUNT() FROM pse__Milestone__c WHERE Emburse_Allocation_Sync_Status__c = 'Queued'], 'A dry run does not mark milestones');
@@ -278,22 +284,27 @@ private with sharing class EmburseProjectSyncControllerTest {
     }
 
     @IsTest
-    static void shouldQueueRealSync_WhenAdminStarts() {
+    static void shouldQueueRealSync_WhenSettingIsNotDryRunAndOperatorStarts() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
-            givenSettings(true);
+            givenSettings(false);
             List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(2);
             Test.setMock(HttpCalloutMock.class, new EmburseProjectSyncTestDataFactory.MockResponse(202, '{"runId":"mule-10"}'));
             EmburseProjectSyncController.RunDto dto;
 
-            System.runAs(admin()) {
+            System.runAs(operator()) {
                 Test.startTest();
-                dto = EmburseProjectSyncController.startSyncForMilestones(idsOf(milestones), false);
+                dto = EmburseProjectSyncController.startSyncForMilestones(idsOf(milestones));
                 Test.stopTest();
             }
 
             Assert.isFalse(dto.dryRun, 'Real run');
             Assert.areEqual(2, [SELECT COUNT() FROM Emburse_Project_Sync_Item__c WHERE Run__c = :dto.recordId], 'Pending items');
             Assert.areEqual(2, [SELECT COUNT() FROM pse__Milestone__c WHERE Emburse_Allocation_Sync_Status__c = 'Queued'], 'Milestones queued');
+            Assert.areEqual(
+                2, [SELECT COUNT() FROM Emburse_Project_Sync_Item__c WHERE Run__c = :dto.recordId AND Allocation_Key__c = :String.valueOf(milestones[0].Id)]
+                + [SELECT COUNT() FROM Emburse_Project_Sync_Item__c WHERE Run__c = :dto.recordId AND Allocation_Key__c = :String.valueOf(milestones[1].Id)],
+                'The allocation key of each item is the Milestone Id'
+            );
         }
     }
 
@@ -311,7 +322,7 @@ private with sharing class EmburseProjectSyncControllerTest {
                 Test.stopTest();
             }
 
-            Assert.isTrue(dto.dryRun, 'The quick action follows the dry-run default');
+            Assert.isTrue(dto.dryRun, 'The quick action follows the backend dry-run setting');
             Assert.areEqual('BY_ID', dto.mode, 'One milestone is a BY_ID run');
         }
     }
@@ -320,10 +331,10 @@ private with sharing class EmburseProjectSyncControllerTest {
     static void shouldRefuse_WhenNoOrInvalidMilestonesAreSelected() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             givenSettings(true);
-            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject(true);
+            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
 
-            String none = messageOfFailedStart(admin(), new List<String>(), true);
-            String notAMilestone = messageOfFailedStart(admin(), new List<String>{ String.valueOf(project.Id) }, true);
+            String none = messageOfFailedStart(admin(), new List<String>());
+            String notAMilestone = messageOfFailedStart(admin(), new List<String>{ String.valueOf(project.Id) });
 
             Assert.isTrue(none.contains('at least one'), 'Empty selection, got: ' + none);
             Assert.isTrue(notAMilestone.contains('not a milestone id'), 'Wrong object, got: ' + notAMilestone);
@@ -337,7 +348,7 @@ private with sharing class EmburseProjectSyncControllerTest {
             List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(1);
             EmburseProjectSyncTestDataFactory.insertRun('RUNNING', 'MANUAL', 'ALL', false);
 
-            String message = messageOfFailedStart(admin(), idsOf(milestones), true);
+            String message = messageOfFailedStart(admin(), idsOf(milestones));
 
             Assert.isTrue(message.contains('already in progress'), 'Message, got: ' + message);
         }
@@ -399,7 +410,7 @@ private with sharing class EmburseProjectSyncControllerTest {
     static void shouldRefuseRetry_WhenRunIdIsNotARun() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             givenSettings(true);
-            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject(true);
+            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
             String message;
 
             System.runAs(admin()) {

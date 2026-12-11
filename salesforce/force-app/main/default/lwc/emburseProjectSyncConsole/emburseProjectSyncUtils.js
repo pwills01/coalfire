@@ -1,5 +1,5 @@
 // start - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync (new file)
-// Pure helpers of the Project Sync console: wording, selection rules and row building. No platform imports, so Jest can test them directly.
+// Pure helpers of the Allocation Sync console: wording, selection rules and row building. No platform imports, so Jest can test them directly.
 
 export const TERMINAL_STATUSES = ['COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED', 'CONFLICT', 'UNKNOWN'];
 /** Retry class that the Apex classification gives to items a retry can fix (an Emburse error or no answer). */
@@ -24,9 +24,7 @@ export const OUTCOME_FILTER_OPTIONS = [
     { label: 'Skipped', value: 'SKIPPED' },
     { label: 'Sent', value: 'SENT' },
     { label: 'Closed in Emburse', value: 'CLOSED' },
-    { label: 'Unchanged', value: 'UNCHANGED' },
-    { label: 'Would send (dry run)', value: 'WOULD_SEND' },
-    { label: 'Would close (dry run)', value: 'WOULD_CLOSE' }
+    { label: 'Unchanged', value: 'UNCHANGED' }
 ];
 
 const STATUS_LABELS = {
@@ -42,8 +40,8 @@ const STATUS_LABELS = {
 const OUTCOME_LABELS = {
     SENT: 'Sent',
     CLOSED: 'Closed in Emburse',
-    WOULD_SEND: 'Would send (dry run)',
-    WOULD_CLOSE: 'Would close (dry run)',
+    WOULD_SEND: 'Would send',
+    WOULD_CLOSE: 'Would close',
     UNCHANGED: 'Unchanged',
     HELD: 'Held',
     SKIPPED: 'Skipped',
@@ -57,8 +55,12 @@ const RETRY_LABELS = {
 };
 
 const REASON_MEANINGS = {
-    KEY_MISSING: 'The milestone has no Emburse allocation key (External Allocation ID). Fill it in, then sync again.',
-    CLIENT_MISSING: 'The project has no External Client Number. Fill it in, then sync again.',
+    KEY_MISSING: 'No allocation key could be built for this milestone. Contact your administrator.',
+    CLIENT_MISSING: 'The project of the milestone has no customer (account). Fill it in, then sync again.',
+    TYPE_UNKNOWN: 'The project type is neither Customer Project nor Internal, so the allocation type is unknown. Fix the project type, then sync again.',
+    APPROVER_MISSING: 'The milestone has no expense report approver. Fill it in, then sync again.',
+    NOT_REVENUE_MILESTONE: 'Only revenue milestones are synced. This milestone name does not end with "Revenue Milestone".',
+    MILESTONE_NOT_FOUND: 'The milestone was not found in Certinia.',
     PERSON_NOT_IN_EMBURSE: 'The approver or project manager has no active person in Emburse. The data must be fixed in Emburse or Certinia.',
     REOPEN_NOT_CONFIRMED: 'The milestone was closed in Emburse and is open again. Reopening is not confirmed yet, so nothing was sent.',
     NOT_OPEN_NOT_SENT: 'The milestone is not open for expenses, so it was not sent.',
@@ -184,6 +186,7 @@ export function countTiles(run) {
         return [];
     }
     const value = (number) => (number === null || number === undefined ? 0 : number);
+    // Would send / would close only exist when the backend runs in check-only mode: show them only when they are not zero.
     return [
         { key: 'received', label: 'Milestones received', value: value(run.received) },
         { key: 'sentCount', label: 'Sent', value: value(run.sentCount) },
@@ -194,7 +197,7 @@ export function countTiles(run) {
         { key: 'heldCount', label: 'Held', value: value(run.heldCount) },
         { key: 'skippedCount', label: 'Skipped', value: value(run.skippedCount) },
         { key: 'failedCount', label: 'Failed', value: value(run.failedCount) }
-    ];
+    ].filter((tile) => !['wouldSendCount', 'wouldCloseCount'].includes(tile.key) || tile.value > 0);
 }
 
 /**
@@ -206,7 +209,7 @@ export function describeRun(run) {
         return '';
     }
     const value = (number) => (number === null || number === undefined ? 0 : number);
-    const kind = run.dryRun ? 'Dry run' : 'Sync';
+    const kind = 'Sync';
     if (!isTerminalStatus(run.status)) {
         return `${kind} ${run.name} is ${statusLabel(run.status).toLowerCase()}. This page refreshes by itself.`;
     }
@@ -218,7 +221,7 @@ export function describeRun(run) {
     }
     const sent = value(run.sentCount) + value(run.closedCount) + value(run.wouldSendCount) + value(run.wouldCloseCount);
     const attention = value(run.heldCount) + value(run.failedCount);
-    return `${kind} ${run.name}: ${value(run.received)} milestones received, ${sent} ${run.dryRun ? 'checked' : 'sent'}, ${value(run.unchangedCount)} unchanged, ${attention} need attention.`;
+    return `${kind} ${run.name}: ${value(run.received)} milestones received, ${sent} processed, ${value(run.unchangedCount)} unchanged, ${attention} need attention.`;
 }
 
 /**

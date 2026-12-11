@@ -5,7 +5,6 @@ import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import LightningConfirm from 'lightning/confirm';
 import hasRunPermission from '@salesforce/customPermission/Emburse_Project_Sync_Run';
 import hasAdminPermission from '@salesforce/customPermission/Emburse_Project_Sync_Admin';
-import getSettings from '@salesforce/apex/EmburseProjectSyncController.getSettings';
 import startSyncForMilestone from '@salesforce/apex/EmburseProjectSyncController.startSyncForMilestone';
 
 /** API name of the tab that hosts the console. */
@@ -22,7 +21,7 @@ function reduceError(error) {
 /**
  * Record page quick action "Sync to Emburse" for the Certinia milestone (CRTN-265/246).
  * Headless action: the platform calls invoke(). It asks for a confirmation, then syncs this milestone's allocation to
- * Emburse. Whether it is a dry run follows the Emburse Project Sync Setting (Default Dry Run), read on the server.
+ * Emburse (revenue milestones only). Whether it only checks or really sends is a backend setting, decided on the server.
  * Only users with the custom permission Emburse_Project_Sync_Run (or the admin one) can use it; Apex checks the same.
  */
 export default class EmburseProjectSyncAction extends NavigationMixin(LightningElement) {
@@ -31,23 +30,14 @@ export default class EmburseProjectSyncAction extends NavigationMixin(LightningE
     @api
     async invoke() {
         if (!hasRunPermission && !hasAdminPermission) {
-            this.toast('Not allowed', 'You do not have permission to sync projects to Emburse.', 'error');
+            this.toast('Not allowed', 'You do not have permission to sync milestones to Emburse.', 'error');
             return;
         }
-        let dryRun = true;
-        try {
-            const settings = await getSettings();
-            dryRun = !settings || settings.defaultDryRun !== false;
-        } catch (error) {
-            // The confirmation still works with the dry run wording; Apex decides what really happens.
-        }
         const confirmed = await LightningConfirm.open({
-            message: dryRun
-                ? 'Start a dry run for this milestone? Emburse is read and the result is reported, nothing is sent to Emburse.'
-                : 'Send the allocation of this milestone to Emburse now? If it is already in Emburse and unchanged, nothing changes.',
-            label: dryRun ? 'Dry run for Emburse' : 'Sync to Emburse',
+            message: 'Sync this revenue milestone to Emburse now? The approver and the people on its assignments are checked in Emburse first (created if missing), then the allocation is sent. If it is already in Emburse and unchanged, nothing changes.',
+            label: 'Sync to Emburse',
             variant: 'header',
-            theme: dryRun ? 'info' : 'warning'
+            theme: 'warning'
         });
         if (!confirmed) {
             return;
@@ -62,7 +52,7 @@ export default class EmburseProjectSyncAction extends NavigationMixin(LightningE
 
     /** Success toast with a link to the Emburse Sync Console; plain wording if the link cannot be built. */
     async toastQueued(run) {
-        const title = run.dryRun ? 'Dry run queued' : 'Sync queued';
+        const title = 'Sync queued';
         let url;
         try {
             url = await this[NavigationMixin.GenerateUrl]({
@@ -74,13 +64,13 @@ export default class EmburseProjectSyncAction extends NavigationMixin(LightningE
             url = undefined;
         }
         if (!url) {
-            this.toast(title, `${run.name} was queued. Follow it on the Project Export tab of the Emburse Sync Console.`, 'success');
+            this.toast(title, `${run.name} was queued. Follow it on the Allocation Sync tab of the Emburse Sync Console.`, 'success');
             return;
         }
         this.dispatchEvent(
             new ShowToastEvent({
                 title,
-                message: `${run.name} was queued. Follow it on the Project Export tab of {0}.`,
+                message: `${run.name} was queued. Follow it on the Allocation Sync tab of {0}.`,
                 messageData: [{ url, label: 'Emburse Sync Console' }],
                 variant: 'success',
                 mode: 'dismissable'

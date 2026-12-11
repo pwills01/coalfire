@@ -20,11 +20,7 @@
                         <div class="tab-body">
                             <p class="slds-text-color_weak slds-var-m-bottom_small" data-id="daily-job">{dailyJobText}</p>
 
-                            <template lwc:if={dryRunBanner}>
-                                <div class="slds-var-m-bottom_small slds-text-color_weak" role="status" data-id="dry-run-banner">
-                                    {dryRunBanner}
-                                </div>
-                            </template>
+                            <p class="slds-var-m-bottom_small" data-id="process-text">{processText}</p>
 
                             <template lwc:if={hasActiveRun}>
                                 <div class="slds-var-m-bottom_small" role="status" data-id="active-run-note">
@@ -42,7 +38,7 @@
                                 <div class="slds-col slds-size_1-of-1 slds-large-size_4 slds-var-m-bottom_x-small">
                                     <lightning-input
                                         type="search"
-                                        label="Search milestones or projects"
+                                        label="Search milestones or customers"
                                         value={searchText}
                                         data-id="search"
                                         onchange={handleSearchChange}
@@ -77,19 +73,6 @@
                                     ></lightning-button>
                                 </div>
                             </div>
-
-                            <template lwc:if={isAdmin}>
-                                <!-- Dry run is kept in the DOM but hidden from the business; remove the hidden attribute in the browser inspector to test. -->
-                                <div class="slds-var-m-bottom_small" hidden data-id="dry-run-wrapper">
-                                    <lightning-input
-                                        type="checkbox"
-                                        label="Dry run (check only; nothing is sent to Emburse)"
-                                        checked={dryRunChecked}
-                                        data-id="dry-run"
-                                        onchange={handleDryRunChange}
-                                    ></lightning-input>
-                                </div>
-                            </template>
 
                             <div class="slds-grid slds-grid_vertical-align-center slds-var-m-bottom_small">
                                 <div class="slds-col slds-grow">
@@ -141,10 +124,8 @@
                                                     ></lightning-input>
                                                 </th>
                                                 <th scope="col">Milestone</th>
-                                                <th scope="col">Project</th>
                                                 <th scope="col">Milestone status</th>
-                                                <th scope="col">Allocation key</th>
-                                                <th scope="col">Client number</th>
+                                                <th scope="col">Customer</th>
                                                 <th scope="col">Sync status</th>
                                                 <th scope="col">Last synced</th>
                                                 <th scope="col">Note</th>
@@ -165,10 +146,8 @@
                                                         ></lightning-input>
                                                     </td>
                                                     <th scope="row" data-label="Milestone">{row.name}</th>
-                                                    <td data-label="Project">{row.projectName}</td>
                                                     <td data-label="Milestone status">{row.milestoneStatus}</td>
-                                                    <td data-label="Allocation key">{row.allocationKey}</td>
-                                                    <td data-label="Client number">{row.clientNumber}</td>
+                                                    <td data-label="Customer">{row.customerName}</td>
                                                     <td data-label="Sync status">
                                                         <span class={row.badgeClass}>{row.syncStatus}</span>
                                                     </td>
@@ -212,7 +191,7 @@
                                 </div>
                             </template>
                             <template lwc:else>
-                                <p class="slds-text-color_weak" data-id="no-milestones">No milestones match the filters.</p>
+                                <p class="slds-text-color_weak" data-id="no-milestones">No revenue milestones match the filters.</p>
                             </template>
                         </div>
                     </lightning-tab>

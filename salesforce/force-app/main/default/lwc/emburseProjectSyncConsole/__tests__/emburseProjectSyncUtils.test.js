@@ -1,4 +1,4 @@
-// Jest tests of the Project Sync helpers. Written locally; NOT executed (no Jest setup exists in this folder yet).
+// Jest tests of the Allocation Sync helpers. Written locally; NOT executed (no Jest setup exists in this folder yet).
 // start - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync (new file)
 import {
     applySelection,
@@ -22,11 +22,15 @@ describe('wording', () => {
     it('words run statuses, outcomes and retry classes', () => {
         expect(statusLabel('COMPLETED_WITH_ERRORS')).toBe('Completed with issues');
         expect(statusLabel('SOMETHING_NEW')).toBe('SOMETHING_NEW');
-        expect(outcomeLabel('WOULD_SEND')).toBe('Would send (dry run)');
+        expect(outcomeLabel('WOULD_SEND')).toBe('Would send');
         expect(retryClassLabel('RETRYABLE')).toBe('Can be retried');
         expect(retryClassLabel('NONE')).toBe('');
         expect(reasonMeaning('KEY_MISSING')).toContain('allocation key');
         expect(reasonMeaning('Emburse said no')).toBe('');
+        expect(reasonMeaning('CLIENT_MISSING')).toContain('customer');
+        expect(reasonMeaning('NOT_REVENUE_MILESTONE')).toContain('Revenue Milestone');
+        expect(reasonMeaning('TYPE_UNKNOWN')).toContain('project type');
+        expect(reasonMeaning('APPROVER_MISSING')).toContain('approver');
     });
 
     it('knows the final statuses', () => {
@@ -64,12 +68,17 @@ describe('reduceError and durationText', () => {
 });
 
 describe('countTiles and describeRun', () => {
-    it('gives nine tiles with zero for missing counts', () => {
+    it('gives seven tiles with zero for missing counts and no would-send tiles', () => {
         const tiles = countTiles({ received: 10, sentCount: 7, failedCount: 1 });
-        expect(tiles).toHaveLength(9);
+        expect(tiles).toHaveLength(7);
         expect(tiles.find((t) => t.key === 'sentCount').value).toBe(7);
         expect(tiles.find((t) => t.key === 'heldCount').value).toBe(0);
         expect(countTiles(undefined)).toEqual([]);
+    });
+
+    it('shows the would-send tiles only when a backend check-only run produced them', () => {
+        expect(countTiles({ received: 2, sentCount: 2 }).map((t) => t.key)).not.toContain('wouldSendCount');
+        expect(countTiles({ received: 2, wouldSendCount: 2 }).map((t) => t.key)).toContain('wouldSendCount');
     });
 
     it('describes running, conflict, failed and finished runs', () => {
@@ -77,9 +86,10 @@ describe('countTiles and describeRun', () => {
         expect(describeRun({ name: 'EPSR-00001', status: 'CONFLICT' })).toContain('did not start');
         expect(describeRun({ name: 'EPSR-00001', status: 'FAILED' })).toContain('failed');
         const done = describeRun({ name: 'EPSR-00001', status: 'COMPLETED_WITH_ERRORS', dryRun: true, received: 5, wouldSendCount: 3, heldCount: 1, failedCount: 1 });
-        expect(done).toContain('Dry run EPSR-00001');
+        expect(done).toContain('Sync EPSR-00001');
+        expect(done.toLowerCase()).not.toContain('dry run');
         expect(done).toContain('5 milestones received');
-        expect(done).toContain('3 checked');
+        expect(done).toContain('3 processed');
         expect(done).toContain('2 need attention');
     });
 });
@@ -151,7 +161,7 @@ describe('row builders', () => {
         const rows = buildItemRows([{ itemId: 'i1', outcome: 'HELD', retryClass: 'DATA_FIX', reason: 'CLIENT_MISSING' }]);
         expect(rows[0].outcomeText).toBe('Held');
         expect(rows[0].retryText).toBe('Needs a data fix');
-        expect(rows[0].meaning).toContain('External Client Number');
+        expect(rows[0].meaning).toContain('customer');
     });
 });
 // end - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync

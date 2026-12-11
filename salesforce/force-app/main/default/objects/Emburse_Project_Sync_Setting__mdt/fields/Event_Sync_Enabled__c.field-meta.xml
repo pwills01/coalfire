@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Event_Sync_Enabled__c</fullName>
+    <label>Event Sync Enabled</label>
+    <description>Kill switch of the change-driven sync. When true, a saved change to a Milestone, Assignment, Resource (Contact), Project or User that affects an allocation queues one background job that syncs the affected revenue milestones (run trigger EVENT). When false (default) the triggers return at once and do nothing. Independent of Enabled__c (the daily job). The Contact hook also needs its TriggerController__mdt record to be active. CRTN-265/246.</description>
+    <inlineHelpText>Master switch of the sync that starts when a record changes. Off by default.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+    <required>false</required>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+</CustomField>

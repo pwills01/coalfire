@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
     <label>Emburse Project Sync Operator</label>
-    <description>CRTN-265/246: sync Milestone allocations to Emburse from the Project Sync tab or the Milestone action, retry failed items, read history. Read only on runs and items (Apex writes them). Needs the Certinia PSA permission sets for Milestone access.</description>
+    <description>CRTN-265/246: sync Milestone allocations to Emburse from the Allocation Sync tab or the Milestone action, retry failed items, read history. Read only on runs and items (Apex writes them). Needs the Certinia PSA permission sets for Milestone access.</description>
     <hasActivationRequired>false</hasActivationRequired>
     <classAccesses>
         <apexClass>EmburseProjectSyncController</apexClass>

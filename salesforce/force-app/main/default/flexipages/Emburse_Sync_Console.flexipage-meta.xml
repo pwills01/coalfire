@@ -47,7 +47,7 @@
                 </componentInstanceProperties>
                 <componentInstanceProperties>
                     <name>title</name>
-                    <value>Project Export</value>
+                    <value>Allocation Sync</value>
                 </componentInstanceProperties>
                 <componentName>flexipage:tab</componentName>
                 <identifier>projectSyncTab</identifier>
@@ -77,7 +77,7 @@
         <type>Region</type>
     </flexiPageRegions>
     <masterLabel>Emburse Sync Console</masterLabel>
-    <description>App page with two tabs: Expenses Import (Emburse to Certinia expense import console, CRTN-234/245) and Project Export (Certinia milestones to Emburse allocations: select and sync, status, history, retry; CRTN-265/246).</description>
+    <description>App page with two tabs: Expenses Import (Emburse to Certinia expense import console, CRTN-234/245) and Allocation Sync (Certinia revenue milestones to Emburse allocations: select and sync, status, history, retry; CRTN-265/246).</description>
     <template>
         <name>flexipage:defaultAppHomeTemplate</name>
     </template>

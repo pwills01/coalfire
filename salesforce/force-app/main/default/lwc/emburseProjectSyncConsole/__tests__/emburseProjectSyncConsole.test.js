@@ -1,4 +1,4 @@
-// Jest tests of the Project Sync console states. Run with npx sfdx-lwc-jest from salesforce/.
+// Jest tests of the Allocation Sync console states. Run with npx sfdx-lwc-jest from salesforce/.
 // Needs @salesforce/sfdx-lwc-jest. Apex imports, lightning/confirm, the permission module and the schema import are mocked;
 // getMilestones is a wire adapter (createApexTestWireAdapter), so tests feed it with getMilestones.emit(...).
 // start - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync (new file)
@@ -46,7 +46,6 @@ jest.mock('../emburseProjectSyncAccess', () => ({
 
 const SETTINGS = {
     enabled: true,
-    defaultDryRun: true,
     maxMilestones: 200,
     isAdmin: false,
     isSandbox: true,
@@ -57,12 +56,13 @@ const SETTINGS = {
     notifyEmail: null
 };
 
-const ROW_1 = { milestoneId: 'm1', name: 'Milestone 1', projectId: 'p1', projectName: 'Project A', milestoneStatus: 'Open', closedForExpense: false, allocationKey: '91924_1', clientNumber: '1', syncStatus: 'Not Synced', canSync: true };
-const ROW_2 = { milestoneId: 'm2', name: 'Milestone 2', projectId: 'p1', projectName: 'Project A', milestoneStatus: 'Open', closedForExpense: false, allocationKey: null, clientNumber: '1', syncStatus: 'Not Synced', canSync: false, blockReason: 'Allocation key missing' };
-const ROW_3 = { milestoneId: 'm3', name: 'Milestone 3', projectId: 'p2', projectName: 'Project B', milestoneStatus: 'Open', closedForExpense: false, allocationKey: '91925_1', clientNumber: '2', syncStatus: 'Failed', syncMessage: 'Emburse said no', canSync: true };
+const ROW_1 = { milestoneId: 'm1', name: 'Alpha Revenue Milestone', customerName: 'Customer A', milestoneStatus: 'Open', closedForExpense: false, syncStatus: 'Not Synced', canSync: true };
+// The Apex controller no longer blocks rows; the helpers still honour canSync=false, which this row exercises.
+const ROW_2 = { milestoneId: 'm2', name: 'Beta Revenue Milestone', customerName: 'Customer A', milestoneStatus: 'Open', closedForExpense: false, syncStatus: 'Not Synced', canSync: false, blockReason: 'Blocked for the test' };
+const ROW_3 = { milestoneId: 'm3', name: 'Gamma Revenue Milestone', customerName: 'Customer B', milestoneStatus: 'Open', closedForExpense: false, syncStatus: 'Failed', syncMessage: 'Emburse said no', canSync: true };
 const PAGE = { rows: [ROW_1, ROW_2, ROW_3], total: 3, pageNumber: 1, pageSize: 50 };
 
-const QUEUED_RUN = { recordId: 'a02000000000001AAA', name: 'EPSR-00001', status: 'QUEUED', dryRun: true, triggerType: 'MANUAL', isTerminal: false, retryableCount: 0 };
+const QUEUED_RUN = { recordId: 'a02000000000001AAA', name: 'EPSR-00001', status: 'QUEUED', dryRun: false, triggerType: 'MANUAL', isTerminal: false, retryableCount: 0 };
 const FINAL_RUN = {
     ...QUEUED_RUN,
     status: 'COMPLETED_WITH_ERRORS',
@@ -75,9 +75,9 @@ const FINAL_RUN = {
     durationSeconds: 75
 };
 const ITEMS = [
-    { itemId: 'i1', milestoneId: 'm1', milestoneName: 'Milestone 1', projectName: 'Project A', allocationKey: '91924_1', outcome: 'FAILED', reason: 'Emburse said no', retryClass: 'RETRYABLE', retryCount: 0 },
-    { itemId: 'i2', milestoneId: 'm2', milestoneName: 'Milestone 2', projectName: 'Project A', allocationKey: null, outcome: 'HELD', reason: 'KEY_MISSING', retryClass: 'DATA_FIX', retryCount: 0 },
-    { itemId: 'i3', milestoneId: 'm3', milestoneName: 'Milestone 3', projectName: 'Project B', allocationKey: '91925_1', outcome: 'HELD', reason: 'REOPEN_NOT_CONFIRMED', retryClass: 'BLOCKED', retryCount: 0 }
+    { itemId: 'i1', milestoneId: 'm1', milestoneName: 'Alpha Revenue Milestone', outcome: 'FAILED', reason: 'Emburse said no', retryClass: 'RETRYABLE', retryCount: 0 },
+    { itemId: 'i2', milestoneId: 'm2', milestoneName: 'Beta Revenue Milestone', outcome: 'HELD', reason: 'CLIENT_MISSING', retryClass: 'DATA_FIX', retryCount: 0 },
+    { itemId: 'i3', milestoneId: 'm3', milestoneName: 'Gamma Revenue Milestone', outcome: 'HELD', reason: 'REOPEN_NOT_CONFIRMED', retryClass: 'BLOCKED', retryCount: 0 }
 ];
 
 const flushPromises = async () => {
@@ -147,7 +147,7 @@ describe('c-emburse-project-sync-console', () => {
     });
 
     // ------------------------------------------------------------ permissions and access
-    it('shows an access message and calls no Apex for a user without a Project Sync permission', async () => {
+    it('shows an access message and calls no Apex for a user without an Allocation Sync permission', async () => {
         const element = mountWithPermissions(false, false);
         await flushPromises();
 
@@ -166,7 +166,7 @@ describe('c-emburse-project-sync-console', () => {
     });
 
     it('shows the access message when Apex refuses the user', async () => {
-        getSettings.mockRejectedValue({ body: { message: 'You do not have permission to use Project Sync.' } });
+        getSettings.mockRejectedValue({ body: { message: 'You do not have permission to use Allocation Sync.' } });
         const element = mount();
         await flushPromises();
 
@@ -197,7 +197,7 @@ describe('c-emburse-project-sync-console', () => {
         expect(byId(element, 'm1').disabled).toBe(false);
         expect(byId(element, 'm2').disabled).toBe(true);
         expect(byId(element, 'm3').disabled).toBe(false);
-        expect(byId(element, 'milestone-table').textContent).toContain('Allocation key missing');
+        expect(byId(element, 'milestone-table').textContent).toContain('Blocked for the test');
         expect(byId(element, 'milestone-table').textContent).toContain('Emburse said no');
         expect(byId(element, 'total-count').textContent).toContain('3 milestones');
     });
@@ -287,7 +287,7 @@ describe('c-emburse-project-sync-console', () => {
     it('applies the search text on Enter and on the Search button', async () => {
         const element = await mountReady();
         const search = byId(element, 'search');
-        search.value = 'Project A';
+        search.value = 'Customer A';
         search.dispatchEvent(new CustomEvent('change'));
         const enter = new CustomEvent('keyup');
         enter.key = 'Enter';
@@ -295,7 +295,7 @@ describe('c-emburse-project-sync-console', () => {
         await flushPromises();
 
         if (typeof getMilestones.getLastConfig === 'function') {
-            expect(getMilestones.getLastConfig().searchTerm).toBe('Project A');
+            expect(getMilestones.getLastConfig().searchTerm).toBe('Customer A');
         }
         expect(byId(element, 'search-button')).not.toBeNull();
     });
@@ -325,13 +325,36 @@ describe('c-emburse-project-sync-console', () => {
         expect(startSyncForMilestones).not.toHaveBeenCalled();
     });
 
-    it('starts a dry run for an operator when Default Dry Run is on and moves to the Status tab', async () => {
+    it('has no dry run option and explains what the sync does in the background', async () => {
+        const element = await mountReady({ ...SETTINGS, isAdmin: true });
+
+        expect(byId(element, 'dry-run')).toBeNull();
+        expect(byId(element, 'dry-run-wrapper')).toBeNull();
+        expect(byId(element, 'dry-run-banner')).toBeNull();
+        const text = byId(element, 'process-text').textContent;
+        expect(text).toContain('Only revenue milestones are synced');
+        expect(text).toContain('approver and the people on its assignments');
+        expect(text).toContain('created first');
+        expect(byId(element, 'sync-selected').label).toBe('Sync selected to Emburse');
+    });
+
+    it('uses allocation wording: no Project or Allocation key columns and no key warning', async () => {
+        const element = await mountReady();
+
+        const headers = Array.from(element.shadowRoot.querySelectorAll('th[scope="col"]')).map((th) => th.textContent.trim());
+        expect(headers).toEqual(expect.arrayContaining(['Milestone', 'Milestone status', 'Customer', 'Sync status', 'Last synced', 'Note']));
+        expect(headers).not.toContain('Project');
+        expect(headers).not.toContain('Allocation key');
+        expect(headers).not.toContain('Client number');
+        expect(byId(element, 'milestone-table').textContent).toContain('Customer A');
+        expect(byId(element, 'milestone-table').textContent).not.toContain('Allocation key is missing');
+        expect(byId(element, 'search').label).toBe('Search milestones or customers');
+    });
+
+    it('starts the sync for the selected milestones without a dry run argument and moves to the Status tab', async () => {
         LightningConfirm.open.mockResolvedValue(true);
         startSyncForMilestones.mockResolvedValue(QUEUED_RUN);
         const element = await mountReady();
-        // An operator never sees the Dry run checkbox; the setting decides.
-        expect(byId(element, 'dry-run')).toBeNull();
-        expect(byId(element, 'dry-run-banner')).not.toBeNull();
         setChecked(element, 'm1', true);
         setChecked(element, 'm3', true);
         await flushPromises();
@@ -339,40 +362,11 @@ describe('c-emburse-project-sync-console', () => {
         byId(element, 'sync-selected').click();
         await flushPromises();
 
-        expect(startSyncForMilestones).toHaveBeenCalledWith({ milestoneIds: ['m1', 'm3'], dryRun: true });
+        expect(LightningConfirm.open.mock.calls[0][0].message.toLowerCase()).not.toContain('dry run');
+        expect(startSyncForMilestones).toHaveBeenCalledWith({ milestoneIds: ['m1', 'm3'] });
         expect(element.shadowRoot.querySelector('lightning-tabset').activeTabValue).toBe('status');
         expect(byId(element, 'run-name').textContent).toBe('EPSR-00001');
         expect(byId(element, 'polling-note')).not.toBeNull();
-    });
-
-    it('starts a real sync for an operator when Default Dry Run is off', async () => {
-        LightningConfirm.open.mockResolvedValue(true);
-        startSyncForMilestones.mockResolvedValue({ ...QUEUED_RUN, dryRun: false });
-        const element = await mountReady({ ...SETTINGS, defaultDryRun: false });
-        expect(byId(element, 'dry-run-banner')).toBeNull();
-        setChecked(element, 'm1', true);
-        await flushPromises();
-
-        byId(element, 'sync-selected').click();
-        await flushPromises();
-
-        expect(startSyncForMilestones).toHaveBeenCalledWith({ milestoneIds: ['m1'], dryRun: false });
-    });
-
-    it('lets an administrator turn the dry run off', async () => {
-        LightningConfirm.open.mockResolvedValue(true);
-        startSyncForMilestones.mockResolvedValue({ ...QUEUED_RUN, dryRun: false });
-        const element = await mountReady({ ...SETTINGS, isAdmin: true });
-        expect(byId(element, 'dry-run').checked).toBe(true);
-        byId(element, 'dry-run').checked = false;
-        byId(element, 'dry-run').dispatchEvent(new CustomEvent('change'));
-        setChecked(element, 'm1', true);
-        await flushPromises();
-
-        byId(element, 'sync-selected').click();
-        await flushPromises();
-
-        expect(startSyncForMilestones).toHaveBeenCalledWith({ milestoneIds: ['m1'], dryRun: false });
     });
 
     it('keeps the user on the list and shows a sticky error toast when Apex refuses the sync', async () => {
@@ -581,7 +575,7 @@ describe('c-emburse-project-sync-console', () => {
         expect(getHistory).toHaveBeenCalledWith({ limitSize: 20 });
         const table = byId(element, 'history-table');
         expect(table.data[0].statusText).toBe('Completed with issues');
-        expect(table.data[0].dryRunText).toBe('Yes');
+        expect(table.data[0].dryRunText).toBeUndefined();
         expect(table.data[0].durationText).toBe('1 min 15 s');
     });
 

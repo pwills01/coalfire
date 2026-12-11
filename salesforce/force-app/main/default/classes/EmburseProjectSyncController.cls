@@ -1,6 +1,6 @@
 /**
- * Server side of the Emburse Sync Console tab "Project Sync" and of the milestone quick action "Sync to Emburse"
- * (CRTN-265/246, TDD-INT-002).
+ * Server side of the Emburse Sync Console tab "Allocation Sync" (revenue milestones to Emburse allocations) and of the
+ * milestone quick action "Sync to Emburse" (CRTN-265/246, TDD-INT-002).
  *
  * Every method checks a custom permission first (FeatureManagement.checkPermission): Emburse_Project_Sync_Run or
  * Emburse_Project_Sync_Admin. All reads use WITH USER_MODE (object and field access of the user); the Run and Item
@@ -82,12 +82,9 @@ public with sharing class EmburseProjectSyncController {
     public class MilestoneRowDto {
         @AuraEnabled public Id milestoneId;
         @AuraEnabled public String name;
-        @AuraEnabled public Id projectId;
-        @AuraEnabled public String projectName;
+        @AuraEnabled public String customerName;
         @AuraEnabled public String milestoneStatus;
         @AuraEnabled public Boolean closedForExpense;
-        @AuraEnabled public String allocationKey;
-        @AuraEnabled public String clientNumber;
         @AuraEnabled public String syncStatus;
         @AuraEnabled public Datetime lastSyncedAt;
         @AuraEnabled public String syncMessage;
@@ -107,7 +104,6 @@ public with sharing class EmburseProjectSyncController {
     /** Settings and state of the daily job for the console. */
     public class SettingsDto {
         @AuraEnabled public Boolean enabled;
-        @AuraEnabled public Boolean defaultDryRun;
         @AuraEnabled public Integer maxMilestones;
         @AuraEnabled public Boolean isAdmin;
         @AuraEnabled public Boolean isSandbox;
@@ -133,9 +129,10 @@ public with sharing class EmburseProjectSyncController {
     }
 
     /**
-     * One page of milestones with their sync status, for the selection list. Not cacheable by the browser logic of the
-     * console: after a sync the console refreshes the wire with refreshApex.
-     * @param searchTerm text matched in the milestone name, the project name and the allocation key; may be blank
+     * One page of REVENUE milestones (name ends with the Revenue_Milestone_Suffix__c setting) with their sync status, for the
+     * selection list. Not cacheable by the browser logic of the console: after a sync the console refreshes the wire with
+     * refreshApex.
+     * @param searchTerm text matched in the milestone name and the customer (account) name; may be blank
      * @param statusFilter value of pse__Status__c to keep, or blank for all
      * @param syncFilter ALL, NOT_SYNCED, SYNCED, FAILED or HELD; blank means ALL
      * @param pageSize rows per page, 1 to 100 (default 25)
@@ -157,7 +154,13 @@ public with sharing class EmburseProjectSyncController {
             List<String> conditions = new List<String>();
             if (String.isNotBlank(searchTerm)) {
                 binds.put('searchTerm', '%' + searchTerm.trim() + '%');
-                conditions.add('(Name LIKE :searchTerm OR pse__Project__r.Name LIKE :searchTerm OR External_Allocation_ID__c LIKE :searchTerm)');
+                conditions.add('(Name LIKE :searchTerm OR pse__Project__r.pse__Account__r.Name LIKE :searchTerm)');
+            }
+            // Only revenue milestones are synced (the same rule as allocationSync.revenueMilestoneNameSuffix in Mule).
+            String revenueSuffix = EmburseProjectSyncService.getSettings().revenueMilestoneSuffix;
+            if (String.isNotBlank(revenueSuffix)) {
+                binds.put('revenueSuffix', '%' + escapeLike(revenueSuffix.trim()));
+                conditions.add('Name LIKE :revenueSuffix');
             }
             if (String.isNotBlank(statusFilter)) {
                 binds.put('milestoneStatus', statusFilter.trim());
@@ -179,12 +182,12 @@ public with sharing class EmburseProjectSyncController {
             pageBinds.put('pageLimit', size);
             pageBinds.put('pageOffset', (page - 1) * size);
             List<pse__Milestone__c> milestones = Database.queryWithBinds(
-                'SELECT Id, Name, pse__Project__c, pse__Project__r.Name, pse__Project__r.External_Client_Number__c, '
-                + 'pse__Status__c, pse__Closed_for_Expense_Entry__c, External_Allocation_ID__c, '
+                'SELECT Id, Name, pse__Project__r.pse__Account__r.Name, '
+                + 'pse__Status__c, pse__Closed_for_Expense_Entry__c, '
                 + 'Emburse_Allocation_Sync_Status__c, Emburse_Allocation_Last_Synced__c, '
                 + 'Emburse_Allocation_Sync_Message__c, Emburse_Allocation_Last_Run__c '
                 + 'FROM pse__Milestone__c' + whereClause
-                + ' ORDER BY pse__Project__r.Name ASC, Name ASC, Id ASC LIMIT :pageLimit OFFSET :pageOffset',
+                + ' ORDER BY Name ASC, Id ASC LIMIT :pageLimit OFFSET :pageOffset',
                 pageBinds, AccessLevel.USER_MODE
             );
             for (pse__Milestone__c milestone : milestones) {
@@ -307,20 +310,20 @@ public with sharing class EmburseProjectSyncController {
     // ---------------------------------------------------------------- operator actions
 
     /**
-     * Starts a sync of the chosen milestones.
+     * Starts a sync of the chosen milestones. Whether it only checks or really sends is a backend setting
+     * (Default_Dry_Run__c of the Emburse Project Sync Setting, and Mule allocationSync.dryRun / writeEnabled); the console
+     * does not offer a choice.
      * @param milestoneIds Salesforce ids of pse__Milestone__c records, 1 to the setting maximum (at most 200)
-     * @param dryRun true for a dry run; null uses the Default_Dry_Run__c setting. While that setting is true, only an
-     *        administrator may start a real sync (nothing is written to Emburse before the first write is approved)
      * @return the queued Run
      * @throws AuraHandledException without permission, for invalid or invisible milestones, while a run is active, or
      *         on an unexpected error
      */
     @AuraEnabled
-    public static RunDto startSyncForMilestones(List<String> milestoneIds, Boolean dryRun) {
+    public static RunDto startSyncForMilestones(List<String> milestoneIds) {
         requireOperator();
         try {
             EmburseProjectSyncService.Settings settings = EmburseProjectSyncService.getSettings();
-            Boolean dry = resolveDryRun(dryRun, settings, isAdmin());
+            Boolean dry = settings.defaultDryRun == true;
             List<Id> ids = EmburseProjectSyncService.parseMilestoneIds(milestoneIds, settings.maxMilestonesPerRun);
             requireVisible(ids);
             Emburse_Project_Sync_Run__c run = EmburseProjectSyncService.startByMilestones(
@@ -337,14 +340,14 @@ public with sharing class EmburseProjectSyncController {
     }
 
     /**
-     * Starts a sync of one milestone (record page quick action). Uses the Default_Dry_Run__c setting.
+     * Starts a sync of one milestone (record page quick action).
      * @param milestoneId Salesforce id of the pse__Milestone__c the action was started on
      * @return the queued Run
      * @throws AuraHandledException without permission, for an invalid or invisible milestone, while a run is active
      */
     @AuraEnabled
     public static RunDto startSyncForMilestone(String milestoneId) {
-        return startSyncForMilestones(new List<String>{ milestoneId }, null);
+        return startSyncForMilestones(new List<String>{ milestoneId });
     }
 
     /**
@@ -443,24 +446,16 @@ public with sharing class EmburseProjectSyncController {
         MilestoneRowDto row = new MilestoneRowDto();
         row.milestoneId = milestone.Id;
         row.name = milestone.Name;
-        row.projectId = milestone.pse__Project__c;
-        row.projectName = milestone.pse__Project__r?.Name;
+        row.customerName = milestone.pse__Project__r?.pse__Account__r?.Name;
         row.milestoneStatus = milestone.pse__Status__c;
         row.closedForExpense = milestone.pse__Closed_for_Expense_Entry__c;
-        row.allocationKey = milestone.External_Allocation_ID__c;
-        row.clientNumber = milestone.pse__Project__r?.External_Client_Number__c;
         row.syncStatus = milestone.Emburse_Allocation_Sync_Status__c ?? EmburseProjectSyncService.SYNC_NOT_SYNCED;
         row.lastSyncedAt = milestone.Emburse_Allocation_Last_Synced__c;
         row.syncMessage = milestone.Emburse_Allocation_Sync_Message__c;
         row.lastRunRecordId = milestone.Emburse_Allocation_Last_Run__c;
+        // The allocation key is the milestone Id and the customer is the account of the project (Certinia requires it), so
+        // nothing blocks a row here. Whatever Emburse or the data cannot take is held or skipped by Mule and reported per milestone.
         row.canSync = true;
-        if (String.isBlank(row.allocationKey)) {
-            row.canSync = false;
-            row.blockReason = 'Allocation key is missing on the milestone.';
-        } else if (String.isBlank(row.clientNumber)) {
-            row.canSync = false;
-            row.blockReason = 'Client number is missing on the project.';
-        }
         return row;
     }
 
@@ -492,20 +487,12 @@ public with sharing class EmburseProjectSyncController {
     }
 
     /**
-     * A dry run is the default. While the setting Default_Dry_Run__c is true, a real sync is refused for everyone but
-     * an administrator.
-     * @param requested value sent by the console, may be null
-     * @param settings the settings record
-     * @param admin true for a user with the admin permission
-     * @return true for a dry run
-     * @throws EmburseProjectSyncException when a real sync is requested but not allowed yet
+     * Escapes the LIKE wildcards of a literal text.
+     * @param value text to match literally
+     * @return the text with backslash, percent and underscore escaped
      */
-    private static Boolean resolveDryRun(Boolean requested, EmburseProjectSyncService.Settings settings, Boolean admin) {
-        Boolean dry = requested ?? (settings.defaultDryRun == true);
-        if (!dry && settings.defaultDryRun == true && !admin) {
-            throw new EmburseProjectSyncException('Real syncs are not enabled yet. Run a dry run, or ask an administrator.');
-        }
-        return dry;
+    private static String escapeLike(String value) {
+        return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_');
     }
 
     /**
@@ -526,7 +513,6 @@ public with sharing class EmburseProjectSyncController {
         List<CronTrigger> jobs = EmburseProjectSyncScheduler.findJobsOrEmpty();
         SettingsDto dto = new SettingsDto();
         dto.enabled = settings.enabled;
-        dto.defaultDryRun = settings.defaultDryRun;
         dto.maxMilestones = settings.maxMilestonesPerRun;
         dto.isAdmin = admin;
         // Sandbox hosts contain '.sandbox.' (Organization is not readable by every user).

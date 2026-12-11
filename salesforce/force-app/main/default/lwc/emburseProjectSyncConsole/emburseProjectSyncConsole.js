@@ -42,8 +42,6 @@ const DATE_TIME_ATTRIBUTES = { year: 'numeric', month: 'short', day: '2-digit', 
 
 const ITEM_COLUMNS = [
     { label: 'Milestone', fieldName: 'milestoneName', type: 'text' },
-    { label: 'Project', fieldName: 'projectName', type: 'text' },
-    { label: 'Allocation key', fieldName: 'allocationKey', type: 'text', initialWidth: 160 },
     { label: 'Result', fieldName: 'outcomeText', type: 'text', initialWidth: 170 },
     { label: 'Reason', fieldName: 'reason', type: 'text', initialWidth: 200 },
     { label: 'What it means', fieldName: 'meaning', type: 'text', wrapText: true },
@@ -63,7 +61,6 @@ const HISTORY_COLUMNS = [
     { label: 'Run', fieldName: 'name', type: 'text', initialWidth: 120 },
     { label: 'Trigger', fieldName: 'triggerType', type: 'text', initialWidth: 120 },
     { label: 'Status', fieldName: 'statusText', type: 'text' },
-    { label: 'Dry run', fieldName: 'dryRunText', type: 'text', initialWidth: 90 },
     { label: 'Started', fieldName: 'startedAt', type: 'date', typeAttributes: DATE_TIME_ATTRIBUTES },
     { label: 'Duration', fieldName: 'durationText', type: 'text', initialWidth: 110 },
     { label: 'Received', fieldName: 'received', type: 'number', initialWidth: 100 },
@@ -74,7 +71,7 @@ const HISTORY_COLUMNS = [
 ];
 
 /**
- * Project Export tab of the Emburse Sync Console (Certinia milestones to Emburse allocations, CRTN-265/246).
+ * Allocation Sync tab of the Emburse Sync Console (Certinia revenue milestones to Emburse allocations, CRTN-265/246).
  * Select milestones and sync them, follow the run on the Status tab, retry what failed from Status or History.
  * The daily job is backend only: this component shows when it runs and never schedules anything.
  * Operators need the custom permission Emburse_Project_Sync_Run (or the admin one); Apex checks the same permissions.
@@ -98,7 +95,6 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
     pageNumber = 1;
     selectedIds = [];
     selectionNote = '';
-    dryRunChecked = true;
     page;
     listError;
     statusOptions = [{ label: 'All statuses', value: ALL }];
@@ -153,7 +149,7 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
 
     connectedCallback() {
         if (!this.hasPermission) {
-            this.accessError = 'You do not have permission to use Project Sync. Ask your administrator for the Emburse Project Sync permission set.';
+            this.accessError = 'You do not have permission to use Allocation Sync. Ask your administrator for the Emburse Project Sync permission set.';
             this.isLoading = false;
             return;
         }
@@ -172,10 +168,6 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
 
     get hasAccess() {
         return this.hasPermission && !this.accessError && !!this.settings;
-    }
-
-    get isAdmin() {
-        return !!(this.settings && this.settings.isAdmin);
     }
 
     get environmentLabel() {
@@ -201,13 +193,9 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         return this.hasAccess ? (this.statusFilter === ALL ? '' : this.statusFilter) : undefined;
     }
 
-    /** An administrator chooses; everybody else follows the Default Dry Run setting. */
-    get effectiveDryRun() {
-        return this.isAdmin ? this.dryRunChecked : !!(this.settings && this.settings.defaultDryRun);
-    }
-
-    get dryRunBanner() {
-        return this.effectiveDryRun ? 'Dry run: Emburse is read and the result is reported, nothing is sent to Emburse.' : '';
+    /** What the sync does in the background, shown on the Select and sync tab. */
+    get processText() {
+        return 'Only revenue milestones are synced. For each milestone the sync first checks that the approver and the people on its assignments exist in Emburse, with their entities (subsidiary, cost center, practice). A missing person or entity is created first, and then the allocation is sent.';
     }
 
     get dailyJobText() {
@@ -276,7 +264,7 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
     }
 
     get syncLabel() {
-        return this.effectiveDryRun ? 'Dry run selected' : 'Sync selected to Emburse';
+        return 'Sync selected to Emburse';
     }
 
     get pageAllChecked() {
@@ -344,8 +332,9 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         if (!this.currentRun) {
             return '';
         }
-        const mode = this.currentRun.dryRun ? 'Dry run (nothing sent to Emburse)' : 'Real sync';
-        return `Started by: ${this.currentRun.triggerType}. ${mode}.`;
+        // A backend check-only run (Default Dry Run setting) is still said as such, so nobody reads its result as a real sync.
+        const mode = this.currentRun.dryRun ? ' Check only: nothing was sent to Emburse.' : '';
+        return `Started by: ${this.currentRun.triggerType}.${mode}`;
     }
 
     get retryRunLabel() {
@@ -381,9 +370,6 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         try {
             this.settings = await getSettings();
             this.accessError = undefined;
-            if (initial) {
-                this.dryRunChecked = this.settings.defaultDryRun !== false;
-            }
         } catch (error) {
             if (initial) {
                 this.accessError = reduceError(error);
@@ -401,7 +387,6 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
             this.history = (rows || []).map((row) => ({
                 ...row,
                 statusText: statusLabel(row.status),
-                dryRunText: row.dryRun ? 'Yes' : 'No',
                 durationText: durationText(row.durationSeconds)
             }));
         } catch (error) {
@@ -533,28 +518,21 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         this.selectionNote = '';
     }
 
-    handleDryRunChange(event) {
-        this.dryRunChecked = event.target.checked;
-    }
-
     async handleSync() {
         if (this.syncDisabled) {
             return;
         }
         const ids = [...this.selectedIds];
-        const dryRun = this.effectiveDryRun;
         const confirmed = await LightningConfirm.open({
-            message: dryRun
-                ? `Start a dry run for ${ids.length} milestone(s)? Emburse is read and the result is reported, nothing is sent to Emburse.`
-                : `Send ${ids.length} milestone allocation(s) to Emburse now?`,
-            label: dryRun ? 'Confirm dry run' : 'Confirm sync',
+            message: `Sync ${ids.length} revenue milestone(s) to Emburse now? The people and entities they need are checked and created first, then the allocations are sent.`,
+            label: 'Confirm sync',
             variant: 'header',
-            theme: dryRun ? 'info' : 'warning'
+            theme: 'warning'
         });
         if (!confirmed) {
             return;
         }
-        await this.launch(() => startSyncForMilestones({ milestoneIds: ids, dryRun }));
+        await this.launch(() => startSyncForMilestones({ milestoneIds: ids }));
     }
 
     // ---------------------------------------------------------------- retry
@@ -602,7 +580,7 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
             this.activeTab = 'status';
             this.dispatchEvent(
                 new ShowToastEvent({
-                    title: run.dryRun ? 'Dry run queued' : 'Sync queued',
+                    title: 'Sync queued',
                     message: `${run.name} was queued. The status refreshes automatically.`,
                     variant: 'success'
                 })
