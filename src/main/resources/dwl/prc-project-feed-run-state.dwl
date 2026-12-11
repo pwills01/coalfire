@@ -17,6 +17,7 @@ AllocationOutcomes::runState(
 	vars.finishedAt,
 	vars.outcomes default [],
 	vars.runError,
-	p('allocationSync.reportOutcomesMax') as Number
+	p('allocationSync.reportOutcomesMax') as Number,
+	vars.personReport default null
 )
 // end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed

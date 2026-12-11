@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, new file, 2026-12-11) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     Module tests of the rules confirmed on 2026-12-11 (all of them are properties: allocationSync.*). Synthetic data only.
+	     Catalog IDs: PR-SQL (revenue milestone filter, assignments child query), PR-MAP (type, approver, filterTerms1), PR-LC (holds).
+	     ===================================================================== -->
+	<munit:config name="project-feed-allocation-rules-test-suite.xml" />
+
+	<munit:test name="PR-SQL-01-revenue-filter-and-assignments" doc:name="PR-SQL revenue filter and assignments">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "MILESTONE", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Id", clientNumberField: "pse__Account__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "", udf1Field: "", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "", useSendFlag: false,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	milestoneCloseDateField: "", milestoneUdf1Field: "", milestoneUdf2Field: "", closedDateTimeSuffix: "",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: true, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: "",
+	approverIdField: "Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c", approverNameField: "Expense_reports_approver__r.Name", onMissingApprover: "OMIT",
+	filterTerms1Enabled: true, assignmentRelationship: "pse__Assignments__r", assignmentStatusField: "pse__Status__c", assignmentStatuses: "Tentative,Scheduled",
+	assignmentPersonIdField: "pse__Resource__r.pse__Salesforce_User__r.EE_ID__c",
+	typeField: "pse__Project_Type__c", typeInternalValue: "Internal", typeCustomerValue: "Customer Project", revenueMilestoneNameSuffix: "Revenue Milestone"
+}
+var runNow = |2026-12-11T10:00:00Z|
+var rec = {
+	Id: "a0Y000000000001AAA", Name: "Synthetic Revenue Milestone", pse__Status__c: "Planned", pse__Closed_for_Expense_Entry__c: false,
+	Expense_reports_approver__r: { Name: "Synthetic Approver", pse__Salesforce_User__r: { EE_ID__c: "001669" } },
+	pse__Assignments__r: { totalSize: 3, done: true, records: [
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "000042" } } },
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "001669" } } },
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "000042" } } } ] },
+	pse__Project__r: { Name: "Synthetic Project", CurrencyIsoCode: "USD", pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+		pse__Project_Type__c: "Customer Project", pse__Account__c: "001000000000001AAA", pse__Account__r: { Name: "Synthetic Client" } }
+}
+---
+{
+	all: AllocationMap::soql(cfg, { mode: "ALL", projectIds: [], milestoneIds: [] }),
+	byId: AllocationMap::soql(cfg, { mode: "BY_ID", projectIds: [], milestoneIds: ["a0Y000000000001AAA"] }),
+	noSuffix: AllocationMap::soql(cfg update { case .revenueMilestoneNameSuffix -> "" }, { mode: "ALL", projectIds: [], milestoneIds: [] }),
+	badSuffix: AllocationMap::soql(cfg update { case .revenueMilestoneNameSuffix -> "x' OR '1'='1" }, { mode: "ALL", projectIds: [], milestoneIds: [] }),
+	noTerms: AllocationMap::soql(cfg update { case .filterTerms1Enabled -> false }, { mode: "ALL", projectIds: [], milestoneIds: [] }),
+	badStatus: AllocationMap::soql(cfg update { case .assignmentStatuses -> "Scheduled') OR (Id != null" }, { mode: "ALL", projectIds: [], milestoneIds: [] }),
+	badRel: AllocationMap::soql(cfg update { case .assignmentRelationship -> "pse__Assignments__r; DELETE" }, { mode: "ALL", projectIds: [], milestoneIds: [] })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.all.invalid]" is="#[MunitTools::nullValue()]" doc:name="valid" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::containsString(&quot;WHERE Name LIKE '%Revenue Milestone'&quot;)]" doc:name="revenue milestones only" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::containsString(&quot;(SELECT pse__Resource__r.pse__Salesforce_User__r.EE_ID__c FROM pse__Assignments__r WHERE pse__Status__c IN ('Tentative','Scheduled'))&quot;)]" doc:name="assignments child query with the configured statuses" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::not(MunitTools::containsString(&quot;Id, Id&quot;))]" doc:name="Id not selected twice" />
+			<munit-tools:assert-that expression="#[payload.all.soql]" is="#[MunitTools::containsString(&quot;pse__Project__r.pse__Project_Type__c&quot;)]" doc:name="project type read through the project lookup" />
+			<munit-tools:assert-that expression="#[payload.byId.soql]" is="#[MunitTools::containsString(&quot;Name LIKE '%Revenue Milestone' AND (Id IN ('a0Y000000000001AAA'))&quot;)]" doc:name="revenue filter also applies by id" />
+			<munit-tools:assert-that expression="#[payload.noSuffix.soql]" is="#[MunitTools::not(MunitTools::containsString(&quot;LIKE&quot;))]" doc:name="filter off when the suffix is blank" />
+			<munit-tools:assert-that expression="#[payload.badSuffix.invalid]" is="#[MunitTools::notNullValue()]" doc:name="suffix with quotes refused" />
+			<munit-tools:assert-that expression="#[payload.noTerms.soql]" is="#[MunitTools::not(MunitTools::containsString(&quot;pse__Assignments__r&quot;))]" doc:name="no child query when filterTerms1 is off" />
+			<munit-tools:assert-that expression="#[payload.badStatus.invalid]" is="#[MunitTools::notNullValue()]" doc:name="status with quotes refused" />
+			<munit-tools:assert-that expression="#[payload.badRel.invalid]" is="#[MunitTools::notNullValue()]" doc:name="relationship name refused" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PR-MAP-01-type-approver-and-filter-terms" doc:name="PR-MAP type, approver and filterTerms1">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+var cfg = {
+	granularity: "MILESTONE", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Id", clientNumberField: "pse__Account__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "", udf1Field: "", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "", useSendFlag: false,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	milestoneCloseDateField: "", milestoneUdf1Field: "", milestoneUdf2Field: "", closedDateTimeSuffix: "",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: true, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: "",
+	approverIdField: "Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c", approverNameField: "Expense_reports_approver__r.Name", onMissingApprover: "OMIT",
+	filterTerms1Enabled: true, assignmentRelationship: "pse__Assignments__r", assignmentStatusField: "pse__Status__c", assignmentStatuses: "Tentative,Scheduled",
+	assignmentPersonIdField: "pse__Resource__r.pse__Salesforce_User__r.EE_ID__c",
+	typeField: "pse__Project_Type__c", typeInternalValue: "Internal", typeCustomerValue: "Customer Project", revenueMilestoneNameSuffix: "Revenue Milestone"
+}
+var runNow = |2026-12-11T10:00:00Z|
+var rec = {
+	Id: "a0Y000000000001AAA", Name: "Synthetic Revenue Milestone", pse__Status__c: "Planned", pse__Closed_for_Expense_Entry__c: false,
+	Expense_reports_approver__r: { Name: "Synthetic Approver", pse__Salesforce_User__r: { EE_ID__c: "001669" } },
+	pse__Assignments__r: { totalSize: 3, done: true, records: [
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "000042" } } },
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "001669" } } },
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "000042" } } } ] },
+	pse__Project__r: { Name: "Synthetic Project", CurrencyIsoCode: "USD", pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+		pse__Project_Type__c: "Customer Project", pse__Account__c: "001000000000001AAA", pse__Account__r: { Name: "Synthetic Client" } }
+}
+---
+{
+	customer: AllocationMap::toAllocation(rec, cfg, false, runNow),
+	internal: AllocationMap::toAllocation(rec update { case .pse__Project__r.pse__Project_Type__c -> "Internal" }, cfg, false, runNow),
+	unknownType: AllocationMap::typeCodeOf(rec update { case .pse__Project__r.pse__Project_Type__c -> "Other" }, cfg),
+	oldRule: AllocationMap::typeCodeOf(rec update { case .pse__Project__r.pse__Account__c -> "1" }, cfg update { case .typeField -> "" case .clientNumberField -> "pse__Account__c" case .internalClientNumber -> "1" }),
+	noApprover: AllocationMap::toAllocation(rec update { case .Expense_reports_approver__r -> null }, cfg, false, runNow),
+	noAssignments: AllocationMap::toAllocation(rec update { case .pse__Assignments__r -> { totalSize: 0, done: true, records: [] } }, cfg, false, runNow),
+	termsOff: AllocationMap::toAllocation(rec, cfg update { case .filterTerms1Enabled -> false }, false, runNow),
+	needed: AllocationMap::personsNeeded(rec, cfg),
+	number: AllocationMap::keyOf(rec, cfg)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.number]" is="#[MunitTools::equalTo('a0Y000000000001AAA')]" doc:name="allocationNumber is the Milestone Id" />
+			<munit-tools:assert-that expression="#[payload.customer.allocationNumber]" is="#[MunitTools::equalTo('a0Y000000000001AAA')]" doc:name="allocationNumber in the body" />
+			<munit-tools:assert-that expression="#[payload.customer.clientNumber]" is="#[MunitTools::equalTo('001000000000001AAA')]" doc:name="clientNumber is the Account Id" />
+			<munit-tools:assert-that expression="#[payload.customer.clientName]" is="#[MunitTools::equalTo('Synthetic Client')]" doc:name="clientName is the account name" />
+			<munit-tools:assert-that expression="#[payload.customer.'type']" is="#[MunitTools::equalTo('C')]" doc:name="Customer Project is C" />
+			<munit-tools:assert-that expression="#[payload.internal.'type']" is="#[MunitTools::equalTo('NC')]" doc:name="Internal is NC" />
+			<munit-tools:assert-that expression="#[payload.unknownType]" is="#[MunitTools::nullValue()]" doc:name="unknown project type has no code" />
+			<munit-tools:assert-that expression="#[payload.oldRule]" is="#[MunitTools::equalTo('NC')]" doc:name="without typeField the old client number rule applies" />
+			<munit-tools:assert-that expression="#[payload.customer.udaPersons[0].personUniqueId]" is="#[MunitTools::equalTo('001669')]" doc:name="approver as udaPersons, padded id kept" />
+			<munit-tools:assert-that expression="#[payload.customer.udaPersons[0].name]" is="#[MunitTools::equalTo('Synthetic Approver')]" doc:name="approver name" />
+			<munit-tools:assert-that expression="#[payload.customer.filterTerms1]" is="#[MunitTools::equalTo(['000042', '001669'])]" doc:name="filterTerms1: distinct, sorted, text" />
+			<munit-tools:assert-that expression="#[payload.noApprover.udaPersons]" is="#[MunitTools::nullValue()]" doc:name="no approver: allocation goes without udaPersons" />
+			<munit-tools:assert-that expression="#[payload.noAssignments.filterTerms1]" is="#[MunitTools::nullValue()]" doc:name="no assignments: filterTerms1 left out" />
+			<munit-tools:assert-that expression="#[payload.termsOff.filterTerms1]" is="#[MunitTools::nullValue()]" doc:name="filterTerms1 off by configuration" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.needed)]" is="#[MunitTools::equalTo(2)]" doc:name="people needed: approver and assignees, once each" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PR-LC-01-holds-from-the-confirmed-rules" doc:name="PR-LC holds">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+output application/java
+var cfg = {
+	granularity: "MILESTONE", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Id", clientNumberField: "pse__Account__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "", udf1Field: "", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "", useSendFlag: false,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	milestoneCloseDateField: "", milestoneUdf1Field: "", milestoneUdf2Field: "", closedDateTimeSuffix: "",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "HOLD",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: true, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: "",
+	approverIdField: "Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c", approverNameField: "Expense_reports_approver__r.Name", onMissingApprover: "OMIT",
+	filterTerms1Enabled: true, assignmentRelationship: "pse__Assignments__r", assignmentStatusField: "pse__Status__c", assignmentStatuses: "Tentative,Scheduled",
+	assignmentPersonIdField: "pse__Resource__r.pse__Salesforce_User__r.EE_ID__c",
+	typeField: "pse__Project_Type__c", typeInternalValue: "Internal", typeCustomerValue: "Customer Project", revenueMilestoneNameSuffix: "Revenue Milestone"
+}
+var runNow = |2026-12-11T10:00:00Z|
+var rec = {
+	Id: "a0Y000000000001AAA", Name: "Synthetic Revenue Milestone", pse__Status__c: "Planned", pse__Closed_for_Expense_Entry__c: false,
+	Expense_reports_approver__r: { Name: "Synthetic Approver", pse__Salesforce_User__r: { EE_ID__c: "001669" } },
+	pse__Assignments__r: { totalSize: 3, done: true, records: [
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "000042" } } },
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "001669" } } },
+		{ pse__Resource__r: { pse__Salesforce_User__r: { EE_ID__c: "000042" } } } ] },
+	pse__Project__r: { Name: "Synthetic Project", CurrencyIsoCode: "USD", pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+		pse__Project_Type__c: "Customer Project", pse__Account__c: "001000000000001AAA", pse__Account__r: { Name: "Synthetic Client" } }
+}
+---
+{
+	ok: AllocationLifecycle::decide(rec, cfg, null, runNow),
+	unknownType: AllocationLifecycle::decide(rec update { case .pse__Project__r.pse__Project_Type__c -> "Other" }, cfg, null, runNow),
+	missingOmit: AllocationLifecycle::decide(rec update { case .Expense_reports_approver__r -> null }, cfg, null, runNow),
+	missingHold: AllocationLifecycle::decide(rec update { case .Expense_reports_approver__r -> null }, cfg update { case .onMissingApprover -> "HOLD" }, null, runNow),
+	noEeId: AllocationLifecycle::decide(rec update { case .Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c -> null }, cfg update { case .onMissingApprover -> "HOLD" }, null, runNow)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.ok.outcome]" is="#[MunitTools::equalTo('PENDING')]" doc:name="complete milestone is pending" />
+			<munit-tools:assert-that expression="#[payload.unknownType.reason]" is="#[MunitTools::equalTo('TYPE_UNKNOWN')]" doc:name="unknown type held" />
+			<munit-tools:assert-that expression="#[payload.missingOmit.outcome]" is="#[MunitTools::equalTo('PENDING')]" doc:name="missing approver is sent without udaPersons (OMIT)" />
+			<munit-tools:assert-that expression="#[payload.missingHold.reason]" is="#[MunitTools::equalTo('APPROVER_MISSING')]" doc:name="missing approver held when configured to HOLD" />
+			<munit-tools:assert-that expression="#[payload.noEeId.reason]" is="#[MunitTools::equalTo('APPROVER_MISSING')]" doc:name="approver without a Paylocity id held when configured to HOLD" />
+		</munit:validation>
+	</munit:test>
+	<munit:test name="PR-OUT-01-requested-milestone-that-was-not-returned-is-skipped" doc:name="PR-OUT not returned">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationOutcomes
+output application/java
+var cfg = { granularity: "MILESTONE", revenueMilestoneNameSuffix: "Revenue Milestone" }
+var records = [{ Id: "a0Y000000000001AAA" }]
+---
+{
+	missing: AllocationOutcomes::notReturned({ mode: "BY_ID", milestoneIds: ["a0Y000000000001AAA", "a0Y000000000002AAA", "a0Y000000000002AAA"] }, records, cfg),
+	short15: AllocationOutcomes::notReturned({ mode: "BY_ID", milestoneIds: ["a0Y000000000001"] }, records, cfg),
+	noSuffix: AllocationOutcomes::notReturned({ mode: "BY_ID", milestoneIds: ["a0Y000000000002AAA"] }, records, cfg update { case .revenueMilestoneNameSuffix -> "" }),
+	all: AllocationOutcomes::notReturned({ mode: "ALL", milestoneIds: [] }, records, cfg),
+	project: AllocationOutcomes::notReturned({ mode: "BY_ID", milestoneIds: ["a0Y000000000002AAA"] }, records, cfg update { case .granularity -> "PROJECT" })
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.missing)]" is="#[MunitTools::equalTo(1)]" doc:name="one missing id, listed once" />
+			<munit-tools:assert-that expression="#[payload.missing[0].recordId]" is="#[MunitTools::equalTo('a0Y000000000002AAA')]" doc:name="the missing id" />
+			<munit-tools:assert-that expression="#[payload.missing[0].outcome]" is="#[MunitTools::equalTo('SKIPPED')]" doc:name="SKIPPED" />
+			<munit-tools:assert-that expression="#[payload.missing[0].reason]" is="#[MunitTools::equalTo('NOT_REVENUE_MILESTONE')]" doc:name="reason" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.short15)]" is="#[MunitTools::equalTo(0)]" doc:name="15 character id matches the 18 character record" />
+			<munit-tools:assert-that expression="#[payload.noSuffix[0].reason]" is="#[MunitTools::equalTo('MILESTONE_NOT_FOUND')]" doc:name="without the suffix rule it is not found" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.all)]" is="#[MunitTools::equalTo(0)]" doc:name="ALL run: nothing requested" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.project)]" is="#[MunitTools::equalTo(0)]" doc:name="PROJECT granularity: not applicable" />
+		</munit:validation>
+	</munit:test>
+</mule>
+<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, revenue milestones, type, new file, 2026-12-11) -->

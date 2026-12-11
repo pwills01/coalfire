@@ -94,6 +94,301 @@ not ExpenseImport::lockIsStale(
 		<logger level="INFO" message="#[vars.correlationId ++ ' prc-project-feed-start done runId=' ++ vars.runId ++ ' status=202 elapsedMs=' ++ ((now() as Number {unit: 'milliseconds'}) - vars.startMs)]" category="com.coalfire.prc" doc:name="Log start done" />
 	</sub-flow>
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
+	<!-- People step of a run (confirmed order: persons, then person entities, then the allocation). Runs after "decide" and before the allocations are sent.
+	     Who: the approver and the assigned resources (Paylocity ids) of the milestones of THIS run that are PENDING or UNCHANGED, never the whole workforce.
+	     What: the resources are read from Certinia, decided against personSync state (hash of the last send), and sent: POST /v4/persons/batch (create or update),
+	     PATCH status Deleted for an inactive resource, then the person entities (SUBSIDIARY, PRACTICE, COST) with GET first, then POST a missing type or PUT a changed code.
+	     Rules: a dry run, personSync.writeEnabled=false or personSync.enabled=false sends nothing to Emburse (the report shows WOULD_SEND / WOULD_SYNC).
+	     A failure of this step is reported and never stops the allocations ("try sending it anyway").
+	     Input : vars.decisions, vars.feedRecords, vars.feedCfg, vars.runReq, vars.writeActive
+	     Output: vars.personReport = { persons, personEntities, error? } for the run report (no names, no e-mail addresses), or null when the step is off. -->
+	<sub-flow name="prc-project-feed-people-subflow" doc:name="prc-project-feed-people-subflow">
+		<set-variable variableName="personReport" value="#[null]" doc:name="personReport" />
+		<try doc:name="People (never stops the allocations)">
+			<!-- read once per run; a caller (a test) may set personCfg first -->
+			<choice doc:name="Configuration loaded?">
+				<when expression="#[vars.personCfg == null]">
+					<ee:transform doc:name="Load person sync configuration">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personCfg" resource="dwl/prc-person-sync-config.dwl" />
+						</ee:variables>
+					</ee:transform>
+				</when>
+			</choice>
+			<choice doc:name="Person sync enabled?">
+				<when expression="#[vars.personCfg.enabled]">
+					<set-variable variableName="personWriteActive" value="#[(not vars.runReq.dryRun) and vars.personCfg.writeEnabled]" doc:name="personWriteActive" />
+					<set-variable variableName="personOutcomes" value="#[[]]" doc:name="personOutcomes" />
+					<set-variable variableName="entityOutcomes" value="#[[]]" doc:name="entityOutcomes" />
+					<set-variable variableName="personContacts" value="#[[]]" doc:name="personContacts" />
+					<ee:transform doc:name="People needed by this run">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personIds">
+								<![CDATA[%dw 2.0
+import modules::AllocationMap
+output application/java
+var inRun = (vars.decisions filter ((d) -> ["PENDING", "UNCHANGED"] contains d.outcome)) map ((d) -> d.recordId)
+---
+((vars.feedRecords filter ((r) -> inRun contains r.Id)) flatMap ((r) -> AllocationMap::personsNeeded(r, vars.feedCfg))) distinctBy $]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<ee:transform doc:name="Contact queries (chunks of ids)">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personSoqls">
+								<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+PersonMap::idChunks(vars.personIds filter ((id) -> PersonMap::validId(id)), vars.personCfg.queryChunk) map ((c) -> PersonMap::soql(vars.personCfg, c))]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<foreach collection="#[vars.personSoqls]" doc:name="Each chunk of ids">
+						<choice doc:name="Query valid?">
+							<when expression="#[payload.invalid != null]">
+								<raise-error type="APP:BAD_REQUEST" description="#['Invalid person sync configuration: ' ++ payload.invalid]" doc:name="Raise BAD_REQUEST (person configuration)" />
+							</when>
+						</choice>
+						<set-variable variableName="feedSoql" value="#[payload.soql]" doc:name="feedSoql (contacts)" />
+						<flow-ref name="sys-certinia-query-feed-records-subflow" doc:name="sys-certinia contacts" />
+						<set-variable variableName="personContacts" value="#[vars.personContacts ++ payload]" doc:name="append contacts" />
+					</foreach>
+
+					<!-- decide: last sent state against what Certinia says now -->
+					<os:retrieve-all objectStore="Person_Sync_State_Store" doc:name="Last sent person state" />
+					<ee:transform doc:name="Decide per person">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personState">
+								<![CDATA[%dw 2.0
+output application/java
+---
+(payload default {}) mapObject ((v, k) -> (k): read(v as String, "application/json"))]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<ee:transform doc:name="Person decisions">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personDecisions">
+								<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+PersonMap::decideAll(vars.personIds, vars.personContacts, vars.personCfg, vars.personState)]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<ee:transform doc:name="Persons to send in batches, persons to mark Deleted">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personUpsertChunks">
+								<![CDATA[%dw 2.0
+import divideBy from dw::core::Arrays
+output application/java
+---
+(vars.personDecisions filter ((d) -> (d.outcome == "PENDING") and (d.action == "UPSERT"))) divideBy (if (vars.personCfg.batchSize < 1) 75 else vars.personCfg.batchSize)]]>
+							</ee:set-variable>
+							<ee:set-variable variableName="personPatches">
+								<![CDATA[%dw 2.0
+output application/java
+---
+vars.personDecisions filter ((d) -> (d.outcome == "PENDING") and (d.action == "PATCH"))]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+
+					<!-- send persons (a real run only; otherwise the outcomes are WOULD_SEND / WOULD_DELETE) -->
+					<set-variable variableName="personResults" value="#[[]]" doc:name="personResults" />
+					<choice doc:name="Write persons?">
+						<when expression="#[vars.personWriteActive]">
+							<foreach collection="#[vars.personUpsertChunks]" doc:name="Each batch of persons">
+								<set-variable variableName="personBatch" value="#[payload]" doc:name="personBatch" />
+								<try doc:name="Send this batch of persons">
+									<set-variable variableName="personCall" value="#[{ method: 'POST', path: '/v4/persons/batch', body: (vars.personBatch map ((d) -> d.body)), idempotent: true }]" doc:name="personCall batch" />
+									<flow-ref name="sys-emburse-person-call-subflow" doc:name="sys-emburse person call" />
+									<ee:transform doc:name="Batch answer to results">
+										<ee:message />
+										<ee:variables>
+											<ee:set-variable variableName="personResults"><![CDATA[%dw 2.0
+output application/java
+var answer = if (payload is Array) payload else []
+---
+vars.personResults ++ (answer map ((a) -> { personUniqueId: (a.personUniqueId default null) as String, result: a.result default "FAIL", errorMessage: a.errorMessage default null }))]]></ee:set-variable>
+										</ee:variables>
+									</ee:transform>
+									<error-handler>
+										<on-error-continue type="ANY" logException="true" doc:name="Batch failed: its persons become FAILED">
+											<ee:transform doc:name="Batch results as FAIL">
+												<ee:message />
+												<ee:variables>
+													<ee:set-variable variableName="personResults"><![CDATA[%dw 2.0
+import modules::AllocationOutcomes
+output application/java
+---
+vars.personResults ++ (vars.personBatch map ((d) -> { personUniqueId: d.personUniqueId, result: "FAIL", errorMessage: AllocationOutcomes::clip((error.errorType.identifier default "ERROR") ++ ": " ++ (error.description default ""), 200) }))]]></ee:set-variable>
+												</ee:variables>
+											</ee:transform>
+										</on-error-continue>
+									</error-handler>
+								</try>
+							</foreach>
+							<foreach collection="#[vars.personPatches]" doc:name="Each person to mark Deleted">
+								<set-variable variableName="personItem" value="#[payload]" doc:name="personItem" />
+								<try doc:name="Mark this person Deleted">
+									<set-variable variableName="personCall" value="#[{ method: 'PATCH', path: '/v4/persons/' ++ vars.personItem.personUniqueId, body: vars.personItem.body, idempotent: true }]" doc:name="personCall patch" />
+									<flow-ref name="sys-emburse-person-call-subflow" doc:name="sys-emburse person call" />
+									<set-variable variableName="personResults" value="#[vars.personResults ++ [{ personUniqueId: vars.personItem.personUniqueId, result: (if ([200, 204] contains vars.personCallStatus) 'SUCCESS' else 'FAIL'), errorMessage: (if ([200, 204] contains vars.personCallStatus) null else ('HTTP ' ++ (vars.personCallStatus as String))) }]]" doc:name="append patch result" />
+									<error-handler>
+										<on-error-continue type="ANY" logException="true" doc:name="Patch failed: this person becomes FAILED">
+											<set-variable variableName="personResults" value="#[vars.personResults ++ [{ personUniqueId: vars.personItem.personUniqueId, result: 'FAIL', errorMessage: ((error.errorType.identifier default 'ERROR') ++ ': ' ++ (error.description default '')) }]]" doc:name="append patch failure" />
+										</on-error-continue>
+									</error-handler>
+								</try>
+							</foreach>
+						</when>
+					</choice>
+					<ee:transform doc:name="Person outcomes">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personOutcomes">
+								<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+PersonMap::finalize(vars.personDecisions, vars.personResults, vars.runReq.dryRun, vars.personWriteActive)]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<choice doc:name="Remember persons?">
+						<when expression="#[vars.personWriteActive]">
+							<foreach collection="#[vars.personOutcomes filter ((o) -> ['SENT', 'DELETED'] contains o.outcome)]" doc:name="Each person sent">
+								<os:store key="#['person:' ++ payload.personUniqueId]" objectStore="Person_Sync_State_Store" doc:name="Remember person hash">
+									<os:value>#[write({ hash: payload.hash, status: payload.status }, 'application/json') as String]</os:value>
+								</os:store>
+							</foreach>
+						</when>
+					</choice>
+
+					<!-- person entities: only for persons that are Active in Emburse (sent now, kept, or about to be sent) -->
+					<ee:transform doc:name="Entity decisions">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="entityDecisions">
+								<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+PersonMap::entityDecisions(vars.personOutcomes, vars.personContacts, vars.personCfg, vars.personState)]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<set-variable variableName="entityResults" value="#[[]]" doc:name="entityResults" />
+					<choice doc:name="Write entities?">
+						<when expression="#[vars.personWriteActive]">
+							<foreach collection="#[vars.entityDecisions filter ((d) -> d.outcome == 'PENDING')]" doc:name="Each person's entities">
+								<set-variable variableName="entityItem" value="#[payload]" doc:name="entityItem" />
+								<try doc:name="Sync this person's entities">
+									<set-variable variableName="personCall" value="#[{ method: 'GET', path: '/v4/persons/' ++ vars.entityItem.personUniqueId ++ '/person-entities', body: null, idempotent: true }]" doc:name="personCall read entities" />
+									<flow-ref name="sys-emburse-person-call-subflow" doc:name="sys-emburse person call (read)" />
+									<ee:transform doc:name="Plan: POST missing, PUT changed">
+										<ee:message />
+										<ee:variables>
+											<ee:set-variable variableName="entityPlan"><![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+PersonMap::plan(vars.entityItem.desired, if (vars.personCallStatus == 200) payload else []) filter ((e) -> e.op != "NONE")]]></ee:set-variable>
+										</ee:variables>
+									</ee:transform>
+									<foreach collection="#[vars.entityPlan]" doc:name="Each entity call">
+										<set-variable variableName="entityCall" value="#[payload]" doc:name="entityCall" />
+										<choice doc:name="POST or PUT">
+											<when expression="#[vars.entityCall.op == 'PUT']">
+												<set-variable variableName="personCall" value="#[{ method: 'PUT', path: '/v4/persons/' ++ vars.entityItem.personUniqueId ++ '/person-entities/' ++ (vars.entityCall.personEntityId default ''), body: vars.entityCall.body, idempotent: true }]" doc:name="personCall PUT" />
+											</when>
+											<otherwise>
+												<!-- a POST is never repeated (not idempotent): a lost answer is checked by the GET of the next run -->
+												<set-variable variableName="personCall" value="#[{ method: 'POST', path: '/v4/persons/' ++ vars.entityItem.personUniqueId ++ '/person-entities', body: vars.entityCall.body, idempotent: false }]" doc:name="personCall POST" />
+											</otherwise>
+										</choice>
+										<flow-ref name="sys-emburse-person-call-subflow" doc:name="sys-emburse person call (write)" />
+										<set-variable variableName="entityResults" value="#[vars.entityResults ++ [{ personUniqueId: vars.entityItem.personUniqueId, entityTypeCode: vars.entityCall.entityTypeCode, op: vars.entityCall.op, result: (if ([200, 201, 204] contains vars.personCallStatus) 'SUCCESS' else 'FAIL'), errorMessage: (if ([200, 201, 204] contains vars.personCallStatus) null else ('HTTP ' ++ (vars.personCallStatus as String))) }]]" doc:name="append entity result" />
+									</foreach>
+									<error-handler>
+										<on-error-continue type="ANY" logException="true" doc:name="Entities failed: this person's entities become FAILED">
+											<set-variable variableName="entityResults" value="#[vars.entityResults ++ [{ personUniqueId: vars.entityItem.personUniqueId, entityTypeCode: null, op: null, result: 'FAIL', errorMessage: ((error.errorType.identifier default 'ERROR') ++ ': ' ++ (error.description default '')) }]]" doc:name="append entity failure" />
+										</on-error-continue>
+									</error-handler>
+								</try>
+							</foreach>
+						</when>
+					</choice>
+					<ee:transform doc:name="Entity outcomes">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="entityOutcomes">
+								<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+PersonMap::finalizeEntities(vars.entityDecisions, vars.entityResults, vars.runReq.dryRun, vars.personWriteActive)]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<choice doc:name="Remember entities?">
+						<when expression="#[vars.personWriteActive]">
+							<foreach collection="#[vars.entityOutcomes filter ((o) -> o.outcome == 'SYNCED')]" doc:name="Each person's entities synced">
+								<os:store key="#['entities:' ++ payload.personUniqueId]" objectStore="Person_Sync_State_Store" doc:name="Remember entities hash">
+									<os:value>#[write({ hash: payload.hash }, 'application/json') as String]</os:value>
+								</os:store>
+							</foreach>
+						</when>
+					</choice>
+					<ee:transform doc:name="Person report">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personReport">
+								<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+{ persons: PersonMap::section(vars.personOutcomes), personEntities: PersonMap::section(vars.entityOutcomes) }]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+					<logger level="INFO" message="#[vars.correlationId ++ ' people step persons=' ++ (sizeOf(vars.personOutcomes) as String) ++ ' entities=' ++ (sizeOf(vars.entityOutcomes) as String) ++ ' writeActive=' ++ (vars.personWriteActive as String)]" category="com.coalfire.prc" doc:name="Log people step" />
+				</when>
+			</choice>
+			<error-handler>
+				<on-error-continue type="ANY" logException="true" doc:name="People step failed: the allocations still go">
+					<ee:transform doc:name="Person report (error)">
+						<ee:message />
+						<ee:variables>
+							<ee:set-variable variableName="personReport">
+								<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+---
+{
+	persons: PersonMap::section(vars.personOutcomes default []),
+	personEntities: PersonMap::section(vars.entityOutcomes default []),
+	error: { code: ((error.errorType.namespace default 'MULE') ++ ':' ++ (error.errorType.identifier default 'ERROR')), message: (error.description default 'People step failed') }
+}]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+				</on-error-continue>
+			</error-handler>
+		</try>
+	</sub-flow>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
+
 	<!-- Background worker. Never throws: any failure becomes run status FAILED. Always releases the run lock.
 	     1 read the records (projects or milestones)   2 decide per record (modules)   3 send the records to send, in batches
 	     4 outcomes, remember what was sent, report. A batch Emburse does not accept becomes FAILED records, not a failed run. -->
@@ -159,6 +454,10 @@ AllocationLifecycle::decideAll(vars.feedRecords, vars.feedCfg, state, (now() >> 
 					</ee:set-variable>
 				</ee:variables>
 			</ee:transform>
+			<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
+			<!-- 2b. people first (persons, then person entities), then the allocations. A failure here never stops the allocations. -->
+			<flow-ref name="prc-project-feed-people-subflow" doc:name="prc-project-feed-people-subflow" />
+			<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11) -->
 			<ee:transform doc:name="Batches of allocations to send">
 				<ee:message />
 				<ee:variables>
@@ -207,7 +506,7 @@ vars.feedResults ++ (vars.feedAllocations map ((a) -> { allocationId: Allocation
 import modules::AllocationOutcomes
 output application/java
 ---
-AllocationOutcomes::finalize(vars.decisions, vars.feedResults, vars.runReq.dryRun, vars.writeActive)]]>
+AllocationOutcomes::finalize(vars.decisions, vars.feedResults, vars.runReq.dryRun, vars.writeActive) ++ AllocationOutcomes::notReturned(vars.runReq, vars.feedRecords, vars.feedCfg)]]>
 					</ee:set-variable>
 				</ee:variables>
 			</ee:transform>
