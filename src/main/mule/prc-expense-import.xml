@@ -565,18 +565,61 @@ output application/java
 						</ee:transform>
 						<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia resources" />
 						<set-variable variableName="resources" value="#[payload]" doc:name="resources" />
+						<!-- start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11) -->
+						<!-- allocationKeyMode AUTO / MILESTONE_ID: a key that is a Salesforce Id is a Milestone Id. The Milestone is read by Id and its Project is taken from it.
+						     Keys that are no Id never reach this query (ExpenseImport::milestoneIdKeys), so a bad key cannot fail the run. LEGACY: no keys, no query. -->
+						<ee:transform doc:name="Query: milestones by Id">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="certiniaQuery">
+									<![CDATA[%dw 2.0
+						import modules::ExpenseImport
+						output application/java
+						---
+						{
+							object: vars.importCfg.objects.milestone,
+							fields: ["Id", "pse__Project__c", "pse__Closed_for_Expense_Entry__c"],
+							keyField: "Id",
+							keys: ExpenseImport::milestoneIdKeys(vars.split.remaining, vars.importCfg)
+						}]]>
+								</ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia milestones by Id" />
+						<set-variable variableName="milestonesById" value="#[payload]" doc:name="milestonesById" />
+						<ee:transform doc:name="Query: projects of the milestones">
+							<ee:message />
+							<ee:variables>
+								<ee:set-variable variableName="certiniaQuery">
+									<![CDATA[%dw 2.0
+						import modules::ExpenseImport
+						output application/java
+						---
+						{
+							object: vars.importCfg.objects.project,
+							fields: ["Id", "pse__Is_Active__c", "pse__Closed_for_Expense_Entry__c"],
+							keyField: "Id",
+							keys: ExpenseImport::milestoneProjectIds(vars.milestonesById)
+						}]]>
+								</ee:set-variable>
+							</ee:variables>
+						</ee:transform>
+						<flow-ref name="sys-certinia-query-records-subflow" doc:name="sys-certinia projects by Id" />
+						<set-variable variableName="projectsById" value="#[payload]" doc:name="projectsById" />
+						<!-- end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11) -->
 						<ee:transform doc:name="Query: projects">
 							<ee:message />
 							<ee:variables>
 								<ee:set-variable variableName="certiniaQuery">
 									<![CDATA[%dw 2.0
+import modules::ExpenseImport
 output application/java
 ---
 {
 	object: vars.importCfg.objects.project,
 	fields: ["Id", vars.importCfg.projectKeyField, "pse__Is_Active__c", "pse__Closed_for_Expense_Entry__c"],
 	keyField: vars.importCfg.projectKeyField,
-	keys: vars.split.remaining map ((c) -> c.projectKey)
+	keys: ExpenseImport::legacyProjectKeys(vars.split.remaining, vars.importCfg) // CRTN-265/246 2026-12-11: only the lines not matched by Milestone Id
 }]]>
 								</ee:set-variable>
 							</ee:variables>
@@ -590,7 +633,7 @@ output application/java
 import modules::ExpenseImport
 output application/java
 ---
-ExpenseImport::resolveAll(vars.split.remaining, vars.resources, payload, vars.importCfg)]]>
+ExpenseImport::resolveAll(vars.split.remaining, vars.resources, payload ++ vars.projectsById, vars.importCfg, vars.milestonesById)]]>
 								</ee:set-variable>
 							</ee:variables>
 						</ee:transform>
@@ -612,7 +655,7 @@ output application/java
 	object: vars.importCfg.objects.milestone,
 	fields: ["Id", vars.importCfg.milestoneLookupField, "pse__Project__c", "pse__Closed_for_Expense_Entry__c"],
 	keyField: vars.importCfg.milestoneLookupField,
-	keys: (vars.readyLines map ((r) -> r.milestoneKey)) filter ((k) -> k != null)
+	keys: ((vars.readyLines filter ((r) -> not (r.milestoneResolved default false))) map ((r) -> r.milestoneKey)) filter ((k) -> k != null) // CRTN-265/246 2026-12-11: lines matched by Milestone Id are done
 }]]>
 										</ee:set-variable>
 									</ee:variables>

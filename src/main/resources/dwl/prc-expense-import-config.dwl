@@ -107,6 +107,7 @@ fun switchOf(key) = ((try(() -> p(key)) orElse "false") as String) == "true"
 	// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
 	milestoneKeyField: p('emburse.milestoneKeyField'),
 	milestoneLookupField: p('certinia_expense.milestoneKeyField'),
+		allocationKeyMode: p('certinia_expense.allocationKeyMode'), // CRTN-265/246 2026-12-11: AUTO | MILESTONE_ID | LEGACY
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
 	objects: {
 		milestone: p('certinia_expense.milestoneObject'),

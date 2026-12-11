@@ -595,6 +595,15 @@ certinia_expense:
   # 2026-11-25 (developer): the field is created by the CRTN-234/245 milestone package (CFG-DATA-023). It must be DEPLOYED to the org before a run, otherwise the milestone lookup fails.
   # How the <n> in <project>_<n> is assigned is not decided (Q-100): the value of the field is the Emburse allocationId, whatever it is. Only this config names the field.
   milestoneKeyField: "External_Allocation_ID__c"
+  # start - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
+  # How an Emburse allocation is matched to Certinia. The project feed sends the Salesforce Milestone Id as allocationNumber, so Emburse returns
+  # allocations[].number = <Milestone Id> and allocations[].allocationId = <Milestone Id>_<Account Id>.
+  #   AUTO         a key that looks like a Salesforce Id is read through the Milestone (the Project is taken from the Milestone); any other key uses the old
+  #                project number (projectKeyField) and milestoneKeyField path.
+  #   MILESTONE_ID only Salesforce Ids; any other key is rejected as MILESTONE_KEY_INVALID.
+  #   LEGACY       the old behaviour only (project number and External_Allocation_ID__c).
+  allocationKeyMode: "AUTO"
+  # end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
   # end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (milestone coding, 2026-11-25)
   assignmentObject: "pse__Assignment__c"
   # Expense types Certinia's (unrestricted) pse__Type__c picklist is meant to hold, comma separated: the 17 values found in the
