@@ -30,8 +30,8 @@ public class EmburseProjectSyncTestDataFactory {
         'Emburse_Allocation_Sync_Status__c', 'Emburse_Allocation_Last_Synced__c',
         'Emburse_Allocation_Sync_Message__c', 'Emburse_Allocation_Last_Run__c', 'Emburse_Allocation_Synced__c'
     };
-    /** No custom project field is written by the tests any more (the customer is the Account of the project). */
-    private static final Set<String> PROJECT_FIELDS = new Set<String>();
+    /** Project fields the tests read: the customer lookup (the console lists the Account name). */
+    private static final Set<String> PROJECT_FIELDS = new Set<String>{ 'pse__Account__c' };
 
     /**
      * Configurable HttpCalloutMock: fixed status and body, or a thrown CalloutException (timeout).
@@ -416,6 +416,7 @@ public class EmburseProjectSyncTestDataFactory {
         milestoneFields.addAll(RUNNER_MILESTONE_FIELDS);
         grantObjectAndFields(permissionSet.Id, 'pse__Milestone__c', true, false, milestoneFields);
         grantObjectAndFields(permissionSet.Id, 'pse__Proj__c', false, false, PROJECT_FIELDS);
+        grantObjectAndFields(permissionSet.Id, 'Account', false, false, new Set<String>()); // the console lists the customer name
         insert new PermissionSetAssignment(AssigneeId = userId, PermissionSetId = permissionSet.Id);
     }
 

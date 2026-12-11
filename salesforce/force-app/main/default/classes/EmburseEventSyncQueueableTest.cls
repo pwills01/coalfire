@@ -40,7 +40,7 @@ private with sharing class EmburseEventSyncQueueableTest {
             List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(project, 2);
 
             Test.startTest();
-            System.enqueueJob(new EmburseEventSyncQueueable(projectEvent(project)));
+            new EmburseEventSyncQueueable(projectEvent(project)).execute(null); // direct call: a queueable cannot chain the run job in a test
             Test.stopTest();
 
             List<Emburse_Project_Sync_Run__c> runs = eventRuns();
@@ -61,7 +61,7 @@ private with sharing class EmburseEventSyncQueueableTest {
             EmburseProjectSyncTestDataFactory.insertMilestonesNamed(project, 2, ' Other Milestone');
 
             Test.startTest();
-            System.enqueueJob(new EmburseEventSyncQueueable(projectEvent(project)));
+            new EmburseEventSyncQueueable(projectEvent(project)).execute(null); // direct call: a queueable cannot chain the run job in a test
             Test.stopTest();
 
             List<Emburse_Project_Sync_Run__c> runs = eventRuns();
@@ -81,7 +81,7 @@ private with sharing class EmburseEventSyncQueueableTest {
             EmburseProjectSyncTestDataFactory.insertMilestones(project, 3);
 
             Test.startTest();
-            System.enqueueJob(new EmburseEventSyncQueueable(projectEvent(project)));
+            new EmburseEventSyncQueueable(projectEvent(project)).execute(null); // direct call: a queueable cannot chain the run job in a test
             Test.stopTest();
 
             List<Emburse_Project_Sync_Run__c> runs = eventRuns();
@@ -99,7 +99,7 @@ private with sharing class EmburseEventSyncQueueableTest {
             settings.eventSyncEnabled = false;
 
             Test.startTest();
-            System.enqueueJob(new EmburseEventSyncQueueable(projectEvent(project)));
+            new EmburseEventSyncQueueable(projectEvent(project)).execute(null); // direct call: a queueable cannot chain the run job in a test
             Test.stopTest();
 
             Assert.areEqual(0, eventRuns().size(), 'The switch is read again when the job runs');
@@ -115,7 +115,7 @@ private with sharing class EmburseEventSyncQueueableTest {
             EmburseProjectSyncTestDataFactory.insertRun(EmburseProjectSyncService.STATUS_RUNNING, 'MANUAL', 'ALL', true);
 
             Test.startTest();
-            System.enqueueJob(new EmburseEventSyncQueueable(projectEvent(project)));
+            new EmburseEventSyncQueueable(projectEvent(project)).execute(null); // direct call: a queueable cannot chain the run job in a test
             Test.stopTest();
 
             Assert.areEqual(0, eventRuns().size(), 'No second run while one is active; the daily run covers the change');
@@ -130,7 +130,7 @@ private with sharing class EmburseEventSyncQueueableTest {
             EmburseProjectSyncTestDataFactory.insertMilestonesNamed(project, 1, ' Other Milestone');
 
             Test.startTest();
-            System.enqueueJob(new EmburseEventSyncQueueable(projectEvent(project)));
+            new EmburseEventSyncQueueable(projectEvent(project)).execute(null); // direct call: a queueable cannot chain the run job in a test
             Test.stopTest();
 
             Assert.areEqual(0, eventRuns().size(), 'No revenue milestone, no run');

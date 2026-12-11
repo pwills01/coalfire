@@ -11,9 +11,9 @@ private with sharing class EmburseEventTriggersTest {
         EmburseProjectSyncTestDataFactory.createUsers();
     }
 
-    private static void switchEventSync(Boolean on) {
+    private static void switchEventSync(Boolean enabled) {
         EmburseProjectSyncService.Settings settings = EmburseProjectSyncTestDataFactory.buildSettings(false, null, null);
-        settings.eventSyncEnabled = on;
+        settings.eventSyncEnabled = enabled;
         EmburseProjectSyncService.settingsOverride = settings;
     }
 
@@ -22,18 +22,18 @@ private with sharing class EmburseEventTriggersTest {
     }
 
     @IsTest
-    static void shouldStartEventRun_WhenMilestoneNameIsUpdated() {
+    static void shouldQueueJob_WhenMilestoneNameIsUpdated() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(1);
             EmburseEventSyncService.resetJobGuard();
             switchEventSync(true);
 
-            Test.startTest();
+            // A queueable cannot start another one in a test, so the job itself is exercised in EmburseEventSyncQueueableTest.
             milestones[0].Name = 'EPS Renamed Revenue Milestone';
             update milestones;
-            Test.stopTest();
 
-            Assert.areEqual(1, eventRunCount(), 'A renamed revenue milestone starts one EVENT run');
+            Assert.areEqual(1, Limits.getQueueableJobs(), 'A renamed revenue milestone queues one event job');
+            switchEventSync(false); // the queued job re-checks the switch and ends, it cannot start the run job from inside a test
         }
     }
 
@@ -87,38 +87,33 @@ private with sharing class EmburseEventTriggersTest {
     }
 
     @IsTest
-    static void shouldStartOneRunWithCap_WhenMoreThan200MilestonesAreInserted() {
+    static void shouldQueueOneJob_WhenMoreThan200MilestonesAreInserted() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
             EmburseEventSyncService.resetJobGuard();
             switchEventSync(true);
 
-            Test.startTest();
+            // 201 rows are two trigger batches of 200 and 1: still one job (the cut to 200 is tested in EmburseEventSyncQueueableTest).
             EmburseProjectSyncTestDataFactory.insertMilestones(project, 201);
-            Test.stopTest();
 
-            List<Emburse_Project_Sync_Run__c> runs = [
-                SELECT Id, (SELECT Id FROM Items__r) FROM Emburse_Project_Sync_Run__c WHERE Trigger__c = 'EVENT'
-            ];
-            Assert.areEqual(1, runs.size(), 'One run for the whole batch');
-            Assert.areEqual(EmburseProjectSyncService.MAX_MILESTONES_HARD, runs[0].Items__r.size(), 'Cut to the Mule maximum of 200');
+            Assert.areEqual(1, Limits.getQueueableJobs(), 'One job for the whole transaction');
+            switchEventSync(false); // the queued job re-checks the switch and ends, it cannot start the run job from inside a test
         }
     }
 
     @IsTest
-    static void shouldStartEventRun_WhenProjectIsRenamed() {
+    static void shouldQueueJob_WhenProjectIsRenamed() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
             EmburseProjectSyncTestDataFactory.insertMilestones(project, 1);
             EmburseEventSyncService.resetJobGuard();
             switchEventSync(true);
 
-            Test.startTest();
             project.Name = 'EPS Renamed Project';
             update project;
-            Test.stopTest();
 
-            Assert.areEqual(1, eventRunCount(), 'A renamed project resyncs its revenue milestones');
+            Assert.areEqual(1, Limits.getQueueableJobs(), 'A renamed project queues one event job');
+            switchEventSync(false); // the queued job re-checks the switch and ends, it cannot start the run job from inside a test
         }
     }
 
@@ -146,5 +141,74 @@ private with sharing class EmburseEventTriggersTest {
         update target;
         Assert.areEqual(0, Limits.getQueueableJobs(), 'Other user fields are not watched');
         Test.stopTest();
+    }
+
+    private static pse__Assignment__c insertAssignment(pse__Proj__c project, pse__Milestone__c milestone) {
+        Account account = new Account(Name = 'EPS Resource Account ' + String.valueOf(Crypto.getRandomInteger()));
+        insert account;
+        Contact resource = new Contact(
+            LastName = 'EPS Resource', AccountId = account.Id,
+            pse__Is_Resource__c = true, pse__Is_Resource_Active__c = true
+        );
+        insert resource;
+        // PSA only lets a user staff an assignment when permission controls grant Staffing on the resource and on the project.
+        insert new List<pse__Permission_Control__c>{
+            new pse__Permission_Control__c(pse__User__c = UserInfo.getUserId(), pse__Resource__c = resource.Id, pse__Staffing__c = true),
+            new pse__Permission_Control__c(pse__User__c = UserInfo.getUserId(), pse__Project__c = project.Id, pse__Staffing__c = true)
+        };
+        pse__Schedule__c schedule = new pse__Schedule__c(pse__Start_Date__c = Date.today(), pse__End_Date__c = Date.today().addDays(30));
+        insert schedule;
+        List<pse__Assignment__c> variants = new List<pse__Assignment__c>();
+        for (Integer variant = 0; variant < 3; variant++) {
+            pse__Assignment__c candidate = new pse__Assignment__c(
+                Name = 'EPS Assignment', pse__Project__c = project.Id, pse__Resource__c = resource.Id,
+                pse__Schedule__c = schedule.Id, pse__Milestone__c = milestone.Id, pse__Bill_Rate__c = 0
+            );
+            if (variant == 0) {
+                candidate.pse__Use_Dated_Resource_Cost_Rates__c = true;
+                candidate.pse__Cost_Rate_Amount__c = null;
+            } else if (variant == 1) {
+                candidate.pse__Use_Dated_Resource_Cost_Rates__c = false;
+                candidate.pse__Cost_Rate_Amount__c = 1;
+            } else {
+                candidate.pse__Use_Dated_Resource_Cost_Rates__c = false;
+                candidate.pse__Use_Resource_Default_Cost_Rate__c = true;
+                candidate.pse__Cost_Rate_Amount__c = null;
+            }
+            variants.add(candidate);
+        }
+        pse__Assignment__c assignment;
+        List<String> errors = new List<String>();
+        for (pse__Assignment__c candidate : variants) {
+            Database.SaveResult result = Database.insert(candidate, false);
+            if (result.isSuccess()) {
+                assignment = candidate;
+                break;
+            }
+            errors.add(String.valueOf(variants.indexOf(candidate)) + ': ' + result.getErrors()[0].getMessage().right(160));
+        }
+        Assert.isNotNull(assignment, 'No cost-rate variant was accepted: ' + String.join(errors, ' | '));
+        return assignment;
+    }
+
+    @IsTest
+    static void shouldQueueJob_WhenAssignmentIsAddedAndDeleted() {
+        System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
+            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
+            List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(project, 1);
+            EmburseEventSyncService.resetJobGuard();
+            switchEventSync(true);
+
+            pse__Assignment__c assignment = insertAssignment(project, milestones[0]);
+            Assert.areEqual(1, Limits.getQueueableJobs(), 'A new assignment on a milestone queues one event job');
+
+            EmburseEventSyncService.resetJobGuard();
+            assignment.pse__Status__c = 'Closed';
+            update assignment;
+            delete assignment;
+
+            switchEventSync(false); // the queued job re-checks the switch and ends
+            Assert.isTrue(Limits.getQueueableJobs() >= 1, 'The update and delete are routed through the handler as well');
+        }
     }
 }

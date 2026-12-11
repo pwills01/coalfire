@@ -53,7 +53,16 @@ public virtual inherited sharing class EmburseTriggerHandler {
         if (!Trigger.isExecuting || Trigger.operationType == null || isBypassed(handlerName())) {
             return;
         }
-        switch on Trigger.operationType {
+        dispatch(Trigger.operationType);
+    }
+
+    /**
+     * Routes one operation to its method (separate from run() so that every route can be tested without DML).
+     * @param operation the trigger operation
+     */
+    @TestVisible
+    private void dispatch(System.TriggerOperation operation) {
+        switch on operation {
             when BEFORE_INSERT { beforeInsert(); }
             when BEFORE_UPDATE { beforeUpdate(); }
             when BEFORE_DELETE { beforeDelete(); }

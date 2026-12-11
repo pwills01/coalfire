@@ -11,9 +11,9 @@ private with sharing class EmburseEventSyncServiceTest {
         EmburseProjectSyncTestDataFactory.createUsers();
     }
 
-    private static void switchEventSync(Boolean on) {
+    private static void switchEventSync(Boolean enabled) {
         EmburseProjectSyncService.Settings settings = EmburseProjectSyncTestDataFactory.buildSettings(false, null, null);
-        settings.eventSyncEnabled = on;
+        settings.eventSyncEnabled = enabled;
         EmburseProjectSyncService.settingsOverride = settings;
     }
 

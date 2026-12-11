@@ -213,7 +213,7 @@ private with sharing class EmburseProjectSyncControllerTest {
             givenSettings(false);
             pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
             EmburseProjectSyncTestDataFactory.insertMilestones(project, 1);
-            String customer = [SELECT Account.Name FROM pse__Proj__c WHERE Id = :project.Id].Account.Name;
+            String customer = [SELECT pse__Account__r.Name FROM pse__Proj__c WHERE Id = :project.Id].pse__Account__r.Name;
             EmburseProjectSyncController.MilestonePageDto page;
 
             System.runAs(admin()) {
