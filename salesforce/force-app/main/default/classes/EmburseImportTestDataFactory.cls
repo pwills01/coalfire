@@ -56,30 +56,39 @@ public class EmburseImportTestDataFactory {
     public static void grantRunnerAccess() {
         PermissionSet runnerSet = new PermissionSet(Name = 'Emburse_Runner_Test_Only', Label = 'Emburse Runner Test Only');
         insert runnerSet;
-        insert new ObjectPermissions(
-            ParentId = runnerSet.Id,
-            SobjectType = 'Emburse_Import_Run__c',
-            PermissionsCreate = true,
-            PermissionsRead = true,
-            PermissionsEdit = true,
-            PermissionsDelete = true,
-            PermissionsViewAllRecords = true
-        );
-        Map<String, Schema.SObjectField> fieldMap = Schema.SObjectType.Emburse_Import_Run__c.fields.getMap();
+        // CRTN-234/245 2026-12-04: the data-gap object gets the same access (the purge test deletes gaps in user mode)
         List<FieldPermissions> fieldAccess = new List<FieldPermissions>();
-        for (String fieldName : fieldMap.keySet()) {
-            Schema.DescribeFieldResult field = fieldMap.get(fieldName).getDescribe();
-            if (field.isCustom() && field.isPermissionable()) {
-                fieldAccess.add(new FieldPermissions(
-                    ParentId = runnerSet.Id,
-                    SobjectType = 'Emburse_Import_Run__c',
-                    Field = 'Emburse_Import_Run__c.' + field.getName(),
-                    PermissionsRead = true,
-                    PermissionsEdit = !field.isCalculated()
-                ));
+        for (Schema.SObjectType objectType : new List<Schema.SObjectType>{ Emburse_Import_Run__c.SObjectType, Emburse_Data_Gap__c.SObjectType }) {
+            String objectName = objectType.getDescribe().getName();
+            insert new ObjectPermissions(
+                ParentId = runnerSet.Id,
+                SobjectType = objectName,
+                PermissionsCreate = true,
+                PermissionsRead = true,
+                PermissionsEdit = true,
+                PermissionsDelete = true,
+                PermissionsViewAllRecords = true,
+                PermissionsModifyAllRecords = objectName == 'Emburse_Data_Gap__c'
+            );
+            Map<String, Schema.SObjectField> fieldMap = objectType.getDescribe().fields.getMap();
+            for (String fieldName : fieldMap.keySet()) {
+                Schema.DescribeFieldResult field = fieldMap.get(fieldName).getDescribe();
+                if (field.isCustom() && field.isPermissionable()) {
+                    fieldAccess.add(new FieldPermissions(
+                        ParentId = runnerSet.Id,
+                        SobjectType = objectName,
+                        Field = objectName + '.' + field.getName(),
+                        PermissionsRead = true,
+                        PermissionsEdit = !field.isCalculated()
+                    ));
+                }
             }
         }
         insert fieldAccess;
+        // CRTN-234/245 2026-12-04: EmburseDataGapService.sync refuses a user without this custom permission
+        for (CustomPermission permission : [SELECT Id FROM CustomPermission WHERE DeveloperName = 'Emburse_Import_Run' LIMIT 1]) {
+            insert new SetupEntityAccess(ParentId = runnerSet.Id, SetupEntityId = permission.Id);
+        }
         insert new PermissionSetAssignment(AssigneeId = UserInfo.getUserId(), PermissionSetId = runnerSet.Id);
     }
 

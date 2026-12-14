@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CompactLayout xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Emburse_Project_Sync_Item_Compact</fullName>
+    <fields>Name</fields>
+    <fields>Run__c</fields>
+    <fields>Milestone__c</fields>
+    <fields>Outcome__c</fields>
+    <fields>Reason__c</fields>
+    <fields>Retry_Class__c</fields>
+    <label>Project Sync Item Compact</label>
+</CompactLayout>

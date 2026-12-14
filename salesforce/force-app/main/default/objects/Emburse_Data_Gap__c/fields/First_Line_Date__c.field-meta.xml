@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>First_Line_Date__c</fullName>
+    <label>First Line Date</label>
+    <description>Earliest expense date of the blocked lines in the last run that saw the gap. CRTN-234/245.</description>
+    <inlineHelpText>Earliest blocked expense date.</inlineHelpText>
+    <type>Date</type>
+    <required>false</required>
+</CustomField>

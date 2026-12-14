@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Status__c</fullName>
+    <label>Status</label>
+    <description>Run status. QUEUED, RUNNING, COMPLETED, COMPLETED_WITH_ERRORS and FAILED come from the Mule run report; CONFLICT means Mule answered 409 (another run active) or the scheduler found an active run; UNKNOWN means the poller gave up before a final status. CRTN-265/246.</description>
+    <inlineHelpText>Current status of the run.</inlineHelpText>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>QUEUED</fullName>
+                <default>true</default>
+                <label>QUEUED</label>
+            </value>
+            <value>
+                <fullName>RUNNING</fullName>
+                <default>false</default>
+                <label>RUNNING</label>
+            </value>
+            <value>
+                <fullName>COMPLETED</fullName>
+                <default>false</default>
+                <label>COMPLETED</label>
+            </value>
+            <value>
+                <fullName>COMPLETED_WITH_ERRORS</fullName>
+                <default>false</default>
+                <label>COMPLETED_WITH_ERRORS</label>
+            </value>
+            <value>
+                <fullName>FAILED</fullName>
+                <default>false</default>
+                <label>FAILED</label>
+            </value>
+            <value>
+                <fullName>CONFLICT</fullName>
+                <default>false</default>
+                <label>CONFLICT</label>
+            </value>
+            <value>
+                <fullName>UNKNOWN</fullName>
+                <default>false</default>
+                <label>UNKNOWN</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+    <required>false</required>
+</CustomField>

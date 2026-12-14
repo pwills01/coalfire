@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Retry_Count__c</fullName>
+    <label>Retry Count</label>
+    <description>How many times this Milestone has been re-sent after this item failed. Used to stop automatic retries. CRTN-265/246.</description>
+    <inlineHelpText>Retries made for this item.</inlineHelpText>
+    <type>Number</type>
+    <precision>2</precision>
+    <scale>0</scale>
+    <required>false</required>
+</CustomField>

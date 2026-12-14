@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Last_Seen__c</fullName>
+    <label>Last Seen</label>
+    <description>When an import run last found the gap. An Open gap not seen for 14 days is marked Stale. CRTN-234/245.</description>
+    <inlineHelpText>When the gap was last found.</inlineHelpText>
+    <type>DateTime</type>
+    <required>false</required>
+</CustomField>

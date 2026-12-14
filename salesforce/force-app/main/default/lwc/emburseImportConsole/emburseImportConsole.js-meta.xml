@@ -2,7 +2,7 @@
 <LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
     <apiVersion>68.0</apiVersion>
     <isExposed>true</isExposed>
-    <masterLabel>Emburse Import Console</masterLabel>
+    <masterLabel>Emburse Sync Console</masterLabel>
     <description>Console for the Emburse to Certinia expense import: run now, dry run, import by report id, status, history and schedule (admin). CRTN-234/245.</description>
     <targets>
         <target>lightning__AppPage</target>

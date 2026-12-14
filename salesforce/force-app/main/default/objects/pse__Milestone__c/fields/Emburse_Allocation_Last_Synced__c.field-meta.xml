@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Emburse_Allocation_Last_Synced__c</fullName>
+    <label>Emburse Allocation Last Synced</label>
+    <description>When a real sync result (sent, closed or unchanged) was last recorded for this Milestone. Dry runs do not set it. CRTN-265/246.</description>
+    <inlineHelpText>When this Milestone was last synced to Emburse.</inlineHelpText>
+    <type>DateTime</type>
+    <required>false</required>
+</CustomField>

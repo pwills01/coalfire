@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Milestone_Id__c</fullName>
+    <label>Milestone Id</label>
+    <description>Salesforce id of the Milestone as reported by Mule (recordId). Kept as plain text so history survives a deleted Milestone. CRTN-265/246.</description>
+    <inlineHelpText>Salesforce id of the Milestone.</inlineHelpText>
+    <type>Text</type>
+    <length>18</length>
+    <required>false</required>
+</CustomField>

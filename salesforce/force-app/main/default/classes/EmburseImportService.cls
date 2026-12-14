@@ -466,6 +466,7 @@ public without sharing class EmburseImportService {
 
         applyFailedDays(run, report.get('failedDays'));
         applyReasons(run, report); // CRTN-234/245 2026-11-30: reason counts and exception totals
+        EmburseDataGapService.applySnapshot(run, report); // CRTN-234/245 2026-12-04: data-gap snapshot and count
 
         Datetime finishedAt = parseDatetime(report.get('finishedAt'));
         if (finishedAt != null) {

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Project Sync Item</label>
+    <pluralLabel>Project Sync Items</pluralLabel>
+    <nameField>
+        <label>Item Number</label>
+        <type>AutoNumber</type>
+        <displayFormat>EPSI-{000000}</displayFormat>
+        <startingNumber>1</startingNumber>
+    </nameField>
+    <compactLayoutAssignment>Emburse_Project_Sync_Item_Compact</compactLayoutAssignment>
+    <deploymentStatus>Deployed</deploymentStatus>
+    <sharingModel>ControlledByParent</sharingModel>
+    <visibility>Public</visibility>
+    <enableActivities>false</enableActivities>
+    <enableHistory>false</enableHistory>
+    <enableReports>true</enableReports>
+    <enableSearch>true</enableSearch>
+    <enableBulkApi>true</enableBulkApi>
+    <enableStreamingApi>true</enableStreamingApi>
+    <description>The outcome of one Milestone allocation in one project sync run: sent, closed, unchanged, held, skipped or failed, with the reason and retry class. Child of the run. The latest item per Milestone drives retries. Commonly used for failure review.</description>
+</CustomObject>

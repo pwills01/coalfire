@@ -79,23 +79,21 @@ describe('c-emburse-import-console', () => {
         jest.clearAllMocks();
     });
 
-    it('shows the environment badge and hides the Admin tab for an operator', async () => {
+    it('hides the Admin tab for an operator', async () => {
         getSettings.mockResolvedValue(SETTINGS);
         const element = mount();
         await flushPromises();
 
-        expect(byDataId(element, 'environment').label).toBe('Sandbox');
         expect(element.shadowRoot.querySelector('lightning-tab[value="admin"]')).toBeNull();
         expect(element.shadowRoot.querySelector('lightning-tab[value="byReport"]')).not.toBeNull();
     });
 
-    it('shows the Admin tab for an administrator and labels production', async () => {
+    it('shows the Admin tab for an administrator', async () => {
         getSettings.mockResolvedValue({ ...SETTINGS, isAdmin: true, isSandbox: false });
         const element = mount();
         await flushPromises();
 
         expect(element.shadowRoot.querySelector('lightning-tab[value="admin"]')).not.toBeNull();
-        expect(byDataId(element, 'environment').label).toBe('Production');
     });
 
     it('shows an access message and no tabs when Apex refuses the user', async () => {

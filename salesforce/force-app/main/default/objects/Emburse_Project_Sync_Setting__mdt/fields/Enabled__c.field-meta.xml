@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Enabled__c</fullName>
+    <label>Enabled</label>
+    <description>Master switch of the daily project sync. When false the scheduler returns without creating a run, even if the job is scheduled. Does not affect manual syncs from the console or the Milestone action. CRTN-265/246.</description>
+    <inlineHelpText>Master switch of the daily sync.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+    <required>false</required>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+</CustomField>

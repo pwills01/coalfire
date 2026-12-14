@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Write_Active__c</fullName>
+    <label>Write Active</label>
+    <description>Copied from the Mule run report: true only when the run was not a dry run and Mule allocationSync.writeEnabled is on. When false no allocation was sent to Emburse. CRTN-265/246.</description>
+    <inlineHelpText>True when allocations were really sent to Emburse.</inlineHelpText>
+    <type>Checkbox</type>
+    <defaultValue>false</defaultValue>
+    <required>false</required>
+</CustomField>

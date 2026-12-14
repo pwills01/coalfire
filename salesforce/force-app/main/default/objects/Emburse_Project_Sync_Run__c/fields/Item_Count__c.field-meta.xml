@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Item_Count__c</fullName>
+    <label>Item Count</label>
+    <description>Number of per milestone items stored for this run. Unchanged milestones of a daily run are not stored as items, so this can be lower than Received. CRTN-265/246.</description>
+    <inlineHelpText>Items stored for this run.</inlineHelpText>
+    <type>Summary</type>
+    <summaryOperation>count</summaryOperation>
+    <summaryForeignKey>Emburse_Project_Sync_Item__c.Run__c</summaryForeignKey>
+</CustomField>

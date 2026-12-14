@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Data_Gaps_Json__c</fullName>
+    <label>Data Gaps Json</label>
+    <description>Snapshot of the data gaps this run found, as JSON: generatedAt, gapsTotal, gapsStored, cut, and the gaps grouped by gap type (type, key, name, lines, amount, currency, reports). Contains employee names (personal data), so access is limited to the Emburse permission sets. The persistent list is the Emburse Data Gap object. Cut to fit when too long. CRTN-234/245.</description>
+    <inlineHelpText>Data gaps found by this run, as JSON.</inlineHelpText>
+    <type>LongTextArea</type>
+    <length>131072</length>
+    <visibleLines>10</visibleLines>
+    <required>false</required>
+</CustomField>

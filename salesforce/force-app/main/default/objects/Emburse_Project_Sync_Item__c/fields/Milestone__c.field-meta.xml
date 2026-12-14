@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Milestone__c</fullName>
+    <label>Milestone</label>
+    <description>The Certinia Milestone this item is about. Cleared if the Milestone is deleted; Milestone Id keeps the original id. CRTN-265/246.</description>
+    <inlineHelpText>The Milestone of this item.</inlineHelpText>
+    <type>Lookup</type>
+    <referenceTo>pse__Milestone__c</referenceTo>
+    <relationshipName>Emburse_Project_Sync_Items</relationshipName>
+    <relationshipLabel>Emburse Project Sync Items</relationshipLabel>
+    <deleteConstraint>SetNull</deleteConstraint>
+    <required>false</required>
+</CustomField>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Run__c</fullName>
+    <label>Run</label>
+    <description>The project sync run this item belongs to. Deleting a run deletes its items (the retention purge relies on this). CRTN-265/246.</description>
+    <inlineHelpText>The run this item belongs to.</inlineHelpText>
+    <type>MasterDetail</type>
+    <referenceTo>Emburse_Project_Sync_Run__c</referenceTo>
+    <relationshipName>Items</relationshipName>
+    <relationshipLabel>Items</relationshipLabel>
+    <relationshipOrder>0</relationshipOrder>
+    <reparentableMasterDetail>false</reparentableMasterDetail>
+    <writeRequiresMasterRead>false</writeRequiresMasterRead>
+</CustomField>

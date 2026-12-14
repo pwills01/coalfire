@@ -31,7 +31,7 @@ function statusListText(csv) {
  * Only users with the custom permission Emburse_Import_Run can use it; Apex checks the same permission.
  */
 /** API name of the tab that hosts the console. */
-const CONSOLE_TAB = 'Emburse_Import_Console';
+const CONSOLE_TAB = 'Emburse_Sync_Console';
 
 export default class EmburseImportReportAction extends NavigationMixin(LightningElement) {
     @api recordId;
@@ -66,7 +66,7 @@ export default class EmburseImportReportAction extends NavigationMixin(Lightning
         }
     }
 
-    /** Success toast with a link to the Status tab of the Expense Import Console; plain wording if the link cannot be built. */
+    /** Success toast with a link to the Status tab of the Emburse Sync Console; plain wording if the link cannot be built. */
     async toastQueued(runName) {
         let url;
         try {
@@ -79,14 +79,14 @@ export default class EmburseImportReportAction extends NavigationMixin(Lightning
             url = undefined;
         }
         if (!url) {
-            this.toast('Import queued', `Import ${runName} was queued. Follow it in the Expense Import Console tab.`, 'success');
+            this.toast('Import queued', `Import ${runName} was queued. Follow it in the Emburse Sync Console tab.`, 'success');
             return;
         }
         this.dispatchEvent(
             new ShowToastEvent({
                 title: 'Import queued',
                 message: `Import ${runName} was queued. Follow it in {0}.`,
-                messageData: [{ url, label: 'Expense Import Console' }],
+                messageData: [{ url, label: 'Emburse Sync Console' }],
                 variant: 'success',
                 mode: 'dismissable'
             })

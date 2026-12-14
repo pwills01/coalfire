@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Max_Milestones_Per_Run__c</fullName>
+    <label>Max Milestones Per Run</label>
+    <description>Largest number of Milestones in one manual or retry run. Must not exceed 200, the maxItems of milestoneIds in the Mule contract. CRTN-265/246.</description>
+    <inlineHelpText>Milestones allowed in one run (200 at most).</inlineHelpText>
+    <type>Number</type>
+    <precision>3</precision>
+    <scale>0</scale>
+    <required>false</required>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+</CustomField>

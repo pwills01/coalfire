@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, new file, 2026-12-11) -->
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- =====================================================================
+	     sys-emburse-person-call-subflow: the HTTP error handling of one Person API call (mocked HTTP, synthetic data).
+	     The point of SEP-01: a call that is NOT idempotent (the person-entity POST) is never repeated. Catalog IDs: SEP.
+	     ===================================================================== -->
+	<munit:config name="sys-emburse-person-test-suite.xml" />
+
+	<munit:test name="SEP-01-non-idempotent-call-is-never-repeated" doc:name="SEP-01 POST not repeated" expectedErrorType="APP:EMBURSE_UNAVAILABLE">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse person API error">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:error typeId="HTTP:SERVICE_UNAVAILABLE" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="personCall" value="#[{ method: 'POST', path: '/v4/persons/009201/person-entities', body: { roleName: 'Part Of', entityTypeCode: 'SUBSIDIARY', entityCode: '2' }, idempotent: false }]" doc:name="personCall" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-person-call-subflow" doc:name="Person call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="attempts">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SEP-02-non-idempotent-timeout-is-never-repeated" doc:name="SEP-02 POST timeout not repeated" expectedErrorType="APP:EMBURSE_UNAVAILABLE">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse person API error">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:error typeId="HTTP:TIMEOUT" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="personCall" value="#[{ method: 'POST', path: '/v4/persons/009201/person-entities', body: { roleName: 'Part Of', entityTypeCode: 'SUBSIDIARY', entityCode: '2' }, idempotent: false }]" doc:name="personCall" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-person-call-subflow" doc:name="Person call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="attempts">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SEP-03-auth-error-is-not-retried" doc:name="SEP-03 401 not retried" expectedErrorType="APP:EMBURSE_AUTH">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse person API error">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:error typeId="HTTP:UNAUTHORIZED" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="personCall" value="#[{ method: 'PUT', path: '/v4/persons/009201/person-entities', body: { roleName: 'Part Of', entityTypeCode: 'SUBSIDIARY', entityCode: '2' }, idempotent: true }]" doc:name="personCall" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-person-call-subflow" doc:name="Person call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="attempts">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SEP-04-bad-request-is-not-retried" doc:name="SEP-04 400 not retried" expectedErrorType="APP:EMBURSE_REJECTED">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse person API error">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:error typeId="HTTP:BAD_REQUEST" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="personCall" value="#[{ method: 'PUT', path: '/v4/persons/009201/person-entities', body: { roleName: 'Part Of', entityTypeCode: 'SUBSIDIARY', entityCode: '2' }, idempotent: true }]" doc:name="personCall" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-person-call-subflow" doc:name="Person call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:verify-call processor="http:request" times="1" doc:name="attempts">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SEP-05-idempotent-unavailable-is-retried" doc:name="SEP-05 PUT 503 retried" expectedErrorType="APP:EMBURSE_UNAVAILABLE">
+		<munit:behavior>
+			<munit-tools:mock-when processor="http:request" doc:name="Mock Emburse person API error">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+				<munit-tools:then-return>
+					<munit-tools:error typeId="HTTP:SERVICE_UNAVAILABLE" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+			<set-variable variableName="correlationId" value="test-correlation" doc:name="correlationId" />
+			<set-variable variableName="personCall" value="#[{ method: 'PUT', path: '/v4/persons/009201/person-entities', body: { roleName: 'Part Of', entityTypeCode: 'SUBSIDIARY', entityCode: '2' }, idempotent: true }]" doc:name="personCall" />
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-emburse-person-call-subflow" doc:name="Person call" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:verify-call processor="http:request" atLeast="2" doc:name="attempts">
+				<munit-tools:with-attributes>
+					<munit-tools:with-attribute attributeName="doc:name" whereValue="Person API call" />
+				</munit-tools:with-attributes>
+			</munit-tools:verify-call>
+		</munit:validation>
+	</munit:test>
+
+</mule>
+<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, new file, 2026-12-11) -->

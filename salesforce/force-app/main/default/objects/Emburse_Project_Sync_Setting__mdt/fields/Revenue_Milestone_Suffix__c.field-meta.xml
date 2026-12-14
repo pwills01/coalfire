@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Revenue_Milestone_Suffix__c</fullName>
+    <label>Revenue Milestone Suffix</label>
+    <description>Only milestones whose Name ends with this text are listed in the Allocation Sync tab of the Emburse Sync Console. It mirrors Mule allocationSync.revenueMilestoneNameSuffix, which is the rule that decides what is sent to Emburse: keep the two equal. Blank = no name rule in the console. CRTN-265/246.</description>
+    <inlineHelpText>Milestone names that end with this text are synced (default: Revenue Milestone).</inlineHelpText>
+    <type>Text</type>
+    <length>80</length>
+    <required>false</required>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+</CustomField>

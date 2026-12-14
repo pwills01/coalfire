@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>68.0</apiVersion>
+    <isExposed>true</isExposed>
+    <masterLabel>Emburse Project Sync Console</masterLabel>
+    <description>Allocation Sync tab of the Emburse Sync Console: select Certinia revenue milestones and sync them to Emburse as allocations (the people and entities they need are checked and created first), follow the run, check failures and retry. CRTN-265/246.</description>
+    <targets>
+        <target>lightning__AppPage</target>
+        <target>lightning__HomePage</target>
+    </targets>
+</LightningComponentBundle>

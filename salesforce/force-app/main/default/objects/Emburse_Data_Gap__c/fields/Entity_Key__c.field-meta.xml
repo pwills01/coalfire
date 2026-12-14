@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Entity_Key__c</fullName>
+    <label>Entity Key</label>
+    <description>The key that is missing in Certinia: the Emburse employee id (resource and user gaps), the project key (project gap), &lt;employee id&gt;:&lt;project key&gt; (assignment gap) or &lt;project key&gt;:&lt;milestone key&gt; (milestone gap). CRTN-234/245.</description>
+    <inlineHelpText>Employee id, project key or a pair of keys.</inlineHelpText>
+    <type>Text</type>
+    <length>120</length>
+    <required>false</required>
+</CustomField>

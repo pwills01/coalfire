@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Mule_Path__c</fullName>
+    <label>Mule Path</label>
+    <description>Path of the Mule project feed route, appended to the Named Credential Mule_Integration_API. Default /prc-project-feed/api/v1/feed-runs. The host and the X-APIM-ID header come from the credential, never from here. CRTN-265/246.</description>
+    <inlineHelpText>Mule path of the project feed.</inlineHelpText>
+    <type>Text</type>
+    <length>120</length>
+    <required>false</required>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+</CustomField>
