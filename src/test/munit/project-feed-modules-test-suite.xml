@@ -398,6 +398,8 @@ do {
 			<munit-tools:assert-that expression="#[payload.closedNeverSent.reason]" is="#[MunitTools::equalTo(&quot;NOT_OPEN_NOT_SENT&quot;)]" doc:name="reason" />
 			<munit-tools:assert-that expression="#[payload.closedNeverSentOn.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="closeUnknown sends the close" />
 			<munit-tools:assert-that expression="#[payload.reopened.outcome]" is="#[MunitTools::equalTo(&quot;HELD&quot;)]" doc:name="reopen is held (FQ-09)" />
+			<munit-tools:assert-that expression="#[payload.reopenedOn.allocation.closedDate]" is="#[MunitTools::equalTo(&quot;&quot;)]" doc:name="reopen sends an empty closedDate (Emburse QA 2026-12-14)" />
+			<munit-tools:assert-that expression="#[payload.open.allocation.closedDate]" is="#[MunitTools::nullValue()]" doc:name="a normal open allocation has no closedDate" />
 			<munit-tools:assert-that expression="#[payload.reopened.reason]" is="#[MunitTools::equalTo(&quot;REOPEN_NOT_CONFIRMED&quot;)]" doc:name="reason" />
 			<munit-tools:assert-that expression="#[payload.reopenedOn.outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="reopen policy SEND sends it" />
 			<munit-tools:assert-that expression="#[payload.noKey.reason]" is="#[MunitTools::equalTo(&quot;KEY_MISSING&quot;)]" doc:name="no key: held" />

@@ -19,6 +19,8 @@ fun blank(v) = AllocationMap::blank(v)
 fun str(v) = if (v == null) null else trim(v as String)
 fun get(rec, path) = AllocationMap::pathGet(rec, path)
 fun validId(id) = (id default "") matches /^[A-Za-z0-9._-]{1,60}$/
+// Emburse error text can quote an e-mail address; the run report must not hold one
+fun maskEmail(v) = ((v default "") as String) replace /[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+/ with "<email>"
 fun clip(v, max: Number) = do {
 	var s = (v default "") as String
 	---
@@ -132,7 +134,7 @@ fun finalize(decisions, results, dryRun: Boolean, writeActive: Boolean) =
 			---
 			if (isEmpty(r)) patched(d, { outcome: "FAILED", reason: "NO_RESULT" })
 			else if (r[0].result == "SUCCESS") patched(d, { outcome: (if (d.action == "PATCH") "DELETED" else "SENT") })
-			else patched(d, { outcome: "FAILED", reason: clip(r[0].errorMessage default "Emburse rejected the person", 200) })
+			else patched(d, { outcome: "FAILED", reason: clip(maskEmail(r[0].errorMessage default "Emburse rejected the person"), 200) })
 		}
 	)
 
@@ -198,12 +200,47 @@ fun finalizeEntities(decisions, results, dryRun: Boolean, writeActive: Boolean) 
 			var r = (results default []) filter ((x) -> x.personUniqueId == d.personUniqueId)
 			var failed = r filter ((x) -> x.result == "FAIL")
 			---
-			if (not isEmpty(failed)) patched(d, { outcome: "FAILED", reason: clip(failed[0].errorMessage default "Emburse rejected the entity", 200) })
+			if (not isEmpty(failed)) patched(d, { outcome: "FAILED", reason: clip(maskEmail(failed[0].errorMessage default "Emburse rejected the entity"), 200) })
 			else patched(d, { outcome: "SYNCED" })
 		}
 	)
 
 fun entitiesToRemember(outcomes) = outcomes filter ((o) -> o.outcome == "SYNCED")
+
+// ---- look up before writing (CRTN-265/246, 2026-12-14) --------------------------------------------------------------
+// Best practice for an upsert against a system that may already hold the record under another key: READ first (by the Certinia id, then by e-mail), then
+// UPDATE (PATCH, only the changed fields), RE-KEY (PATCH of the person found by e-mail, sending the new personUniqueId) or CREATE (POST batch). A person that
+// is the same in Emburse is left alone (UNCHANGED, reason ALREADY_IN_EMBURSE). Reads happen only in a real run (personWriteActive).
+fun sameText(a, b) = lower(trim((a default "") as String)) == lower(trim((b default "") as String))
+// The persons inside an answer: a plain list, one person, or an object holding the list (any key). Not specified by the API, so tolerant (TODO(VERIFY)).
+fun personsIn(resp) =
+	if (resp is Array) resp
+	else if (resp is Object) (if (resp.personUniqueId != null) [resp] else (((resp pluck ((v) -> v)) filter ((v) -> v is Array))[0] default []))
+	else []
+fun idText(p) = if (p == null) null else (if (p.personUniqueId == null) null else trim(p.personUniqueId as String))
+// GET /v4/persons/{id}: the person when the answer is 200 and it is that person, else null
+fun foundById(id, status, resp) = (if (status == 200) (personsIn(resp) filter ((p) -> sameText(idText(p), id)))[0] else null) default null
+fun emailQueryPath(email) = "/v4/persons?emailAddress=" ++ dw::core::URL::encodeURIComponent((email default "") as String)
+// GET /v4/persons?emailAddress=...: the person with that e-mail and a DIFFERENT id, else null
+fun foundByEmail(id, email, status, resp) =
+	(if (status == 200) (personsIn(resp) filter ((p) -> sameText(p.primaryEmailAddress default p.username, email) and not sameText(idText(p), id)))[0] else null) default null
+// the fields of body that differ from what Emburse holds (PATCH sends only these)
+fun diffBody(body, existing) = (body default {}) filterObject ((v, k) -> not sameText(existing[k], v))
+// lookup = { personUniqueId, byId, byEmail } (persons found in Emburse or null). Result: the decision, now UPDATE, REID, a hold, unchanged, or still UPSERT (create).
+fun resolveOne(d, lookup, cfg) =
+	if ((d.outcome != "PENDING") or (d.action != "UPSERT") or (lookup == null)) d
+	else if (lookup.byId != null) do {
+		var changed = diffBody(d.body - "personUniqueId", lookup.byId)
+		---
+		if (isEmpty(changed)) item(d.personUniqueId, "UNCHANGED", "ALREADY_IN_EMBURSE", null, null, d.hash, d.status)
+		else (d - "action" - "body") ++ { action: "UPDATE", body: changed, pathId: d.personUniqueId, via: "UPDATE" }
+	}
+	else if (lookup.byEmail != null)
+		(if (cfg.reidByPatch == true)
+			(d - "action" - "body") ++ { action: "REID", body: diffBody(d.body, lookup.byEmail), pathId: idText(lookup.byEmail), via: "REID" }
+		else item(d.personUniqueId, "HELD", "PERSON_EXISTS_UNDER_OTHER_ID", null, null, null, null))
+	else d
+fun resolveAll(decisions, lookups, cfg) = decisions map ((d) -> resolveOne(d, ((lookups default []) filter ((l) -> l.personUniqueId == d.personUniqueId))[0], cfg))
 
 // ---- report --------------------------------------------------------------------------------------------------------
 fun outcomeCounts(outcomes) = ({ received: sizeOf(outcomes) } ++ ((outcomes groupBy ((o) -> o.outcome)) mapObject ((v, k) -> (k): sizeOf(v))))
@@ -219,6 +256,7 @@ fun section(outcomes) = do {
 	{
 		counts: outcomeCounts(list),
 		reasons: reasonCounts(list),
+		via: ((list filter ((o) -> o.via != null)) groupBy ((o) -> o.via)) mapObject ((v, k) -> (k): sizeOf(v)),
 		exceptions: (if (sizeOf(ex) > 500) ex[0 to 499] else ex) map ((o) -> { personUniqueId: o.personUniqueId, outcome: o.outcome, reason: o.reason })
 	}
 }

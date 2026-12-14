@@ -68,7 +68,7 @@
 			<munit-tools:assert-that expression="#[vars.personReport.error]" is="#[MunitTools::nullValue()]" doc:name="no error" />
 			<munit-tools:assert-that expression="#[vars.personReport.persons.counts.SENT]" is="#[MunitTools::equalTo(1)]" doc:name="person sent" />
 			<munit-tools:assert-that expression="#[vars.personReport.personEntities.counts.SYNCED]" is="#[MunitTools::equalTo(1)]" doc:name="entities synced" />
-			<munit-tools:verify-call processor="http:request" times="4" doc:name="batch + read entities + two entity POSTs (subsidiary, practice)" />
+			<munit-tools:verify-call processor="http:request" times="5" doc:name="read by id + batch + read entities + two entity POSTs (subsidiary, practice)" />
 			<munit-tools:verify-call processor="os:store" times="2" doc:name="person hash and entities hash remembered" />
 		</munit:validation>
 	</munit:test>

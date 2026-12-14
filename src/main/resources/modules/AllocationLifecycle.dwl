@@ -69,6 +69,9 @@ fun decide(rec, cfg, prior, runNow) = do {
 	var closed = why != null
 	var alloc = AllocationMap::toAllocation(rec, cfg, closed, runNow)
 	var h = AllocationMap::hashOf(alloc)
+	// 2026-12-14 (QA test): Emburse does not reopen an allocation when closedDate is left out; an empty closedDate does. Only a reopen carries it (the hash is of the body without it, so open allocations are not re-sent).
+	var reopening = (not closed) and (prior != null) and (prior.closed == true)
+	var sendAlloc = if (reopening) (alloc ++ { closedDate: "" }) else alloc
 	---
 	if (AllocationMap::blank(key)) item(rec, null, client, "HELD", "KEY_MISSING", false, null, null)
 	else if (AllocationMap::blank(client)) item(rec, key, null, "HELD", "CLIENT_MISSING", false, null, null)
@@ -79,7 +82,7 @@ fun decide(rec, cfg, prior, runNow) = do {
 	else if (closed and (prior == null) and (not cfg.closeUnknown)) item(rec, key, client, "SKIPPED", "NOT_OPEN_NOT_SENT", true, null, null)
 	else if ((not closed) and (prior != null) and (prior.closed == true) and (cfg.reopenPolicy == "HOLD")) item(rec, key, client, "HELD", "REOPEN_NOT_CONFIRMED", false, null, null)
 	else if ((prior != null) and (prior.hash == h) and (prior.closed == closed)) item(rec, key, client, "UNCHANGED", null, closed, h, null)
-	else item(rec, key, client, "PENDING", why, closed, h, alloc)
+	else item(rec, key, client, "PENDING", why, closed, h, sendAlloc)
 }
 
 // One decision per record. A key used by more than one record is HELD DUPLICATE_KEY for all of them (never guess which wins).

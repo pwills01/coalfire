@@ -6,13 +6,13 @@
 openapi: 3.0.3
 info:
   title: prc-project-feed-api
-  version: 0.3.0-draft
+  version: 0.4.1-draft
   description: >
     Process API: sends Certinia projects (or milestones, allocationSync.granularity) to Emburse as allocations, and closes the
     allocation in Emburse when the project or milestone is closed in Certinia. The POST starts a background run and
     answers 202 at once. Poll GET for the run report. dryRun defaults to true and writes are additionally switched off
     by allocationSync.writeEnabled (default false): nothing is sent to Emburse until both allow it. Before the allocations, a run
-    syncs the persons the milestones need (the approver and the assigned resources, by Paylocity id) and their person entities
+    syncs the persons the milestones need (the approver and the assigned resources, by employee id = Contact.Employee_ID__c, the id the old SPP system created in Emburse) and their person entities
     (SUBSIDIARY, PRACTICE, COST) with the Person API v4 when personSync.enabled is true; that step has its own switches
     (personSync.writeEnabled, default false, plus the request dryRun, like the allocations), it never runs for the whole workforce, and
     a failure of it is reported in personSync and never stops the allocations. In MILESTONE granularity only revenue milestones
@@ -196,7 +196,7 @@ components:
       type: object
       description: >
         The people step of the run (PersonMap::section). Present only when personSync.enabled is true. No names and no e-mail addresses:
-        only the Paylocity id (personUniqueId). counts is a map outcome -> number (received plus one key per outcome that occurred).
+        only the employee id (personUniqueId). counts is a map outcome -> number (received plus one key per outcome that occurred).
       properties:
         persons:
           $ref: "#/components/schemas/PersonSyncSection"
@@ -210,18 +210,22 @@ components:
         counts:
           type: object
           additionalProperties: { type: integer }
-          description: "received, and per outcome: persons SENT, DELETED, WOULD_SEND, WOULD_DELETE, UNCHANGED, HELD, SKIPPED, FAILED; person entities SYNCED, WOULD_SYNC, UNCHANGED, SKIPPED, FAILED."
+          description: "received, and per outcome: persons SENT, DELETED, WOULD_SEND, WOULD_DELETE, UNCHANGED (also reason ALREADY_IN_EMBURSE: the same person is already in Emburse), HELD, SKIPPED, FAILED; person entities SYNCED, WOULD_SYNC, UNCHANGED, SKIPPED, FAILED."
+        via:
+          type: object
+          additionalProperties: { type: integer }
+          description: "Persons written by PATCH instead of a create (2026-12-14): UPDATE = found in Emburse by id, the changed fields were patched; REID = found by e-mail under another id, patched and given the new id (personSync.reidByPatch, default off: QA test 2026-12-14 showed Emburse ignores a PATCH of personUniqueId, so by default such a person is held as PERSON_EXISTS_UNDER_OTHER_ID)."
         reasons:
           type: object
           additionalProperties: { type: integer }
-          description: "Count per reason for HELD, SKIPPED and FAILED: PERSON_NOT_FOUND, PERSON_ID_INVALID, PERSON_DATA_MISSING, PERSON_USERNAME_TOO_LONG, INACTIVE_NOT_SENT, NO_ENTITY_CODES, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped)."
+          description: "Count per reason for HELD, SKIPPED and FAILED: PERSON_EXISTS_UNDER_OTHER_ID (found by e-mail, re-key switched off), PERSON_NOT_FOUND, PERSON_ID_INVALID, PERSON_DATA_MISSING, PERSON_USERNAME_TOO_LONG, INACTIVE_NOT_SENT, NO_ENTITY_CODES, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped, e-mail addresses masked)."
         exceptions:
           type: array
           maxItems: 500
           items:
             type: object
             properties:
-              personUniqueId: { type: string, description: "Paylocity id (text, can have leading zeros)." }
+              personUniqueId: { type: string, description: "Employee id = Contact.Employee_ID__c (text; the id SPP created in Emburse, unpadded). Cannot be changed in Emburse once created." }
               outcome: { type: string, enum: [HELD, FAILED] }
               reason: { type: string, nullable: true }
     Counts:
