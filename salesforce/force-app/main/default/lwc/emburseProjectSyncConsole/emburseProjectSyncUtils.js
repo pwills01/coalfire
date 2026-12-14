@@ -59,6 +59,7 @@ const REASON_MEANINGS = {
     CLIENT_MISSING: 'The project of the milestone has no customer (account). Fill it in, then sync again.',
     TYPE_UNKNOWN: 'The project type is neither Customer Project nor Internal, so the allocation type is unknown. Fix the project type, then sync again.',
     APPROVER_MISSING: 'The milestone has no expense report approver. Fill it in, then sync again.',
+    APPROVER_OMITTED: 'Sent without an approver: the milestone has no expense report approver, or the approver has no Employee ID. Fix it, then sync again to add the approver.',
     NOT_REVENUE_MILESTONE: 'Only revenue milestones are synced. This milestone name does not end with "Revenue Milestone".',
     MILESTONE_NOT_FOUND: 'The milestone was not found in Certinia.',
     PERSON_NOT_IN_EMBURSE: 'The approver or project manager has no active person in Emburse. The data must be fixed in Emburse or Certinia.',

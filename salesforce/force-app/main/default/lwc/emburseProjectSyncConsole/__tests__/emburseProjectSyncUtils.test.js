@@ -32,6 +32,7 @@ describe('wording', () => {
         expect(reasonMeaning('NOT_REVENUE_MILESTONE')).toContain('Revenue Milestone');
         expect(reasonMeaning('TYPE_UNKNOWN')).toContain('project type');
         expect(reasonMeaning('APPROVER_MISSING')).toContain('approver');
+        expect(reasonMeaning('APPROVER_OMITTED')).toContain('Sent without an approver');
     });
 
     it('knows the final statuses', () => {
