@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Received__c</fullName>
-    <label>Received</label>
+    <label>Milestones in Run</label>
     <description>Count from the Mule run report: Milestones Mule evaluated in the run (the outcomes counted below add up to this). CRTN-265/246.</description>
     <inlineHelpText>Count from the Mule run report.</inlineHelpText>
     <type>Number</type>

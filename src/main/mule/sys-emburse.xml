@@ -384,6 +384,10 @@ vars.personCall.body]]]>
 						</http:response-validator>
 					</http:request>
 					<error-handler>
+						<!-- Emburse answers 500 ("GET failed with status 404") when a person has no person entities yet: for this one read that is an empty list, not an outage. A real outage then fails on the POST that follows -->
+						<on-error-continue when="#[(vars.personCall.method == 'GET') and (vars.personCall.path endsWith '/person-entities')]" type="APP:EMBURSE_UNAVAILABLE" logException="false" doc:name="Nothing there yet (Emburse 500 wrapping a 404): not an outage">
+							<logger level="WARN" message="#[(vars.correlationId default '-') ++ ' emburse person-entities GET answered ' ++ ((error.errorMessage.attributes.statusCode default 'none') as String) ++ ' (Emburse answers 500 wrapping a 404 when a person has no entities yet): treated as an empty list']" category="com.coalfire.emburse" doc:name="Log empty read" />
+						</on-error-continue>
 						<on-error-continue type="APP:EMBURSE_AUTH" logException="true" doc:name="Auth error: do not retry">
 							<set-variable variableName="emburseFatal" value="#[{ kind: 'AUTH', message: error.description default 'Emburse authentication failed' }]" doc:name="emburseFatal AUTH" />
 						</on-error-continue>

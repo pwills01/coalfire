@@ -15,8 +15,8 @@
         <template lwc:if={hasAccess}>
             <div class="slds-var-p-horizontal_medium">
                 <lightning-tabset active-tab-value={activeTab}>
-                    <!-- Select and sync -->
-                    <lightning-tab label="Select and sync" value="select" onactive={handleTabActive}>
+                    <!-- Fix and sync again (repair list) -->
+                    <lightning-tab label="Fix and sync again" value="select" onactive={handleTabActive}>
                         <div class="tab-body">
                             <p class="slds-var-m-bottom_small" data-id="process-text">{processText}</p>
 
@@ -172,7 +172,7 @@
                                 </template>
                             </template>
                             <template lwc:else>
-                                <p class="slds-text-color_weak" data-id="no-milestones">No revenue milestones match the filters.</p>
+                                <p class="slds-text-color_weak" data-id="no-milestones">Nothing needs attention. Every revenue milestone has synced or is waiting for its next automatic sync.</p>
                             </template>
                         </div>
                     </lightning-tab>

@@ -145,11 +145,21 @@ private with sharing class EmburseProjectSyncControllerTest {
 
     // ---------------------------------------------------------------- milestone list
 
+    /** The list shows only milestones that did not sync, so the fixtures get a status first. */
+    private static void markAllMilestones(String syncStatus) {
+        List<pse__Milestone__c> all = [SELECT Id FROM pse__Milestone__c];
+        for (pse__Milestone__c milestone : all) {
+            milestone.Emburse_Allocation_Sync_Status__c = syncStatus;
+        }
+        update all;
+    }
+
     @IsTest
     static void shouldPageAndCountMilestones_WhenMoreThanOnePageExists() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(251);
             Assert.areEqual(251, milestones.size(), 'Fixture size');
+            markAllMilestones('Failed');
             EmburseProjectSyncController.MilestonePageDto first;
             EmburseProjectSyncController.MilestonePageDto last;
 
@@ -187,6 +197,7 @@ private with sharing class EmburseProjectSyncControllerTest {
             pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
             List<pse__Milestone__c> revenue = EmburseProjectSyncTestDataFactory.insertMilestones(project, 2);
             EmburseProjectSyncTestDataFactory.insertMilestonesNamed(project, 1, ' Planning Milestone');
+            markAllMilestones('Failed');
             EmburseProjectSyncController.MilestonePageDto revenueOnly;
             EmburseProjectSyncController.MilestonePageDto noRule;
 
@@ -213,6 +224,7 @@ private with sharing class EmburseProjectSyncControllerTest {
             givenSettings(false);
             pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
             EmburseProjectSyncTestDataFactory.insertMilestones(project, 1);
+            markAllMilestones('Held');
             String customer = [SELECT pse__Account__r.Name FROM pse__Proj__c WHERE Id = :project.Id].pse__Account__r.Name;
             EmburseProjectSyncController.MilestonePageDto page;
 
@@ -230,13 +242,19 @@ private with sharing class EmburseProjectSyncControllerTest {
     @IsTest
     static void shouldFilterBySyncStatusAndSearch_WhenFiltersAreGiven() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
-            List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(3);
+            List<pse__Milestone__c> milestones = EmburseProjectSyncTestDataFactory.insertMilestones(5);
             milestones[0].Emburse_Allocation_Sync_Status__c = 'Failed';
-            milestones[1].Emburse_Allocation_Sync_Status__c = 'Synced';
+            milestones[1].Emburse_Allocation_Sync_Status__c = 'Skipped';
             milestones[2].Emburse_Allocation_Sync_Status__c = 'Held';
+            milestones[3].Emburse_Allocation_Sync_Status__c = 'Synced';
+            milestones[4].Emburse_Allocation_Sync_Status__c = 'Synced';
+            milestones[4].Emburse_Allocation_Sync_Message__c = 'APPROVER_OMITTED';
             update milestones;
             EmburseProjectSyncController.MilestonePageDto failed;
-            EmburseProjectSyncController.MilestonePageDto synced;
+            EmburseProjectSyncController.MilestonePageDto skipped;
+            EmburseProjectSyncController.MilestonePageDto gap;
+            EmburseProjectSyncController.MilestonePageDto everything;
+            EmburseProjectSyncController.MilestonePageDto oldSyncedFilter;
             EmburseProjectSyncController.MilestonePageDto held;
             EmburseProjectSyncController.MilestonePageDto byName;
             EmburseProjectSyncController.MilestonePageDto byStatus;
@@ -244,7 +262,10 @@ private with sharing class EmburseProjectSyncControllerTest {
 
             System.runAs(admin()) {
                 failed = EmburseProjectSyncController.getMilestones(null, null, 'FAILED', 25, 1);
-                synced = EmburseProjectSyncController.getMilestones(null, null, 'SYNCED', 25, 1);
+                skipped = EmburseProjectSyncController.getMilestones(null, null, 'SKIPPED', 25, 1);
+                gap = EmburseProjectSyncController.getMilestones(null, null, 'GAP', 25, 1);
+                everything = EmburseProjectSyncController.getMilestones(null, null, 'ALL', 25, 1);
+                oldSyncedFilter = EmburseProjectSyncController.getMilestones(null, null, 'SYNCED', 25, 1);
                 held = EmburseProjectSyncController.getMilestones(null, null, 'HELD', 25, 1);
                 byName = EmburseProjectSyncController.getMilestones('EPS 2 Revenue', null, null, 25, 1);
                 byStatus = EmburseProjectSyncController.getMilestones(null, 'No Such Status', null, 25, 1);
@@ -252,11 +273,14 @@ private with sharing class EmburseProjectSyncControllerTest {
             }
 
             Assert.areEqual(milestones[0].Id, failed.rows[0].milestoneId, 'Failed filter');
-            Assert.areEqual(milestones[1].Id, synced.rows[0].milestoneId, 'Synced filter');
+            Assert.areEqual(milestones[1].Id, skipped.rows[0].milestoneId, 'Skipped filter');
+            Assert.areEqual(milestones[4].Id, gap.rows[0].milestoneId, 'Sent with a data gap filter');
+            Assert.areEqual(4, everything.total, 'The list holds failed, held, skipped and data-gap milestones, never a clean synced one');
+            Assert.areEqual(4, oldSyncedFilter.total, 'A filter value that is not a known one never lists clean synced milestones');
             Assert.areEqual(milestones[2].Id, held.rows[0].milestoneId, 'Held filter');
             Assert.areEqual(1, byName.total, 'Search by name');
             Assert.areEqual(0, byStatus.total, 'Milestone status filter');
-            Assert.areEqual(3, byCustomer.total, 'Search by customer (account) name');
+            Assert.areEqual(4, byCustomer.total, 'Search by customer (account) name');
         }
     }
 

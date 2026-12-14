@@ -168,7 +168,13 @@ public class EmburseProjectSyncTestDataFactory {
                 pse__Status__c = 'Planned'
             ));
         }
-        insert milestones;
+        // The event hooks read the org setting Event_Sync_Enabled__c: keep the test data inserts out of them so that no test depends on it.
+        EmburseTriggerHandler.bypass(EmburseEventSyncService.BYPASS_ALL);
+        try {
+            insert milestones;
+        } finally {
+            EmburseTriggerHandler.clearBypass(EmburseEventSyncService.BYPASS_ALL);
+        }
         return milestones;
     }
 

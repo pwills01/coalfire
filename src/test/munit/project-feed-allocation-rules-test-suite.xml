@@ -203,6 +203,152 @@ var rec = {
 			<munit-tools:assert-that expression="#[payload.noEeId.reason]" is="#[MunitTools::equalTo('APPROVER_MISSING')]" doc:name="approver without a Paylocity id held when configured to HOLD" />
 		</munit:validation>
 	</munit:test>
+	<munit:test name="PR-LC-02-close-date-hash-and-missing-resource-ids" doc:name="PR-LC close date hash, missing resource ids">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+output application/java
+var cfg = {
+	granularity: "MILESTONE", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Id", clientNumberField: "pse__Account__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "", udf1Field: "", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "", useSendFlag: false,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	milestoneCloseDateField: "", milestoneUdf1Field: "", milestoneUdf2Field: "", closedDateTimeSuffix: "",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "SEND",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: true, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: "",
+	approverIdField: "Expense_reports_approver__r.Employee_ID__c", approverNameField: "Expense_reports_approver__r.Name", onMissingApprover: "OMIT",
+	filterTerms1Enabled: true, assignmentRelationship: "pse__Assignments__r", assignmentStatusField: "pse__Status__c", assignmentStatuses: "Tentative,Scheduled",
+	assignmentPersonIdField: "pse__Resource__r.Employee_ID__c",
+	typeField: "pse__Project_Type__c", typeInternalValue: "Internal", typeCustomerValue: "Customer Project", revenueMilestoneNameSuffix: "Revenue Milestone",
+	closeVanished: true, maxVanishedClose: 2
+}
+var t1 = |2026-12-14T10:00:00Z|
+var t2 = |2026-12-15T10:00:00Z|
+var prior = { hash: "old", closed: false }
+var project = { Name: "Synthetic Project", CurrencyIsoCode: "USD", pse__Stage__c: "In Progress", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false,
+	pse__Project_Type__c: "Customer Project", pse__Account__c: "001000000000001AAA", pse__Account__r: { Name: "Synthetic Client" } }
+var canceled = { Id: "a0Y000000000001AAA", Name: "Synthetic Revenue Milestone", pse__Status__c: "Canceled", pse__Closed_for_Expense_Entry__c: false,
+	Expense_reports_approver__r: { Name: "Synthetic Approver", Employee_ID__c: "001669" }, pse__Project__r: project }
+var open = { Id: "a0Y000000000002AAA", Name: "Synthetic Revenue Milestone", pse__Status__c: "Planned", pse__Closed_for_Expense_Entry__c: false,
+	Expense_reports_approver__r: { Name: "Synthetic Approver", Employee_ID__c: "001669" }, pse__Project__r: project,
+	pse__Assignments__r: { totalSize: 3, done: true, records: [
+		{ pse__Resource__r: { Employee_ID__c: "000042" } },
+		{ pse__Resource__r: { Employee_ID__c: null } },
+		{ pse__Resource__r: { Employee_ID__c: "  " } } ] } }
+var dated = cfg update { case .milestoneCloseDateField -> "pse__Actual_Date__c" }
+var closedA = AllocationLifecycle::decide(canceled, cfg, prior, t1)
+var closedB = AllocationLifecycle::decide(canceled, cfg, prior, t2)
+---
+{
+	closedA: closedA,
+	sameHashOnAnotherDay: closedA.hash == closedB.hash,
+	sendsRunTime: closedA.allocation.closedDate,
+	sendsNextRunTime: closedB.allocation.closedDate,
+	unchangedNextDay: AllocationLifecycle::decide(canceled, cfg, { hash: closedA.hash, closed: true }, t2),
+	datedA: AllocationLifecycle::decide((canceled ++ { pse__Actual_Date__c: "2026-12-01" }), dated, prior, t1),
+	datedB: AllocationLifecycle::decide((canceled ++ { pse__Actual_Date__c: "2026-12-01" }), dated, prior, t2),
+	datedChanged: AllocationLifecycle::decide((canceled ++ { pse__Actual_Date__c: "2026-12-02" }), dated, prior, t1),
+	resources: AllocationLifecycle::decide(open, cfg, prior, t1)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.closedA.outcome]" is="#[MunitTools::equalTo('PENDING')]" doc:name="the close is sent" />
+			<munit-tools:assert-that expression="#[payload.sameHashOnAnotherDay]" is="#[MunitTools::equalTo(true)]" doc:name="no date in Certinia: the hash does not depend on the run time" />
+			<munit-tools:assert-that expression="#[payload.sendsRunTime]" is="#[MunitTools::equalTo('2026-12-14T10:00:00Z')]" doc:name="the close still carries the run time (day 1)" />
+			<munit-tools:assert-that expression="#[payload.sendsNextRunTime]" is="#[MunitTools::equalTo('2026-12-15T10:00:00Z')]" doc:name="the close still carries the run time (day 2)" />
+			<munit-tools:assert-that expression="#[payload.unchangedNextDay.outcome]" is="#[MunitTools::equalTo('UNCHANGED')]" doc:name="a close that was sent is not sent again the next day" />
+			<munit-tools:assert-that expression="#[payload.datedA.hash == payload.datedB.hash]" is="#[MunitTools::equalTo(true)]" doc:name="dated close: stable hash" />
+			<munit-tools:assert-that expression="#[payload.datedA.hash != payload.closedA.hash]" is="#[MunitTools::equalTo(true)]" doc:name="the close date is part of the hash when Certinia has one" />
+			<munit-tools:assert-that expression="#[payload.datedChanged.hash != payload.datedA.hash]" is="#[MunitTools::equalTo(true)]" doc:name="a changed close date is sent again" />
+			<munit-tools:assert-that expression="#[payload.datedA.allocation.closedDate]" is="#[MunitTools::equalTo('2026-12-01T00:00:00Z')]" doc:name="the Certinia date is sent" />
+			<munit-tools:assert-that expression="#[payload.resources.outcome]" is="#[MunitTools::equalTo('PENDING')]" doc:name="an allocation with a resource without an id is still sent" />
+			<munit-tools:assert-that expression="#[payload.resources.reason]" is="#[MunitTools::equalTo('RESOURCE_ID_MISSING')]" doc:name="and says so" />
+			<munit-tools:assert-that expression="#[payload.resources.allocation.filterTerms1]" is="#[MunitTools::equalTo(['000042'])]" doc:name="only the resource with an id is in filterTerms1" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="PR-LC-03-milestones-that-left-certinia-are-closed" doc:name="PR-LC vanished milestones">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::AllocationLifecycle
+output application/java
+var cfg = {
+	granularity: "MILESTONE", projectObject: "pse__Proj__c", milestoneObject: "pse__Milestone__c", scopeWhere: "", maxRecords: 2000, batchSize: 50,
+	allocationNumberField: "Id", clientNumberField: "pse__Account__c", clientNameField: "pse__Account__r.Name",
+	projectNameField: "Name", currencyField: "CurrencyIsoCode", closeDateField: "", udf1Field: "", udf2Field: "",
+	stageField: "pse__Stage__c", activeField: "pse__Is_Active__c", closedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	sendFlagField: "", useSendFlag: false,
+	milestoneNameField: "Name", milestoneStatusField: "pse__Status__c", milestoneClosedForExpenseField: "pse__Closed_for_Expense_Entry__c",
+	milestoneCloseDateField: "", milestoneUdf1Field: "", milestoneUdf2Field: "", closedDateTimeSuffix: "",
+	closeOnProjectStages: "Completed,Canceled", closeOnMilestoneStatuses: "Canceled", closeUnknown: false, reopenPolicy: "SEND",
+	internalClientNumber: "1", typeInternal: "NC", typeCustomer: "C", closedDateFormat: "yyyy-MM-dd'T'HH:mm:ss'Z'", maxNameLength: 0,
+	personsEnabled: true, personIdField: "", personNameField: "", writeEnabled: false, allowedHostPattern: "",
+	approverIdField: "Expense_reports_approver__r.Employee_ID__c", approverNameField: "Expense_reports_approver__r.Name", onMissingApprover: "OMIT",
+	filterTerms1Enabled: true, assignmentRelationship: "pse__Assignments__r", assignmentStatusField: "pse__Status__c", assignmentStatuses: "Tentative,Scheduled",
+	assignmentPersonIdField: "pse__Resource__r.Employee_ID__c",
+	typeField: "pse__Project_Type__c", typeInternalValue: "Internal", typeCustomerValue: "Customer Project", revenueMilestoneNameSuffix: "Revenue Milestone",
+	closeVanished: true, maxVanishedClose: 2
+}
+var t1 = |2026-12-14T10:00:00Z|
+var snap = (k) -> { allocationNumber: k, allocationName: "Synthetic", clientNumber: "C1", "type": "C", currency: "USD" }
+var state = {
+	"alloc:K1": { hash: "h", closed: false, allocation: snap("K1") },
+	"alloc:K2": { hash: "h", closed: true },
+	"alloc:K3": { hash: "h", closed: false },
+	"alloc:Id1": { hash: "h", closed: false, allocation: snap("Id1") },
+	"person:K9": { hash: "h", closed: false, allocation: snap("K9") }
+}
+var records = [{ Id: "Id1" }]
+var all = { mode: "ALL", milestoneIds: [] }
+---
+{
+	items: AllocationLifecycle::vanishedItems(records, state, cfg, all, t1),
+	tooMany: AllocationLifecycle::vanishedItems(records, state, cfg update { case .maxVanishedClose -> 0 }, all, t1),
+	byId: AllocationLifecycle::vanishedItems(records, state, cfg, { mode: "BY_ID", milestoneIds: ["Id1"] }, t1),
+	truncated: AllocationLifecycle::vanishedItems(records, state, cfg update { case .maxRecords -> 1 }, all, t1),
+	off: AllocationLifecycle::vanishedItems(records, state, cfg update { case .closeVanished -> false }, all, t1),
+	scoped: AllocationLifecycle::vanishedItems(records, state, cfg update { case .scopeWhere -> "pse__Is_Active__c = true" }, all, t1),
+	empty: AllocationLifecycle::vanishedItems([], state, cfg, all, t1),
+	inRun: AllocationLifecycle::decideAll(records, cfg, state, t1, all),
+	inRunWithout: AllocationLifecycle::decideAll(records, cfg, state, t1)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.items)]" is="#[MunitTools::equalTo(1)]" doc:name="only the open allocation with a body that left Certinia (not closed ones, not ones without a body, not person keys, not present ones)" />
+			<munit-tools:assert-that expression="#[payload.items[0].key]" is="#[MunitTools::equalTo('K1')]" doc:name="the vanished key" />
+			<munit-tools:assert-that expression="#[payload.items[0].outcome]" is="#[MunitTools::equalTo('PENDING')]" doc:name="to be sent" />
+			<munit-tools:assert-that expression="#[payload.items[0].closed]" is="#[MunitTools::equalTo(true)]" doc:name="as a close" />
+			<munit-tools:assert-that expression="#[payload.items[0].reason]" is="#[MunitTools::equalTo('MILESTONE_NOT_IN_CERTINIA')]" doc:name="with its reason" />
+			<munit-tools:assert-that expression="#[payload.items[0].allocationId]" is="#[MunitTools::equalTo('K1_C1')]" doc:name="the allocation id Emburse answers with" />
+			<munit-tools:assert-that expression="#[payload.items[0].allocation.closedDate]" is="#[MunitTools::equalTo('2026-12-14T10:00:00Z')]" doc:name="closed at the run time" />
+			<munit-tools:assert-that expression="#[payload.items[0].allocation.currency]" is="#[MunitTools::equalTo('USD')]" doc:name="the stored body is sent with the close" />
+			<munit-tools:assert-that expression="#[payload.tooMany[0].outcome]" is="#[MunitTools::equalTo('HELD')]" doc:name="more than the limit at once: held" />
+			<munit-tools:assert-that expression="#[payload.tooMany[0].reason]" is="#[MunitTools::equalTo('VANISHED_TOO_MANY')]" doc:name="with its reason" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.byId)]" is="#[MunitTools::equalTo(0)]" doc:name="an event run never sweeps" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.truncated)]" is="#[MunitTools::equalTo(0)]" doc:name="a run that may have been cut at maxRecords never sweeps" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.off)]" is="#[MunitTools::equalTo(0)]" doc:name="switched off" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.scoped)]" is="#[MunitTools::equalTo(0)]" doc:name="a run with a scope never sweeps" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.empty)]" is="#[MunitTools::equalTo(0)]" doc:name="an empty answer is never trusted" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.inRun)]" is="#[MunitTools::equalTo(2)]" doc:name="decideAll with a request adds the sweep" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.inRunWithout)]" is="#[MunitTools::equalTo(1)]" doc:name="decideAll without a request does not" />
+		</munit:validation>
+	</munit:test>
+
 	<munit:test name="PR-OUT-01-requested-milestone-that-was-not-returned-is-skipped" doc:name="PR-OUT not returned">
 		<munit:execution>
 			<ee:transform doc:name="Run">

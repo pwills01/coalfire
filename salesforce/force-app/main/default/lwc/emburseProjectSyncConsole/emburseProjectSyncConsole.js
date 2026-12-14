@@ -66,7 +66,7 @@ const HISTORY_COLUMNS = [
     { label: 'Status', fieldName: 'statusText', type: 'text' },
     { label: 'Started', fieldName: 'startedAt', type: 'date', typeAttributes: DATE_TIME_ATTRIBUTES },
     { label: 'Duration', fieldName: 'durationText', type: 'text', initialWidth: 110 },
-    { label: 'Received', fieldName: 'received', type: 'number', initialWidth: 100 },
+    { label: 'In run', fieldName: 'received', type: 'number', initialWidth: 100 },
     { label: 'Held', fieldName: 'heldCount', type: 'number', initialWidth: 80 },
     { label: 'Failed', fieldName: 'failedCount', type: 'number', initialWidth: 80 },
     { label: 'Retryable', fieldName: 'retryableCount', type: 'number', initialWidth: 100 },
@@ -215,9 +215,9 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         return this.hasAccess ? (this.statusFilter === ALL ? '' : this.statusFilter) : undefined;
     }
 
-    /** What the sync does in the background, shown on the Select and sync tab. */
+    /** What this tab is for and what the sync does in the background, shown on the Fix and sync again tab. */
     get processText() {
-        return 'Only revenue milestones are synced. For each milestone the sync first checks that the approver and the people on its assignments exist in Emburse, with their entities (subsidiary, cost center, practice). A missing person or entity is created first, and then the allocation is sent.';
+        return 'Milestones sync to Emburse by themselves when they are created or changed, and once a day. This list only shows milestones that did not sync (failed, held or skipped), for example because data is missing or Emburse was not available. Fix the cause if there is one, then select them and sync again. Only revenue milestones are synced. For each milestone the sync first checks that the approver and the people on its assignments exist in Emburse, with their entities (subsidiary, cost center, practice). A missing person or entity is created first, and then the allocation is sent.';
     }
 
     get hasActiveRun() {
@@ -330,9 +330,7 @@ export default class EmburseProjectSyncConsole extends NavigationMixin(Lightning
         if (!this.currentRun) {
             return '';
         }
-        // A backend check-only run (Default Dry Run setting) is still said as such, so nobody reads its result as a real sync.
-        const mode = this.currentRun.dryRun ? ' Check only: nothing was sent to Emburse.' : '';
-        return `Started by: ${this.currentRun.triggerType}.${mode}`;
+        return `Started by: ${this.currentRun.triggerType}.`;
     }
 
     get retryRunLabel() {

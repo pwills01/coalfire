@@ -55,6 +55,8 @@ public without sharing class EmburseProjectSyncService {
 
     public static final String OUTCOME_SENT = 'SENT';
     public static final String OUTCOME_CLOSED = 'CLOSED';
+    /** Message of the exception that startByMilestones throws while another run is active (the event sync waits and tries again on it). */
+    public static final String ACTIVE_RUN_MESSAGE = 'An allocation sync is already in progress. Wait for it to finish before starting another one.';
     public static final String OUTCOME_WOULD_SEND = 'WOULD_SEND';
     public static final String OUTCOME_WOULD_CLOSE = 'WOULD_CLOSE';
     public static final String OUTCOME_UNCHANGED = 'UNCHANGED';
@@ -80,6 +82,12 @@ public without sharing class EmburseProjectSyncService {
     @TestVisible private static final Set<String> BLOCKED_REASONS = new Set<String>{
         'REOPEN_NOT_CONFIRMED', 'WRITE_DISABLED', 'NOT_OPEN_NOT_SENT'
     };
+
+    /**
+     * Reasons of a SENT result that mean "sent, but data is missing": the milestone stays Synced, keeps the reason as its message
+     * and the repair list of the console includes it, so a data gap never hides behind a green status.
+     */
+    public static final Set<String> NOTICE_REASONS = new Set<String>{ 'APPROVER_OMITTED', 'RESOURCE_ID_MISSING' };
 
     public static final String SYNC_NOT_SYNCED = 'Not Synced';
     public static final String SYNC_QUEUED = 'Queued';
@@ -382,7 +390,7 @@ public without sharing class EmburseProjectSyncService {
         List<Id> milestoneIds, Boolean dryRun, String triggerType, Id retryOfRunId, Integer retryAttempt, Integer delayMinutes
     ) {
         if (findActiveRunId() != null) {
-            throw new EmburseProjectSyncException('An allocation sync is already in progress. Wait for it to finish before starting another one.');
+            throw new EmburseProjectSyncException(ACTIVE_RUN_MESSAGE);
         }
         Map<Id, pse__Milestone__c> milestones = loadMilestones(new Set<Id>(milestoneIds));
         if (milestones.size() != new Set<Id>(milestoneIds).size()) {
@@ -760,7 +768,7 @@ public without sharing class EmburseProjectSyncService {
      * Sets the sync fields of one milestone from one result, in memory.
      * SENT and CLOSED (and UNCHANGED on a milestone that was not marked yet) mean a real write: Synced or Closed in
      * Emburse. WOULD_* never means synced: the status only falls back from Queued, Held, Failed or Skipped to Not
-     * Synced and the message says it was a dry run (or that writes are off). HELD, FAILED and SKIPPED set their status
+     * Synced and the message says it is ready to send or close. HELD, FAILED and SKIPPED set their status
      * and keep the reason as the message.
      * @param milestone the milestone read with the sync fields
      * @param outcome one of OUTCOME_VALUES
@@ -781,7 +789,7 @@ public without sharing class EmburseProjectSyncService {
 
         if (outcome == OUTCOME_SENT) {
             newStatus = SYNC_SYNCED;
-            newMessage = null;
+            newMessage = reason != null && NOTICE_REASONS.contains(reason) ? reason : null;
             newLastSynced = now;
         } else if (outcome == OUTCOME_CLOSED) {
             newStatus = SYNC_CLOSED;
@@ -795,7 +803,7 @@ public without sharing class EmburseProjectSyncService {
             }
         } else if (outcome == OUTCOME_WOULD_SEND || outcome == OUTCOME_WOULD_CLOSE) {
             String verb = outcome == OUTCOME_WOULD_SEND ? 'send' : 'close';
-            newMessage = (reason == 'WRITE_DISABLED' ? 'Writes disabled: would ' : 'Dry run: would ') + verb;
+            newMessage = 'Ready to ' + verb;
             if (!alreadySynced) {
                 newStatus = SYNC_NOT_SYNCED;
             }
@@ -1030,7 +1038,6 @@ public without sharing class EmburseProjectSyncService {
             'Run: ' + run.Name,
             'Trigger: ' + run.Trigger__c,
             'Status: ' + run.Status__c,
-            'Dry run: ' + (run.Dry_Run__c == true),
             'Received: ' + nz(run.Received__c),
             'Sent: ' + nz(run.Sent_Count__c),
             'Closed: ' + nz(run.Closed_Count__c),

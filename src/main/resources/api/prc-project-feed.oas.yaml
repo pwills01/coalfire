@@ -6,7 +6,7 @@
 openapi: 3.0.3
 info:
   title: prc-project-feed-api
-  version: 0.4.2-draft
+  version: 0.5.0-draft
   description: >
     Process API: sends Certinia projects (or milestones, allocationSync.granularity) to Emburse as allocations, and closes the
     allocation in Emburse when the project or milestone is closed in Certinia. The POST starts a background run and
@@ -176,7 +176,7 @@ components:
         reasons:
           type: object
           additionalProperties: { type: integer }
-          description: "Count per reason code for HELD, SKIPPED and FAILED records."
+          description: "Count per reason code for HELD, SKIPPED and FAILED records, plus the notice reasons APPROVER_OMITTED and RESOURCE_ID_MISSING of SENT and WOULD_SEND records (those allocations were sent, but with missing data)."
         exceptionsTotal: { type: integer }
         exceptions:
           type: array
@@ -219,6 +219,10 @@ components:
           type: object
           additionalProperties: { type: integer }
           description: "Count per reason for HELD, SKIPPED and FAILED: PERSON_EXISTS_UNDER_OTHER_ID (found by e-mail, re-key switched off), PERSON_NOT_FOUND, PERSON_ID_INVALID, PERSON_DATA_MISSING, PERSON_USERNAME_TOO_LONG, INACTIVE_NOT_SENT, NO_ENTITY_CODES, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped, e-mail addresses masked)."
+        warnings:
+          type: object
+          additionalProperties: { type: integer }
+          description: "Count per warning on person entities that were otherwise handled. SUBSIDIARY_NOT_MAPPED: the contact's currency has no code in personSync.subsidiaryByCurrency (for example EUR in QA), so no SUBSIDIARY entity is sent for that person; the other entity types still are."
         exceptions:
           type: array
           maxItems: 500
@@ -247,7 +251,7 @@ components:
         key: { type: string, description: "allocationNumber, or the Certinia record id when the key is missing." }
         recordId: { type: string, description: "Salesforce record id." }
         outcome: { type: string, enum: [SENT, CLOSED, WOULD_SEND, WOULD_CLOSE, UNCHANGED, HELD, SKIPPED, FAILED] }
-        reason: { type: string, nullable: true, description: "KEY_MISSING, CLIENT_MISSING, TYPE_UNKNOWN, APPROVER_MISSING (only when allocationSync.onMissingApprover is HOLD), APPROVER_OMITTED (on a sent or would-send allocation when onMissingApprover is OMIT and the milestone has no approver or the approver has no Employee ID: the allocation goes without udaPersons), NOT_REVENUE_MILESTONE or MILESTONE_NOT_FOUND (SKIPPED: a milestone named in a BY_ID request that the revenue filter or the query left out), REOPEN_NOT_CONFIRMED, NOT_OPEN_NOT_SENT, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped)." }
+        reason: { type: string, nullable: true, description: "KEY_MISSING, CLIENT_MISSING, TYPE_UNKNOWN, APPROVER_MISSING (only when allocationSync.onMissingApprover is HOLD), APPROVER_OMITTED (on a sent or would-send allocation when onMissingApprover is OMIT and the milestone has no approver or the approver has no Employee ID: the allocation goes without udaPersons), RESOURCE_ID_MISSING (on a sent or would-send allocation: at least one tentative or scheduled assignment has a resource without Employee ID, so that person is left out of filterTerms1), NOT_REVENUE_MILESTONE or MILESTONE_NOT_FOUND (SKIPPED: a milestone named in a BY_ID request that the revenue filter or the query left out), MILESTONE_NOT_IN_CERTINIA (CLOSED or WOULD_CLOSE: an ALL run found a synced allocation whose milestone is no longer in the Certinia feed and closed it; needs allocationSync.closeVanished and only runs on a complete, unscoped feed), VANISHED_TOO_MANY (HELD: more such milestones than allocationSync.maxVanishedClose, default 25, so none is closed), REOPEN_NOT_CONFIRMED, NOT_OPEN_NOT_SENT, WRITE_DISABLED, NO_RESULT, or an Emburse error message (clipped)." }
     Error:
       type: object
       description: Error body from ErrorMap.dwl and error-response.dwl (existing contract).

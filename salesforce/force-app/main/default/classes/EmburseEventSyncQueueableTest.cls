@@ -106,8 +106,12 @@ private with sharing class EmburseEventSyncQueueableTest {
         }
     }
 
+    private static Integer queuedEventJobs() {
+        return [SELECT COUNT() FROM AsyncApexJob WHERE ApexClass.Name = 'EmburseEventSyncQueueable'];
+    }
+
     @IsTest
-    static void shouldEndQuietly_WhenARunIsActive() {
+    static void shouldQueueItselfAgain_WhenARunIsActive() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             switchedOn();
             pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
@@ -118,7 +122,25 @@ private with sharing class EmburseEventSyncQueueableTest {
             new EmburseEventSyncQueueable(projectEvent(project)).execute(null); // direct call: a queueable cannot chain the run job in a test
             Test.stopTest();
 
-            Assert.areEqual(0, eventRuns().size(), 'No second run while one is active; the daily run covers the change');
+            Assert.areEqual(0, eventRuns().size(), 'No second run while one is active');
+            Assert.areEqual(1, queuedEventJobs(), 'The change is not lost: the job waits and tries again');
+        }
+    }
+
+    @IsTest
+    static void shouldGiveUpToTheDailyRun_WhenTheLastTryFindsARunActive() {
+        System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
+            switchedOn();
+            pse__Proj__c project = EmburseProjectSyncTestDataFactory.insertProject();
+            EmburseProjectSyncTestDataFactory.insertMilestones(project, 1);
+            EmburseProjectSyncTestDataFactory.insertRun(EmburseProjectSyncService.STATUS_RUNNING, 'MANUAL', 'ALL', true);
+
+            Test.startTest();
+            new EmburseEventSyncQueueable(projectEvent(project), EmburseEventSyncQueueable.MAX_ATTEMPTS).execute(null);
+            Test.stopTest();
+
+            Assert.areEqual(0, eventRuns().size(), 'No second run while one is active');
+            Assert.areEqual(0, queuedEventJobs(), 'After the last try the daily run covers the change');
         }
     }
 

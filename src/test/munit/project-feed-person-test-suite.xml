@@ -201,6 +201,7 @@ var cfg = {
 }
 var usd = { pse__Salesforce_User__r: { EE_ID__c: "001669" }, CurrencyIsoCode: "USD", pse__Practice__r: { NetSuite_Class_ID__c: "241" } }
 var eur = { pse__Salesforce_User__r: { EE_ID__c: "000002" }, CurrencyIsoCode: "EUR", pse__Practice__r: null }
+var eurPractice = { pse__Salesforce_User__r: { EE_ID__c: "000005" }, CurrencyIsoCode: "EUR", pse__Practice__r: { NetSuite_Class_ID__c: "241" } }
 var pending = [
 	{ personUniqueId: "001669", outcome: "PENDING", action: "UPSERT", status: "Active" },
 	{ personUniqueId: "000002", outcome: "PENDING", action: "UPSERT", status: "Active" },
@@ -231,9 +232,16 @@ var ents = PersonMap::entityDecisions([
 	desiredUsd: PersonMap::desiredEntities(usd, cfg),
 	desiredEur: PersonMap::desiredEntities(eur, cfg),
 	ents: ents,
+	entsCreated: PersonMap::entityDecisions([
+		{ personUniqueId: "001669", outcome: "SENT", action: "UPSERT", status: "Active" },
+		{ personUniqueId: "000002", outcome: "SENT", action: "UPDATE", status: "Active" }
+	], [usd, eur], cfg, {}),
 	entsUnchanged: PersonMap::entityDecisions([{ personUniqueId: "001669", outcome: "UNCHANGED", status: "Active" }], [usd], cfg,
 		{ "entities:001669": { hash: ents[0].hash } }),
-	plan: PersonMap::plan(PersonMap::desiredEntities(usd, cfg), [{ entityTypeCode: "SUBSIDIARY", entityCode: "6", personEntityId: "pe1" }]),
+	entsEurPractice: PersonMap::entityDecisions([{ personUniqueId: "000005", outcome: "SENT", action: "UPSERT", status: "Active" }], [eurPractice], cfg, {}),
+		entsEurProd: PersonMap::entityDecisions([{ personUniqueId: "000005", outcome: "SENT", action: "UPSERT", status: "Active" }], [eurPractice], cfg update { case .subsidiaryByCurrency -> "USD=2,GBP=6,EUR=9" }, {}),
+		entReport: PersonMap::section(ents),
+		plan: PersonMap::plan(PersonMap::desiredEntities(usd, cfg), [{ entityTypeCode: "SUBSIDIARY", entityCode: "6", personEntityId: "pe1" }]),
 	entFin: PersonMap::finalizeEntities([{ personUniqueId: "001669", outcome: "PENDING", reason: null }, { personUniqueId: "000002", outcome: "PENDING", reason: null }],
 		[{ personUniqueId: "001669", entityTypeCode: "SUBSIDIARY", op: "POST", result: "SUCCESS" }, { personUniqueId: "000002", entityTypeCode: "PRACTICE", op: "POST", result: "FAIL", errorMessage: "no" }], false, true),
 	report: PersonMap::section(fin)
@@ -260,7 +268,17 @@ var ents = PersonMap::entityDecisions([
 			<munit-tools:assert-that expression="#[payload.desiredUsd[1].entityCode]" is="#[MunitTools::equalTo(&quot;241&quot;)]" doc:name="practice from class id" />
 			<munit-tools:assert-that expression="#[sizeOf(payload.desiredEur)]" is="#[MunitTools::equalTo(0)]" doc:name="EUR has no subsidiary and no practice" />
 			<munit-tools:assert-that expression="#[sizeOf(payload.ents)]" is="#[MunitTools::equalTo(2)]" doc:name="deleted person gets no entities" />
+			<munit-tools:assert-that expression="#[payload.entsCreated[0].createdNow]" is="#[MunitTools::equalTo(true)]" doc:name="a person created in this run skips the entity read" />
+			<munit-tools:assert-that expression="#[payload.entsCreated[1].createdNow default false]" is="#[MunitTools::equalTo(false)]" doc:name="an updated person still reads its entities" />
 			<munit-tools:assert-that expression="#[payload.ents[0].outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="entities pending" />
+			<munit-tools:assert-that expression="#[payload.ents[0].warning default 'none']" is="#[MunitTools::equalTo(&quot;none&quot;)]" doc:name="USD has a subsidiary: no warning" />
+			<munit-tools:assert-that expression="#[payload.ents[1].warning]" is="#[MunitTools::equalTo(&quot;SUBSIDIARY_NOT_MAPPED&quot;)]" doc:name="EUR without a code in QA is reported, not silent" />
+			<munit-tools:assert-that expression="#[payload.entsEurPractice[0].outcome]" is="#[MunitTools::equalTo(&quot;PENDING&quot;)]" doc:name="EUR person still gets its other entities" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.entsEurPractice[0].desired)]" is="#[MunitTools::equalTo(1)]" doc:name="only the practice entity" />
+			<munit-tools:assert-that expression="#[payload.entsEurPractice[0].warning]" is="#[MunitTools::equalTo(&quot;SUBSIDIARY_NOT_MAPPED&quot;)]" doc:name="with the warning" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.entsEurProd[0].desired)]" is="#[MunitTools::equalTo(2)]" doc:name="PROD: EUR code in the property gives the subsidiary entity" />
+			<munit-tools:assert-that expression="#[payload.entsEurProd[0].warning default 'none']" is="#[MunitTools::equalTo(&quot;none&quot;)]" doc:name="and no warning" />
+			<munit-tools:assert-that expression="#[payload.entReport.warnings.SUBSIDIARY_NOT_MAPPED]" is="#[MunitTools::equalTo(1)]" doc:name="the report counts the warning" />
 			<munit-tools:assert-that expression="#[payload.ents[1].outcome]" is="#[MunitTools::equalTo(&quot;SKIPPED&quot;)]" doc:name="no codes skipped" />
 			<munit-tools:assert-that expression="#[payload.entsUnchanged[0].outcome]" is="#[MunitTools::equalTo(&quot;UNCHANGED&quot;)]" doc:name="same entities unchanged" />
 			<munit-tools:assert-that expression="#[payload.plan[0].op]" is="#[MunitTools::equalTo(&quot;PUT&quot;)]" doc:name="changed code is PUT" />

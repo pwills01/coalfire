@@ -59,8 +59,10 @@ fun counts(outcomes) = {
 	failed: countOf(outcomes, "FAILED")
 }
 
+// Reasons that come with a send that still went through (2026-12-14): the allocation was sent, but data is missing and a person should fix it
+fun noticeReasons() = ["APPROVER_OMITTED", "RESOURCE_ID_MISSING"]
 fun reasons(outcomes) =
-	(outcomes filter ((o) -> (["HELD", "SKIPPED", "FAILED"] contains o.outcome) and (o.reason != null)))
+	(outcomes filter ((o) -> (o.reason != null) and ((["HELD", "SKIPPED", "FAILED"] contains o.outcome) or ((["SENT", "WOULD_SEND"] contains o.outcome) and (noticeReasons() contains o.reason)))))
 		groupBy ((o) -> o.reason) mapObject ((v, k) -> (k): sizeOf(v))
 
 fun exceptions(outcomes) =

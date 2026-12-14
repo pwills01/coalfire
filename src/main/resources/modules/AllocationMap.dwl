@@ -218,7 +218,21 @@ fun assignmentRecords(rec, cfg) = do {
 }
 fun filterTermIds(rec, cfg) =
 	if ((cfg.filterTerms1Enabled default false) != true) []
-	else ((((assignmentRecords(rec, cfg) map ((a) -> pathGet(a, cfg.assignmentPersonIdField))) filter hasValue($)) map trim($ as String)) distinctBy $) orderBy $
+	else (((((assignmentRecords(rec, cfg) map ((a) -> pathGet(a, cfg.assignmentPersonIdField))) filter hasValue($)) map trim($ as String)) filter (not isEmpty($))) distinctBy $) orderBy $
+
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (gap fixes, 2026-12-14)
+// Assignments of the Milestone (in the configured statuses) whose resource has no id: they cannot be in filterTerms1. Counted so the allocation says so (RESOURCE_ID_MISSING), never silent.
+fun resourcesWithoutId(rec, cfg) =
+	if ((cfg.filterTerms1Enabled default false) != true) 0
+	else sizeOf(assignmentRecords(rec, cfg) filter ((a) -> do {
+		var v = pathGet(a, cfg.assignmentPersonIdField)
+		---
+		(not hasValue(v)) or isEmpty(trim(v as String))
+	}))
+
+// The date a close carries: Milestone Actual Date, else the project End Date. Blank = the run time is used, and then the hash is taken without closedDate (see AllocationLifecycle::decide).
+fun closedDateSource(rec, cfg) = mf(rec, cfg, cfg.milestoneCloseDateField, cfg.closeDateField)
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (gap fixes, 2026-12-14)
 
 // udaPersons: the approver (confirmed 2026-12-11). Without approverIdField the older project-level person fields are used.
 fun personList(rec, cfg) =
