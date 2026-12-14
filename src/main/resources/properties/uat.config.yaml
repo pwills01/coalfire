@@ -628,7 +628,7 @@ allocationSync:
   # Safety. Nothing is sent to Emburse unless the request has dryRun=false AND writeEnabled is true AND the Emburse host
   # (emburse.baseUrl) matches allowedHostPattern. Approval of the first write is FQ-13.
   dryRun: "true"
-  writeEnabled: "false"
+  writeEnabled: "true"
   allowedHostPattern: "https://qa-service\\.chromeriver\\.com(/.*)?"
   # PROJECT = one allocation per Certinia project (SPP style, Trent's samples 2026-12-01). MILESTONE = one per milestone
   # (then allocationNumberField must be a milestone field, for example External_Allocation_ID__c). FQ-01, FQ-23.
@@ -723,7 +723,7 @@ allocationSync:
 # (the approver and the assigned resources). Same two gates as the allocation write: request dryRun=false AND writeEnabled=true AND the host matches allowedHostPattern. Every value below can change with a client confirmation.
 personSync:
   enabled: "true"
-  writeEnabled: "false"
+  writeEnabled: "true"
   allowedHostPattern: "https://qa-service\\.chromeriver\\.com(/.*)?"
   # Persons per POST /v4/persons/batch. 75 is only how the Snowflake job is coded; Emburse publishes no limit (FQ-39). TODO(VERIFY)
   batchSize: "75"

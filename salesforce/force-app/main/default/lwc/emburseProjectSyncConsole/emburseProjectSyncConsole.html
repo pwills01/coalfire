@@ -242,8 +242,8 @@
                                 </div>
 
                                 <template lwc:if={isCurrentRunFinal}>
-                                    <div class="slds-grid slds-grid_vertical-align-end slds-wrap slds-gutters_x-small slds-var-m-top_medium">
-                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_4">
+                                    <div class="slds-grid slds-grid_vertical-align-end slds-wrap slds-gutters_small slds-var-m-top_medium" data-id="results-toolbar">
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
                                             <lightning-combobox
                                                 label="Show results"
                                                 value={outcomeFilter}
@@ -252,7 +252,7 @@
                                                 onchange={handleOutcomeFilterChange}
                                             ></lightning-combobox>
                                         </div>
-                                        <div class="slds-col slds-no-flex">
+                                        <div class="slds-col slds-no-flex slds-var-m-top_x-small">
                                             <lightning-button
                                                 variant="neutral"
                                                 label={retrySelectedLabel}
