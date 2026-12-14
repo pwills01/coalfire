@@ -197,6 +197,8 @@ var rec = {
 			<munit-tools:assert-that expression="#[payload.ok.outcome]" is="#[MunitTools::equalTo('PENDING')]" doc:name="complete milestone is pending" />
 			<munit-tools:assert-that expression="#[payload.unknownType.reason]" is="#[MunitTools::equalTo('TYPE_UNKNOWN')]" doc:name="unknown type held" />
 			<munit-tools:assert-that expression="#[payload.missingOmit.outcome]" is="#[MunitTools::equalTo('PENDING')]" doc:name="missing approver is sent without udaPersons (OMIT)" />
+			<munit-tools:assert-that expression="#[payload.missingOmit.reason]" is="#[MunitTools::equalTo('APPROVER_OMITTED')]" doc:name="and says so (APPROVER_OMITTED)" />
+			<munit-tools:assert-that expression="#[payload.ok.reason]" is="#[MunitTools::nullValue()]" doc:name="a complete milestone has no reason" />
 			<munit-tools:assert-that expression="#[payload.missingHold.reason]" is="#[MunitTools::equalTo('APPROVER_MISSING')]" doc:name="missing approver held when configured to HOLD" />
 			<munit-tools:assert-that expression="#[payload.noEeId.reason]" is="#[MunitTools::equalTo('APPROVER_MISSING')]" doc:name="approver without a Paylocity id held when configured to HOLD" />
 		</munit:validation>
