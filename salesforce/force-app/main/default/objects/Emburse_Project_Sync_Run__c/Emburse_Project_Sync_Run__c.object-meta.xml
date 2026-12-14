@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <actionOverrides>
+        <actionName>View</actionName>
+        <comment>CRTN-265/246 2026-12-14: record page with the run in sections and its items</comment>
+        <content>Emburse_Project_Sync_Run_Record_Page</content>
+        <formFactor>Large</formFactor>
+        <skipRecordTypeSelect>false</skipRecordTypeSelect>
+        <type>Flexipage</type>
+    </actionOverrides>
     <label>Project Sync Run</label>
     <pluralLabel>Project Sync Runs</pluralLabel>
     <nameField>
