@@ -37,6 +37,8 @@ fun csv(key: String) = p(key) default ""
 	entityTypePractice: csv("personSync.entityTypePractice"),
 	subsidiaryByCurrency: csv("personSync.subsidiaryByCurrency"),
 	practiceCodeField: csv("personSync.practiceCodeField"),
-	costCodeField: csv("personSync.costCodeField")
+	costCodeField: csv("personSync.costCodeField"),
+	matchByEmail: flag("personSync.matchByEmail"),
+	reidByPatch: flag("personSync.reidByPatch")
 }
 // end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, new file, 2026-12-11)

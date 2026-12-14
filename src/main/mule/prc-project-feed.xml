@@ -207,6 +207,82 @@ vars.personDecisions filter ((d) -> (d.outcome == "PENDING") and (d.action == "P
 					<set-variable variableName="personResults" value="#[[]]" doc:name="personResults" />
 					<choice doc:name="Write persons?">
 						<when expression="#[vars.personWriteActive]">
+							<!-- CRTN-265/246 2026-12-14: read before write. Found by id = PATCH the changed fields; found by e-mail under another id = PATCH that person and send the new id; nothing found = create (batch POST) -->
+							<set-variable variableName="personLookups" value="#[[]]" doc:name="personLookups" />
+							<foreach collection="#[vars.personDecisions filter ((d) -> (d.outcome == 'PENDING') and (d.action == 'UPSERT'))]" doc:name="Each person: already in Emburse?">
+								<set-variable variableName="personItem" value="#[payload]" doc:name="personItem" />
+								<set-variable variableName="personById" value="#[null]" doc:name="personById" />
+								<set-variable variableName="personByEmail" value="#[null]" doc:name="personByEmail" />
+								<try doc:name="Look this person up (read only)">
+									<set-variable variableName="personCall" value="#[{ method: 'GET', path: '/v4/persons/' ++ vars.personItem.personUniqueId, body: null, idempotent: true }]" doc:name="personCall read by id" />
+									<flow-ref name="sys-emburse-person-call-subflow" doc:name="sys-emburse person call (read by id)" />
+									<ee:transform doc:name="Found by id?">
+										<ee:message />
+										<ee:variables>
+											<ee:set-variable variableName="personById"><![CDATA[%dw 2.0
+							import modules::PersonMap
+							output application/java
+							---
+							PersonMap::foundById(vars.personItem.personUniqueId, vars.personCallStatus, payload)]]></ee:set-variable>
+										</ee:variables>
+									</ee:transform>
+									<choice doc:name="Look for the e-mail?">
+										<when expression="#[(vars.personById == null) and (vars.personCfg.matchByEmail == true) and (vars.personItem.body.primaryEmailAddress != null)]">
+											<ee:transform doc:name="Path of the e-mail lookup">
+												<ee:message />
+												<ee:variables>
+													<ee:set-variable variableName="personCall"><![CDATA[%dw 2.0
+							import modules::PersonMap
+							output application/java
+							---
+							{ method: 'GET', path: PersonMap::emailQueryPath(vars.personItem.body.primaryEmailAddress), body: null, idempotent: true }]]></ee:set-variable>
+												</ee:variables>
+											</ee:transform>
+											<flow-ref name="sys-emburse-person-call-subflow" doc:name="sys-emburse person call (read by e-mail)" />
+											<ee:transform doc:name="Found by e-mail under another id?">
+												<ee:message />
+												<ee:variables>
+													<ee:set-variable variableName="personByEmail"><![CDATA[%dw 2.0
+							import modules::PersonMap
+							output application/java
+							---
+							PersonMap::foundByEmail(vars.personItem.personUniqueId, vars.personItem.body.primaryEmailAddress, vars.personCallStatus, payload)]]></ee:set-variable>
+												</ee:variables>
+											</ee:transform>
+										</when>
+									</choice>
+									<set-variable variableName="personLookups" value="#[vars.personLookups ++ [{ personUniqueId: vars.personItem.personUniqueId, byId: vars.personById, byEmail: vars.personByEmail }]]" doc:name="remember lookup" />
+									<error-handler>
+										<on-error-continue type="ANY" logException="true" doc:name="Lookup failed: this person stays a plain create">
+											<set-variable variableName="personLookups" value="#[vars.personLookups ++ [{ personUniqueId: vars.personItem.personUniqueId, byId: null, byEmail: null }]]" doc:name="lookup failed" />
+										</on-error-continue>
+									</error-handler>
+								</try>
+							</foreach>
+							<ee:transform doc:name="Resolve: create, update or re-key">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="personDecisions"><![CDATA[%dw 2.0
+							import modules::PersonMap
+							output application/java
+							---
+							PersonMap::resolveAll(vars.personDecisions, vars.personLookups, vars.personCfg)]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+							<ee:transform doc:name="Batches to create, persons to PATCH">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="personUpsertChunks"><![CDATA[%dw 2.0
+							import divideBy from dw::core::Arrays
+							output application/java
+							---
+							(vars.personDecisions filter ((d) -> (d.outcome == "PENDING") and (d.action == "UPSERT"))) divideBy (if (vars.personCfg.batchSize < 1) 75 else vars.personCfg.batchSize)]]></ee:set-variable>
+									<ee:set-variable variableName="personPatches"><![CDATA[%dw 2.0
+							output application/java
+							---
+							vars.personDecisions filter ((d) -> (d.outcome == "PENDING") and (["PATCH", "UPDATE", "REID"] contains d.action))]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
 							<foreach collection="#[vars.personUpsertChunks]" doc:name="Each batch of persons">
 								<set-variable variableName="personBatch" value="#[payload]" doc:name="personBatch" />
 								<try doc:name="Send this batch of persons">
@@ -241,9 +317,9 @@ vars.personResults ++ (vars.personBatch map ((d) -> { personUniqueId: d.personUn
 							<foreach collection="#[vars.personPatches]" doc:name="Each person to mark Deleted">
 								<set-variable variableName="personItem" value="#[payload]" doc:name="personItem" />
 								<try doc:name="Mark this person Deleted">
-									<set-variable variableName="personCall" value="#[{ method: 'PATCH', path: '/v4/persons/' ++ vars.personItem.personUniqueId, body: vars.personItem.body, idempotent: true }]" doc:name="personCall patch" />
+									<set-variable variableName="personCall" value="#[{ method: 'PATCH', path: '/v4/persons/' ++ (vars.personItem.pathId default vars.personItem.personUniqueId), body: vars.personItem.body, idempotent: true }]" doc:name="personCall patch" />
 									<flow-ref name="sys-emburse-person-call-subflow" doc:name="sys-emburse person call" />
-									<set-variable variableName="personResults" value="#[vars.personResults ++ [{ personUniqueId: vars.personItem.personUniqueId, result: (if ([200, 204] contains vars.personCallStatus) 'SUCCESS' else 'FAIL'), errorMessage: (if ([200, 204] contains vars.personCallStatus) null else ('HTTP ' ++ (vars.personCallStatus as String))) }]]" doc:name="append patch result" />
+									<set-variable variableName="personResults" value="#[vars.personResults ++ [{ personUniqueId: vars.personItem.personUniqueId, result: (if ([200, 204] contains vars.personCallStatus) 'SUCCESS' else 'FAIL'), errorMessage: (if ([200, 204] contains vars.personCallStatus) null else ((if (payload is Object) (payload.errorMessage default payload.message) else null) default ('HTTP ' ++ (vars.personCallStatus as String)))) }]]" doc:name="append patch result" />
 									<error-handler>
 										<on-error-continue type="ANY" logException="true" doc:name="Patch failed: this person becomes FAILED">
 											<set-variable variableName="personResults" value="#[vars.personResults ++ [{ personUniqueId: vars.personItem.personUniqueId, result: 'FAIL', errorMessage: ((error.errorType.identifier default 'ERROR') ++ ': ' ++ (error.description default '')) }]]" doc:name="append patch failure" />
@@ -267,7 +343,7 @@ PersonMap::finalize(vars.personDecisions, vars.personResults, vars.runReq.dryRun
 					</ee:transform>
 					<choice doc:name="Remember persons?">
 						<when expression="#[vars.personWriteActive]">
-							<foreach collection="#[vars.personOutcomes filter ((o) -> ['SENT', 'DELETED'] contains o.outcome)]" doc:name="Each person sent">
+							<foreach collection="#[vars.personOutcomes filter ((o) -> (['SENT', 'DELETED'] contains o.outcome) or ((o.outcome == 'UNCHANGED') and (o.reason == 'ALREADY_IN_EMBURSE')))]" doc:name="Each person sent">
 								<os:store key="#['person:' ++ payload.personUniqueId]" objectStore="Person_Sync_State_Store" doc:name="Remember person hash">
 									<os:value>#[write({ hash: payload.hash, status: payload.status }, 'application/json') as String]</os:value>
 								</os:store>

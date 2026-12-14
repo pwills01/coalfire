@@ -691,11 +691,11 @@ allocationSync:
   reportOutcomesMax: "2000"
   # start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons, entities, revenue milestones, 2026-12-11)
   # --- people on the allocation (confirmed 2026-12-11) ---
-  # udaPersons = the Milestone's expense approver, filterTerms1 = the resources assigned to the Milestone. Paylocity id = User.EE_ID__c of the Contact's Salesforce user (kept as text: zero padded, for example 001669).
+  # udaPersons = the Milestone's expense approver, filterTerms1 = the resources assigned to the Milestone. person id = Contact.Employee_ID__c (the id the old SPP system created in Emburse, unpadded, kept as text; decided 2026-12-14: User.EE_ID__c is zero padded and does not match Emburse).
   personsEnabled: "true"
   personIdField: ""
   personNameField: ""
-  approverIdField: "Expense_reports_approver__r.pse__Salesforce_User__r.EE_ID__c"
+  approverIdField: "Expense_reports_approver__r.Employee_ID__c"
   approverNameField: "Expense_reports_approver__r.Name"
   # OMIT = send the allocation without udaPersons and report it; HOLD = hold the allocation (APPROVER_MISSING). FQ-45, FQ-55
   onMissingApprover: "OMIT"
@@ -704,7 +704,7 @@ allocationSync:
   assignmentRelationship: "pse__Assignments__r"
   assignmentStatusField: "pse__Status__c"
   assignmentStatuses: "Tentative,Scheduled"
-  assignmentPersonIdField: "pse__Resource__r.pse__Salesforce_User__r.EE_ID__c"
+  assignmentPersonIdField: "pse__Resource__r.Employee_ID__c"
   # Client or internal (type C / NC): from the project type, read through the Milestone's project. Blank typeField = the old rule (clientNumber equals internalClientNumber). FQ-44
   typeField: "pse__Project_Type__c"
   typeInternalValue: "Internal"
@@ -729,8 +729,8 @@ personSync:
   queryChunk: "150"
   # --- Certinia sources (paths on Contact; blank = not configured) ---
   contactObject: "Contact"
-  # personUniqueId = the Paylocity id: User.EE_ID__c through the Contact's Salesforce user (FQ-31). Kept as text.
-  personIdField: "pse__Salesforce_User__r.EE_ID__c"
+  # personUniqueId = Contact.Employee_ID__c (same value SPP used in Emburse; 2026-12-14). Kept as text. Emburse ignores a PATCH of personUniqueId, so an id cannot be changed later.
+  personIdField: "Employee_ID__c"
   firstNameField: "FirstName"
   lastNameField: "LastName"
   emailField: "Email"
@@ -762,4 +762,8 @@ personSync:
   practiceCodeField: "pse__Practice__r.NetSuite_Class_ID__c"
   # COST code: no Certinia source found yet (FQ-41). Blank = no COST entity
   costCodeField: ""
+  # CRTN-265/246 2026-12-14: before a write the person is READ in Emburse: found by id = PATCH the changed fields; not found by id but found by e-mail
+  # = HELD (PERSON_EXISTS_UNDER_OTHER_ID) while reidByPatch is false; nothing found = POST create. QA test 2026-12-14: Emburse ignores a PATCH of personUniqueId (200, id unchanged), so reidByPatch must stay false.
+  matchByEmail: "true"
+  reidByPatch: "false"
 # end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11)

@@ -698,7 +698,7 @@ allocationSync:
   assignmentRelationship: "pse__Assignments__r"
   assignmentStatusField: "pse__Status__c"
   assignmentStatuses: "Tentative,Scheduled"
-  assignmentPersonIdField: "pse__Resource__r.pse__Salesforce_User__r.EE_ID__c"
+  assignmentPersonIdField: "pse__Resource__r.Employee_ID__c"
   # Client or internal (type C / NC): from the project type, read through the Milestone's project. Blank typeField = the old rule (clientNumber equals internalClientNumber). FQ-44
   typeField: ""
   typeInternalValue: "Internal"
@@ -724,7 +724,7 @@ personSync:
   # --- Certinia sources (paths on Contact; blank = not configured) ---
   contactObject: "Contact"
   # personUniqueId = the Paylocity id: User.EE_ID__c through the Contact's Salesforce user (FQ-31). Kept as text.
-  personIdField: "pse__Salesforce_User__r.EE_ID__c"
+  personIdField: "Employee_ID__c"
   firstNameField: "FirstName"
   lastNameField: "LastName"
   emailField: "Email"
@@ -756,4 +756,8 @@ personSync:
   practiceCodeField: "pse__Practice__r.NetSuite_Class_ID__c"
   # COST code: no Certinia source found yet (FQ-41). Blank = no COST entity
   costCodeField: ""
+  # CRTN-265/246 2026-12-14: before a write the person is READ in Emburse: found by id = PATCH the changed fields; not found by id but found by e-mail
+  # = HELD (PERSON_EXISTS_UNDER_OTHER_ID) while reidByPatch is false; nothing found = POST create. QA test 2026-12-14: Emburse ignores a PATCH of personUniqueId (200, id unchanged), so reidByPatch must stay false.
+  matchByEmail: "true"
+  reidByPatch: "false"
 # end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (persons and person entities, 2026-12-11)

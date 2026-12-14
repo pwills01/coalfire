@@ -123,6 +123,69 @@ var sent = PersonMap::decideOne("001669", contacts, cfg, null)
 		</munit:validation>
 	</munit:test>
 
+	<!-- CRTN-265/246 2026-12-14: read before write (update by id, re-key by e-mail, create) -->
+	<munit:test name="PS-LOOK-01-update-rekey-or-create" doc:name="PS-LOOK read before write">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+var body = { personUniqueId: "001251", firstName: "Test", lastName: "Person", username: "test.person@example.invalid", primaryEmailAddress: "test.person@example.invalid", primaryCurrency: "USD", status: "Active", title: "Director" }
+var pend = { personUniqueId: "001251", outcome: "PENDING", action: "UPSERT", status: "Active", hash: "h1", body: body }
+var onId = { personUniqueId: "001251", firstName: "Test", lastName: "Person", username: "test.person@example.invalid", primaryEmailAddress: "test.person@example.invalid", primaryCurrency: "USD", status: "Active", title: "Old title" }
+var onEmail = { personUniqueId: "1251", firstName: "Test", lastName: "Person", username: "TEST.PERSON@example.invalid", primaryEmailAddress: "TEST.PERSON@example.invalid", primaryCurrency: "USD", status: "Active", title: "Director" }
+var cfgOn = { reidByPatch: true }
+var cfgOff = { reidByPatch: false }
+---
+{
+	updated: PersonMap::resolveOne(pend, { personUniqueId: "001251", byId: onId, byEmail: null }, cfgOn),
+	same: PersonMap::resolveOne(pend, { personUniqueId: "001251", byId: body, byEmail: null }, cfgOn),
+	rekey: PersonMap::resolveOne(pend, { personUniqueId: "001251", byId: null, byEmail: onEmail }, cfgOn),
+	rekeyOff: PersonMap::resolveOne(pend, { personUniqueId: "001251", byId: null, byEmail: onEmail }, cfgOff),
+	create: PersonMap::resolveOne(pend, { personUniqueId: "001251", byId: null, byEmail: null }, cfgOn),
+	noLookup: PersonMap::resolveOne(pend, null, cfgOn),
+	deletePatch: PersonMap::resolveOne({ personUniqueId: "001251", outcome: "PENDING", action: "PATCH", body: { status: "Deleted" } }, { personUniqueId: "001251", byId: onId, byEmail: null }, cfgOn),
+	foundById: PersonMap::foundById("001251", 200, [onId]),
+	notFoundById: PersonMap::foundById("001251", 404, { errorMessage: "none" }),
+	otherIdIgnoredById: PersonMap::foundById("001251", 200, [onEmail]),
+	byEmail: PersonMap::foundByEmail("001251", "test.person@example.invalid", 200, { content: [onEmail] }),
+	sameIdIsNotByEmail: PersonMap::foundByEmail("001251", "test.person@example.invalid", 200, [onId]),
+	path: PersonMap::emailQueryPath("a+b@example.invalid"),
+	masked: PersonMap::maskEmail("Person with username jane.doe@example.com already exists."),
+	diff: PersonMap::diffBody(body, onId)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.updated.action]" is="#[MunitTools::equalTo(&quot;UPDATE&quot;)]" doc:name="found by id: UPDATE" />
+			<munit-tools:assert-that expression="#[payload.updated.body.title]" is="#[MunitTools::equalTo(&quot;Director&quot;)]" doc:name="only the changed field is sent" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.updated.body)]" is="#[MunitTools::equalTo(1)]" doc:name="one field" />
+			<munit-tools:assert-that expression="#[payload.updated.pathId]" is="#[MunitTools::equalTo(&quot;001251&quot;)]" doc:name="path is the Certinia id" />
+			<munit-tools:assert-that expression="#[payload.same.outcome]" is="#[MunitTools::equalTo(&quot;UNCHANGED&quot;)]" doc:name="identical in Emburse: UNCHANGED" />
+			<munit-tools:assert-that expression="#[payload.same.reason]" is="#[MunitTools::equalTo(&quot;ALREADY_IN_EMBURSE&quot;)]" doc:name="reason" />
+			<munit-tools:assert-that expression="#[payload.rekey.action]" is="#[MunitTools::equalTo(&quot;REID&quot;)]" doc:name="found by e-mail: REID" />
+			<munit-tools:assert-that expression="#[payload.rekey.pathId]" is="#[MunitTools::equalTo(&quot;1251&quot;)]" doc:name="PATCH goes to the id Emburse holds" />
+			<munit-tools:assert-that expression="#[payload.rekey.body.personUniqueId]" is="#[MunitTools::equalTo(&quot;001251&quot;)]" doc:name="body carries the new id" />
+			<munit-tools:assert-that expression="#[payload.rekeyOff.outcome]" is="#[MunitTools::equalTo(&quot;HELD&quot;)]" doc:name="re-key off: HELD" />
+			<munit-tools:assert-that expression="#[payload.rekeyOff.reason]" is="#[MunitTools::equalTo(&quot;PERSON_EXISTS_UNDER_OTHER_ID&quot;)]" doc:name="held reason" />
+			<munit-tools:assert-that expression="#[payload.create.action]" is="#[MunitTools::equalTo(&quot;UPSERT&quot;)]" doc:name="nothing found: create" />
+			<munit-tools:assert-that expression="#[payload.noLookup.action]" is="#[MunitTools::equalTo(&quot;UPSERT&quot;)]" doc:name="no lookup: unchanged decision" />
+			<munit-tools:assert-that expression="#[payload.deletePatch.action]" is="#[MunitTools::equalTo(&quot;PATCH&quot;)]" doc:name="mark-Deleted decisions are never rewritten" />
+			<munit-tools:assert-that expression="#[payload.foundById.title]" is="#[MunitTools::equalTo(&quot;Old title&quot;)]" doc:name="foundById" />
+			<munit-tools:assert-that expression="#[payload.notFoundById]" is="#[MunitTools::nullValue()]" doc:name="404 is not found" />
+			<munit-tools:assert-that expression="#[payload.otherIdIgnoredById]" is="#[MunitTools::nullValue()]" doc:name="another person is not this person" />
+			<munit-tools:assert-that expression="#[payload.byEmail.personUniqueId]" is="#[MunitTools::equalTo(&quot;1251&quot;)]" doc:name="by e-mail (case-insensitive, list inside an object)" />
+			<munit-tools:assert-that expression="#[payload.sameIdIsNotByEmail]" is="#[MunitTools::nullValue()]" doc:name="same id is not an e-mail match" />
+			<munit-tools:assert-that expression="#[payload.path]" is="#[MunitTools::equalTo(&quot;/v4/persons?emailAddress=a%2Bb%40example.invalid&quot;)]" doc:name="e-mail is URL encoded" />
+			<munit-tools:assert-that expression="#[payload.masked]" is="#[MunitTools::equalTo(&quot;Person with username &lt;email&gt; already exists.&quot;)]" doc:name="e-mail masked in error text" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.diff)]" is="#[MunitTools::equalTo(1)]" doc:name="diff has one field" />
+		</munit:validation>
+	</munit:test>
+
 	<munit:test name="PS-FIN-01-outcomes-and-entities" doc:name="PS-FIN outcomes and entities">
 		<munit:execution>
 			<ee:transform doc:name="Run">
