@@ -1,3 +1,5 @@
+> **On hold (7 Dec 2026):** the Coalfire team said on the NetSuite integration review call of 7 Dec 2026 that reversals are not a scenario to worry about for now. This plan was never run; do not run it unless the team resumes reversal.
+
 # Revenue journal: reversal test plan (staging, sandbox 1094088-sb1)
 
 Draft 2 Dec 2026. The code is built and compiled, nothing here has been run.

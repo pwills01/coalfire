@@ -85,6 +85,9 @@ Status: **not run** by me (needs a browser session and a reachable Mule host; se
 **Run 6 Dec:** COMPLETED, SCR000000 (RecordPoint, 2,800) SKIPPED warnings CLASS_MISSING, SHIP_TO_MISSING, NS_PROJECT_MISSING; SCR000001 (Satori Cyber, 25,000) SKIPPED warnings SHIP_TO_MISSING, NS_PROJECT_MISSING.
 Live: same body with `"dryRun": false` and one id, **SCR000000**. Expected (**not run**): `created: 1`, a NetSuite credit memo on form 128, number written back to `NetSuite_Credit_Note_Number__c`.
 
+**Salesforce button (added 7 Dec, staging).** Open the Sales Credit Note, choose **Send to NetSuite**, then **Send** (flow `Send_Credit_Note_To_NetSuite`, Apex `CertiniaCreditNoteExport`, same call as the Postman body above with `dryRun` false). Refresh after about 35 s and read Sync Status and NetSuite Credit Note Number. The action must be added to the Sales Credit Note page layout in Setup before it shows (not deployed with the code). Not yet run end to end.
+Reset for the button: same as below.
+
 **Gap you must decide.** Neither credit note is linked to an invoice in Certinia (`c2g__Invoice__c` is empty), so the credit memo will not apply to an invoice in NetSuite (`createdFrom` link was "created, not read back" in the test results, and a real credit-note export has never been run, test 38). Option: link SCR000000 to SIN000006 (staging write, section 9) and run it once on Sunday.
 **Fallback.** Show the credit memo created by the earlier sys-API test if still present, or the dry-run output above.
 **Reset.** Delete the credit memo (`.../record/v1/creditMemo/eid:aEDiW00000000UfWAI`), clear Certinia `syncStatus__c`.

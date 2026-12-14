@@ -57,6 +57,7 @@ var bySub = good groupBy ((j) -> j.subsidiary default "NA")
 		subsidiary: j.subsidiary,
 		project: j.project,
 		nsProject: j.nsProject,
+		projects: j.projects,
 		tranDate: j.tranDate,
 		action: if (okBy[j.externalId] != null) "posted-now" else if (failBy[j.externalId] != null) "failed" else j.action,
 		lines: j.lineCount,

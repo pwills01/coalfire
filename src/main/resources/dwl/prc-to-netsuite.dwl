@@ -1,9 +1,8 @@
 %dw 2.0
 output application/java
 var d = vars.doc
-// Header project: the document's own Project__c NetSuite id first, else the one NetSuite project id shared by every line
-// (a merged invoice can span projects, so the header may be empty while each line carries its own)
-var projectIds = (d.lines map $.projectNetsuiteId) distinctBy $
+// Header project (modules/CertiniaModel documentProject): the one project all lines share, none when the lines span several projects
+// (a combined invoice: the header stays blank, each line carries its own), the header Project__c when no line has a project
 ---
 {
 	documentNumber: d.documentNumber,
@@ -19,7 +18,7 @@ var projectIds = (d.lines map $.projectNetsuiteId) distinctBy $
 	memo: d.description,
 	disableTaxCalculation: false,
 	excludeFromTax: d.projectExcludedFromTax default false,
-	projectNetsuiteId: d.project.netsuiteId default (if (sizeOf(projectIds) == 1) projectIds[0] else null),
+	projectNetsuiteId: d.project.netsuiteId,
 	opportunityId: d.opportunityId,
 	opportunityName: d.opportunityName,
 	billingEventNumber: d.billingEventNumber,

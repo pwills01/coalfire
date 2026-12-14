@@ -79,8 +79,11 @@ before the first dry run.
     run result lists it under `warnings` (`PROJECT_MISSING`, `CLASS_MISSING`, `NS_PROJECT_MISSING`), also on a dry run.
     If NetSuite later requires a class on every line, add a reject code then (decision for finance).
   - **Project in NetSuite.** The NetSuite project is the header Project (`job`, one per invoice). `netsuite.project.header`
-    (default false) sends it when every line has the same `NetSuite_Project_ID__c`; NetSuite rejects a job that does not
-    belong to the invoice customer, so test it on a sandbox invoice first. A per-line project needs a custom column named
+    (default false) sends it when all lines share one Certinia project (blank when the lines span several projects, which is the
+    combined-invoice rule from the 7 Dec 2026 review call; the Certinia header `Project__c` is used when no line has a project);
+    NetSuite rejects a job that does not belong to the invoice customer, so test it on a sandbox invoice first. Turned on in
+    `uat.config.yaml` on 8 Dec 2026: SIN000024 re-exported with header job 782889 (Test Bill Estimate001) and NetSuite accepted it
+    (UPDATED, totals match). Not yet exercised on a real multi-project invoice. A per-line project needs a custom column named
     in `netsuite.field.lineProject` (blank = not sent; the column is unconfirmed).
   - **Purchase order.** Certinia holds the customer PO only on the invoice (`Purchase_Order_Number__c`, sent as `otherRefNum`).
     There is no PO field on the Project, billing event item or line. `netsuite.po.lineFallbackToHeader` (default false)

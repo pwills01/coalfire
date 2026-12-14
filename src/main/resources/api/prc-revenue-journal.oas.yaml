@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-revenue-journal
-  version: 1.1.0
+  version: 1.2.1
   description: |
     Process API. Posts Certinia revenue recognition to NetSuite as journal entries: credit the revenue account, debit the deferred revenue
     account (a negative recognition swaps the sides). Journals only; Coalfire does not use NetSuite ARM.
@@ -22,14 +22,14 @@ info:
 
     **Live run.** Each journal is upserted with `PUT /journalEntry/eid:<externalId>?replace=line`, so a repeat is a no-op. The external id is
     `CRJ-<yyyymm>-<subsidiary>-<NetSuite project>-<lowest header name in the group>`. Afterwards each posted line gets the NetSuite journal link
-    and each header gets ACKNOWLEDGED (every journal that holds one of its lines is posted) or ERROR with the reason. A header that spawned
-    several journals gets `MULTIPLE` in the journal id and number fields. `maxJournals` limits how many journals a live call posts (the rest are
+    and each header gets ACKNOWLEDGED (every journal that holds one of its lines is posted) or ERROR with the reason. The header's journal id and number fields (`NetSuite_Journal_ID__c`, `NetSuite_Journal_Number__c`, Text 255) hold the NetSuite id and the document number of every journal that holds one of its lines, comma-separated in the same order (`4803863, 4803901` and `1814969, 1815002`). Journals posted in an earlier run are read back from NetSuite by external id. A journal that cannot be found, or a list longer than 255 characters, ends the list with `MULTIPLE`. `maxJournals` limits how many journals a live call posts (the rest are
     `deferred`; call again). NetSuite rejecting one journal is recorded in `errors`; NetSuite unavailable or an auth failure stops the run (status FAILED).
 
     **Asynchronous.** `POST /postings` returns 202 with a `runId`; poll `GET /postings/{runId}` (status QUEUED, RUNNING, COMPLETED or FAILED;
     results are kept for 7 days). Only one live run per month at a time (409 CONFLICT); dry runs never conflict.
 
-    **Reversals.** Certinia does not create a reversing transaction when a committed transaction is discarded: the header turns Discarded (or Replaced) and
+    **Reversals (on hold).** The Coalfire team said on the NetSuite integration review call of 7 Dec 2026 that reversals are not a scenario to worry about for now, so the reversal run described here is built but out of scope and untested; do not rely on it.
+    Certinia does not create a reversing transaction when a committed transaction is discarded: the header turns Discarded (or Replaced) and
     keeps its lines, while the NetSuite journal stays posted. Send `reversalPeriod` (YYYY-MM) to also reverse those headers: every header with status in
     `rj.reversal.statuses` (default Discarded, Replaced) whose sync status is ACKNOWLEDGED (any month, not limited to `period`). The same Income Statement lines are
     grouped per header, subsidiary and project, with the amounts negated (debit revenue, credit deferred revenue), one journal each, dated the first day of `reversalPeriod`

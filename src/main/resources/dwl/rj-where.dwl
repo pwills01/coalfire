@@ -12,4 +12,6 @@ cfg.hf.status ++ " = '" ++ cfg.committedStatus ++ "'"
 	++ " AND (" ++ cfg.hf.syncStatus ++ " = null OR " ++ cfg.hf.syncStatus ++ " != 'ACKNOWLEDGED')"
 	++ " AND " ++ cfg.hf.recDate ++ " >= " ++ (start as String { format: "yyyy-MM-dd" })
 	++ " AND " ++ cfg.hf.recDate ++ " <= " ++ (endDate as String { format: "yyyy-MM-dd" })
+	// the "sent to NetSuite" checkbox: a header that was pushed is never exported again (blank property = no check)
+	++ (if (isEmpty(cfg.hf.sentFlag)) "" else (" AND " ++ cfg.hf.sentFlag ++ " = false"))
 	++ nameScope

@@ -8,6 +8,8 @@
 	<Loggers>
 		<AsyncLogger name="org.mule.runtime.core.internal.processor.LoggerMessageProcessor" level="INFO" />
 		<AsyncLogger name="com.coalfire" level="INFO" />
+		<!-- DataWeave style hints ("Simplify x == true", "use default instead of if (x != null)") are printed for every module at each deploy; they are not errors -->
+		<AsyncLogger name="org.mule.weave.v2.el.WeaveExpressionLanguage" level="ERROR" />
 		<AsyncRoot level="INFO">
 			<AppenderRef ref="Console" />
 		</AsyncRoot>

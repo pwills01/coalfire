@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- Header project rule (modules/CertiniaModel.dwl documentProject, modules/LineWarnings.dwl): one shared project goes on the header,
+	     several projects leave it blank, no line project falls back to the header Project__c. Synthetic data only. -->
+	<munit:config name="header-project-test-suite.xml" />
+
+	<munit:test name="HDRPROJ-01-single-multiple-header-none" doc:name="HDRPROJ-01 header project cases">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::CertiniaModel
+import modules::LineWarnings
+output application/java
+var props = { projectNetsuiteIdField: "NetSuite_Project_ID__c" }
+var pA = { projectId: "P-A", projectName: "Project A", projectNetsuiteId: "111" }
+var pB = { projectId: "P-B", projectName: "Project B", projectNetsuiteId: "222" }
+var hdr = { Project__c: "P-A", Project__r: { Name: "Project A", NetSuite_Project_ID__c: "111" } }
+var hdrOther = { Project__c: "P-HDR", Project__r: { Name: "Header project", NetSuite_Project_ID__c: "999" } }
+var single = CertiniaModel::documentProject(hdr, [pA, pA], props)
+var singleNoNs = CertiniaModel::documentProject(hdr, [{ projectId: "P-C", projectName: "Project C", projectNetsuiteId: null }], props)
+var multiple = CertiniaModel::documentProject(hdr, [pA, pB], props)
+var viaHeader = CertiniaModel::documentProject(hdrOther, [{ projectId: null }, { projectId: null }], props)
+var none = CertiniaModel::documentProject({ Project__c: null }, [{ projectId: null }], props)
+---
+{
+	single: single,
+	singleNoNs: singleNoNs,
+	multiple: multiple,
+	viaHeader: viaHeader,
+	none: none,
+	multipleWarn: LineWarnings::forHeader({ project: multiple.project, lines: [pA, pB] }) map $.code,
+	noneWarn: LineWarnings::forHeader({ project: none.project, lines: [{ projectId: null }] }) map $.code,
+	singleNoNsWarn: LineWarnings::forHeader({ project: singleNoNs.project, lines: [{ projectId: "P-C" }] }) map $.code
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.single.scope]" is="#[MunitTools::equalTo(&quot;SINGLE&quot;)]" doc:name="two lines, one project: SINGLE" />
+			<munit-tools:assert-that expression="#[payload.single.project.netsuiteId]" is="#[MunitTools::equalTo(&quot;111&quot;)]" doc:name="its NetSuite id goes on the header" />
+			<munit-tools:assert-that expression="#[payload.singleNoNs.scope]" is="#[MunitTools::equalTo(&quot;SINGLE&quot;)]" doc:name="single project without a NetSuite id" />
+			<munit-tools:assert-that expression="#[payload.singleNoNs.project.netsuiteId]" is="#[MunitTools::nullValue()]" doc:name="no NetSuite id to send" />
+			<munit-tools:assert-that expression="#[payload.multiple.scope]" is="#[MunitTools::equalTo(&quot;MULTIPLE&quot;)]" doc:name="two projects: MULTIPLE" />
+			<munit-tools:assert-that expression="#[payload.multiple.project]" is="#[MunitTools::nullValue()]" doc:name="header project left blank even though Project__c is set" />
+			<munit-tools:assert-that expression="#[payload.viaHeader.scope]" is="#[MunitTools::equalTo(&quot;HEADER&quot;)]" doc:name="no line project: header Project__c" />
+			<munit-tools:assert-that expression="#[payload.viaHeader.project.netsuiteId]" is="#[MunitTools::equalTo(&quot;999&quot;)]" doc:name="header project NetSuite id" />
+			<munit-tools:assert-that expression="#[payload.none.scope]" is="#[MunitTools::equalTo(&quot;NONE&quot;)]" doc:name="no project anywhere" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.multipleWarn)]" is="#[MunitTools::equalTo(0)]" doc:name="MULTIPLE raises no header warning" />
+			<munit-tools:assert-that expression="#[payload.noneWarn[0]]" is="#[MunitTools::equalTo(&quot;NO_PROJECT&quot;)]" doc:name="NONE warns NO_PROJECT" />
+			<munit-tools:assert-that expression="#[payload.singleNoNsWarn[0]]" is="#[MunitTools::equalTo(&quot;HEADER_PROJECT_NOT_IN_NETSUITE&quot;)]" doc:name="SINGLE without NetSuite id warns" />
+		</munit:validation>
+	</munit:test>
+</mule>

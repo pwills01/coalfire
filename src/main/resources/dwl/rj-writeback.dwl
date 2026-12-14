@@ -9,6 +9,20 @@ var outcomes = vars.rjOutcomes default []
 var okBy = idx((outcomes filter ((o) -> o.ok)), "externalId")
 var failBy = idx((outcomes filter ((o) -> not o.ok)), "externalId")
 var planBy = idx(plan.journals, "externalId")
+// journals posted in an earlier run, read back from NetSuite by the internal id in the line link (vars.rjPriorJournals: id, tranid)
+var priorBy = idx((vars.rjPriorJournals default []), "id")
+// "id1, id2" in plan order. Unknown journals (not found in NetSuite) and a list longer than the 255-character field end with MULTIPLE.
+fun joinRefs(refs, unknown, field) = do {
+	var s = (refs map ((r) -> r[field])) joinBy ", "
+	---
+	if (isEmpty(refs)) "MULTIPLE"
+	else if ((unknown > 0) or (sizeOf(s) > 255)) ((if (sizeOf(s) > 245) s[0 to 244] else s) ++ ", MULTIPLE")
+	else s
+}
+// the NetSuite id and document number of the journal(s) of one planned action: this run's result, else the earlier journal(s) read back by id
+fun refsOf(a) =
+	if (okBy[a.externalId] != null) [{ id: okBy[a.externalId].id as String, number: okBy[a.externalId].tranId as String }]
+	else ((a.linkedJournalIds default []) map ((jid) -> if (priorBy[jid] != null) { id: jid as String, number: priorBy[jid].tranid as String } else null)) filter ((r) -> r != null)
 // a real date-time, as the invoice export sends it: a text timestamp is rejected for a Date/Time field
 var stamp = now()
 fun done(a) = (a.action == "posted") or (okBy[a.externalId] != null)
@@ -43,14 +57,19 @@ var reversalHeaders = flatten(revHeaderIds map ((hid) -> do {
 }))
 ---
 {
-	lines: if (isEmpty(p.lf.link)) [] else flatten(outcomes filter ((o) -> o.ok) map ((o) ->
-		(planBy[o.externalId].lineIds default []) map ((id) -> { Id: id, (p.lf.link): (p.journalUrl replace "{id}" with (o.id as String)) })
-	)),
+	lines: if (isEmpty(p.lf.link)) [] else (flatten(outcomes filter ((o) -> o.ok) map ((o) ->
+		(planBy[o.externalId].lineIds default []) map ((id) -> { Id: id, (p.lf.link): (p.journalUrl replace "{id}" with (o.id as String)), ((p.lf.nsNumber): (o.tranId as String)) if (not isEmpty(p.lf.nsNumber)) })
+	))
+	// lines of journals posted in an earlier run get the document number too (once it is known), without touching their link
+	++ (if (isEmpty(p.lf.nsNumber)) [] else flatten((plan.journals filter ((j) -> (j.action == "posted") and (sizeOf(j.linkedJournalIds default []) == 1) and (priorBy[j.linkedJournalIds[0]] != null))) map ((j) ->
+		(j.lineIds default []) map ((id) -> { Id: id, (p.lf.nsNumber): (priorBy[j.linkedJournalIds[0]].tranid as String) })
+	)))),
 	headers: reversalHeaders ++ flatten(headerIds map ((hid) -> do {
 		var js = plan.allActions filter ((a) -> a.headerIds contains hid)
 		var bad = js filter ((a) -> failed(a))
 		var allDone = isEmpty(js filter ((a) -> not done(a)))
-		var single = if (sizeOf(js) == 1) okBy[js[0].externalId] else null
+		var refs = flatten(js map ((a) -> refsOf(a)))
+		var unknown = sizeOf(js filter ((a) -> isEmpty(refsOf(a))))
 		var firstBad = if (isEmpty(bad)) null else bad[0]
 		var badMessage = if (firstBad == null) "" else (if (failBy[firstBad.externalId] != null) (failBy[firstBad.externalId].code ++ ": " ++ failBy[firstBad.externalId].message) else ((planBy[firstBad.externalId].problems joinBy ", ") ++ " (see the run result)"))
 		---
@@ -60,8 +79,9 @@ var reversalHeaders = flatten(revHeaderIds map ((hid) -> do {
 			(p.hf.lastSync): stamp,
 			(p.hf.nsPeriod): vars.rjPeriod.periodname,
 			(p.hf.nsDate): ((js map ((a) -> a.tranDate)) orderBy ((d) -> d))[-1],
-			(p.hf.nsId): if (single != null) (single.id as String) else "MULTIPLE",
-			(p.hf.nsNumber): if (single != null) (single.tranId as String) else "MULTIPLE"
+			((p.hf.sentFlag): true) if (not isEmpty(p.hf.sentFlag)),
+			(p.hf.nsId): joinRefs(refs, unknown, "id"),
+			(p.hf.nsNumber): joinRefs(refs, unknown, "number")
 		}]
 		else if (not isEmpty(bad)) [{
 			Id: hid,

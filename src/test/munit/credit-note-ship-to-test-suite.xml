@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- Credit note ship-to when the credit line is not linked to the invoice line it credits (modules/CertiniaModel.dwl:
+	     creditedLinesSoql, creditedLineOf). Synthetic data only. -->
+	<munit:config name="credit-note-ship-to-test-suite.xml" />
+
+	<munit:test name="CN-ADDR-01-match-unlinked-credit-line" doc:name="CN-ADDR-01 credit line matched to the credited invoice line">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::CertiniaModel
+output application/java
+var props = { lineAddressPrefix: "Address__", invoiceLines: "c2g__InvoiceLineItems__r", creditNoteLines: "c2g__CreditNoteLineItems__r", cnNetsuiteId: "", cnNetsuiteNumber: "", cnNetsuiteTotal: "", syncStatus: "", lastSyncTime: "", lastError: "" }
+var propsOff = { lineAddressPrefix: "", invoiceLines: "c2g__InvoiceLineItems__r", creditNoteLines: "c2g__CreditNoteLineItems__r" }
+var credit = {
+	Id: "aEDiW00000000UfWAI", Name: "SCR000000", c2g__Invoice__c: "aEiiW00000000UfSAI",
+	c2g__CreditNoteLineItems__r: [
+		{ Id: "L1", c2g__LineNumber__c: "1.0", c2g__Product__c: "01tAAA", c2g__NetValue__c: "2800.0", ffpsai__SalesInvoiceLineItem__c: null, ffpsai__SalesInvoiceLineItem__r: null },
+		{ Id: "L2", c2g__LineNumber__c: "2.0", c2g__Product__c: "01tZZZ", c2g__NetValue__c: "500.0", ffpsai__SalesInvoiceLineItem__c: null }
+	]
+}
+var invLines = [
+	{ Id: "I1", c2g__Invoice__c: "aEiiW00000000UfSAI", c2g__LineNumber__c: "1.0", c2g__Product__c: "01tAAA", c2g__NetValue__c: "2800.0",
+	  Address__Street__s: "345 Park Ave", Address__City__s: "New York", Address__StateCode__s: "NY", Address__PostalCode__s: "10011", Address__CountryCode__s: "US" },
+	{ Id: "I2", c2g__Invoice__c: "aEiiW00000000UfSAI", c2g__LineNumber__c: "2.0", c2g__Product__c: "01tBBB", c2g__NetValue__c: "15000.0",
+	  Address__Street__s: "100 Ocean Drive", Address__City__s: "Miami", Address__StateCode__s: "FL", Address__PostalCode__s: "33139", Address__CountryCode__s: "US" }
+]
+var linked = { Id: "aEDiW00000000hZWAQ", Name: "SCR000001", c2g__Invoice__c: "aEiiW00000000UfSAI",
+	c2g__CreditNoteLineItems__r: [ { Id: "L3", c2g__Product__c: "01tAAA", c2g__NetValue__c: "2800.0", ffpsai__SalesInvoiceLineItem__c: "I1" } ] }
+var noInvoice = { Id: "aEDiW00000000hZWAR", Name: "SCR000002", c2g__Invoice__c: null,
+	c2g__CreditNoteLineItems__r: [ { Id: "L4", c2g__Product__c: "01tAAA", c2g__NetValue__c: "2800.0", ffpsai__SalesInvoiceLineItem__c: null } ] }
+var out = CertiniaModel::toCanonical(credit, "CREDIT_NOTE", props, invLines)
+var outNo = CertiniaModel::toCanonical(noInvoice, "CREDIT_NOTE", props, invLines)
+---
+{
+	soql: CertiniaModel::creditedLinesSoql("CREDIT_NOTE", [credit, linked, noInvoice], props),
+	soqlNone: CertiniaModel::creditedLinesSoql("CREDIT_NOTE", [linked, noInvoice], props),
+	soqlInvoice: CertiniaModel::creditedLinesSoql("INVOICE", [credit], props),
+	soqlOff: CertiniaModel::creditedLinesSoql("CREDIT_NOTE", [credit], propsOff),
+	matched: out.lines[0].shipToAddress,
+	unmatched: out.lines[1].shipToAddress,
+	noInvoice: outNo.lines[0].shipToAddress
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.soql]" is="#[MunitTools::equalTo(&quot;SELECT Id, c2g__Invoice__c, c2g__LineNumber__c, c2g__Product__c, c2g__NetValue__c, Address__Street__s, Address__City__s, Address__StateCode__s, Address__PostalCode__s, Address__CountryCode__s FROM c2g__codaInvoiceLineItem__c WHERE c2g__Invoice__c IN ('aEiiW00000000UfSAI')&quot;)]" doc:name="one query for the credited invoice" />
+			<munit-tools:assert-that expression="#[payload.soqlNone]" is="#[MunitTools::nullValue()]" doc:name="no query when every line is linked or has no invoice" />
+			<munit-tools:assert-that expression="#[payload.soqlInvoice]" is="#[MunitTools::nullValue()]" doc:name="no query for invoices" />
+			<munit-tools:assert-that expression="#[payload.soqlOff]" is="#[MunitTools::nullValue()]" doc:name="no query when address reading is off" />
+			<munit-tools:assert-that expression="#[payload.matched.line1]" is="#[MunitTools::equalTo(&quot;345 Park Ave&quot;)]" doc:name="street from the matched invoice line" />
+			<munit-tools:assert-that expression="#[payload.matched.city]" is="#[MunitTools::equalTo(&quot;New York&quot;)]" doc:name="city" />
+			<munit-tools:assert-that expression="#[payload.matched.state]" is="#[MunitTools::equalTo(&quot;NY&quot;)]" doc:name="state" />
+			<munit-tools:assert-that expression="#[payload.matched.postalCode]" is="#[MunitTools::equalTo(&quot;10011&quot;)]" doc:name="zip" />
+			<munit-tools:assert-that expression="#[payload.matched.country]" is="#[MunitTools::equalTo(&quot;US&quot;)]" doc:name="country" />
+			<munit-tools:assert-that expression="#[payload.unmatched.line1]" is="#[MunitTools::nullValue()]" doc:name="no match, no street" />
+			<munit-tools:assert-that expression="#[payload.noInvoice.line1]" is="#[MunitTools::nullValue()]" doc:name="no credited invoice, no street" />
+		</munit:validation>
+	</munit:test>
+</mule>

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- Revenue journal plan (dwl/rj-plan.dwl): one journal per recognition transaction and subsidiary, project/class/location on each journal
+	     line, a journal that is partly posted is not sent again. Synthetic data only. -->
+	<munit:config name="rj-plan-grouping-test-suite.xml" />
+
+	<munit:test name="RJ-PLAN-01-one-journal-per-header" doc:name="RJ-PLAN-01 one journal per transaction">
+		<munit:execution>
+			<ee:transform doc:name="Set up the run variables">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="rjProps"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	hf: { process: "proc", status: "st", recDate: "rd" },
+	lf: { header: "hdr", project: "proj", milestoneRel: "Milestone__r", milestoneProject: "pse__Project__c", account: "acct", company: "co", amount: "amt", amountDoc: "amtDoc", currency: "cur", link: "link" },
+	pf: { nsId: "nsid", practice: "pr", practiceRel: "", practiceClass: "", costCenter: "cc", companyRel: "", companyName: "Name" },
+	eligibleProcesses: [""],
+	maxJournals: 100,
+	homeCurrency: "USD",
+	defaultLocation: "21",
+	externalIdPrefix: "CRJ"
+}]]></ee:set-variable>
+					<ee:set-variable variableName="rjRun"><![CDATA[%dw 2.0
+output application/java
+---
+{ period: "2026-11", dryRun: true, maxJournals: 100 }]]></ee:set-variable>
+					<ee:set-variable variableName="rjPeriod"><![CDATA[%dw 2.0
+output application/java
+---
+{ id: "315", closed: "F", alllocked: "F" }]]></ee:set-variable>
+					<ee:set-variable variableName="rjHeaders"><![CDATA[%dw 2.0
+output application/java
+---
+[
+	{ Id: "H1", Name: "RT-1", rd: "2026-11-28", st: "Committed" },
+	{ Id: "H2", Name: "RT-2", rd: "2026-11-28", st: "Committed" },
+	{ Id: "H3", Name: "RT-3", rd: "2026-11-28", st: "Committed" },
+	{ Id: "H4", Name: "RT-4", rd: "2026-11-28", st: "Committed" }
+]]]></ee:set-variable>
+					<ee:set-variable variableName="rjLines"><![CDATA[%dw 2.0
+output application/java
+---
+[
+	{ Id: "L1", hdr: "H1", acct: "gla", co: "Coalfire Systems, Inc.", amt: 100, cur: "USD", proj: "P1", link: null },
+	{ Id: "L2", hdr: "H1", acct: "gla", co: "Coalfire Systems, Inc.", amt: 50, cur: "USD", proj: "P2", link: null },
+	{ Id: "L3", hdr: "H2", acct: "gla", co: "Coalfire Systems, Inc.", amt: 30, cur: "USD", proj: "P1", link: null },
+	{ Id: "L4", hdr: "H3", acct: "gla", co: "Coalfire Systems, Inc.", amt: 20, cur: "USD", proj: "P1", link: "https://example.test/journal.nl?id=777" },
+	{ Id: "L5", hdr: "H3", acct: "gla", co: "Coalfire Systems, Inc.", amt: 10, cur: "USD", proj: "P2", link: null },
+	{ Id: "L6", hdr: "H4", acct: "gla", co: "Coalfire Systems, Inc.", amt: 40, cur: "USD", proj: "P1", link: "https://example.test/journal.nl?id=888" }
+]]]></ee:set-variable>
+					<ee:set-variable variableName="rjProjects"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	P1: { Id: "P1", nsid: "111", pr: "191", cc: "" },
+	P2: { Id: "P2", nsid: "222", pr: "459", cc: "30" }
+}]]></ee:set-variable>
+					<ee:set-variable variableName="rjCompanies"><![CDATA[%dw 2.0
+output application/java
+---
+{ byId: {}, byName: { "coalfire systems, inc.": "C1" } }]]></ee:set-variable>
+					<ee:set-variable variableName="rjCompanySub"><![CDATA[%dw 2.0
+output application/java
+---
+{ C1: "2" }]]></ee:set-variable>
+					<ee:set-variable variableName="rjGla"><![CDATA[%dw 2.0
+output application/java
+---
+{ gla: { revenue: "54", deferred: "274" } }]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<ee:transform doc:name="Run the plan">
+				<ee:message>
+					<ee:set-payload resource="dwl/rj-plan.dwl" />
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.journals)]" is="#[MunitTools::equalTo(4)]" doc:name="four transactions, four journals (not one per project)" />
+			<munit-tools:assert-that expression="#[payload.journals[0].externalId]" is="#[MunitTools::equalTo(&quot;CRJ-202611-2-RT-1&quot;)]" doc:name="external id has no project" />
+			<munit-tools:assert-that expression="#[payload.journals[0].projectCount]" is="#[MunitTools::equalTo(2)]" doc:name="RT-1 spans two projects" />
+			<munit-tools:assert-that expression="#[payload.journals[0].project]" is="#[MunitTools::nullValue()]" doc:name="no single project on the journal" />
+			<munit-tools:assert-that expression="#[sizeOf(payload.journals[0].nsLines)]" is="#[MunitTools::equalTo(4)]" doc:name="two journal lines per project (credit and debit)" />
+			<munit-tools:assert-that expression="#[(payload.journals[0].nsLines filter ((l) -> l.nsProject == '222' and l.role == 'revenue'))[0].practice]" is="#[MunitTools::equalTo(&quot;459&quot;)]" doc:name="project 222 line carries its class" />
+			<munit-tools:assert-that expression="#[(payload.journals[0].nsLines filter ((l) -> l.nsProject == '222' and l.role == 'revenue'))[0].location]" is="#[MunitTools::equalTo(&quot;30&quot;)]" doc:name="and its location" />
+			<munit-tools:assert-that expression="#[(payload.journals[0].nsLines filter ((l) -> l.nsProject == '111' and l.role == 'revenue'))[0].location]" is="#[MunitTools::equalTo(&quot;21&quot;)]" doc:name="project 111 uses the default location" />
+			<munit-tools:assert-that expression="#[payload.journals[0].debitTotal]" is="#[MunitTools::equalTo(150)]" doc:name="journal balances" />
+			<munit-tools:assert-that expression="#[payload.journals[1].project]" is="#[MunitTools::equalTo(&quot;P1&quot;)]" doc:name="RT-2 has a single project" />
+			<munit-tools:assert-that expression="#[payload.journals[2].action]" is="#[MunitTools::equalTo(&quot;error&quot;)]" doc:name="RT-3 is partly posted: not sent again" />
+			<munit-tools:assert-that expression="#[payload.journals[2].problems[0]]" is="#[MunitTools::equalTo(&quot;PARTIALLY_POSTED&quot;)]" doc:name="reason PARTIALLY_POSTED" />
+			<munit-tools:assert-that expression="#[payload.journals[3].action]" is="#[MunitTools::equalTo(&quot;posted&quot;)]" doc:name="RT-4 is fully linked: already posted" />
+			<munit-tools:assert-that expression="#[payload.journals[3].linkedJournalIds[0]]" is="#[MunitTools::equalTo(&quot;888&quot;)]" doc:name="its journal id is read from the line link" />
+		</munit:validation>
+	</munit:test>
+</mule>

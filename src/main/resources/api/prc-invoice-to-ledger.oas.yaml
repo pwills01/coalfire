@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-invoice-to-ledger
-  version: 1.8.0
+  version: 1.10.0
   description: |
     Process API. Exports approved Certinia Sales Invoices and Sales Credit Notes to NetSuite,
     returns NetSuite IDs and Avalara tax results to Certinia, and reports totals parity so
@@ -29,12 +29,14 @@ info:
     minutes) or by giving the NetSuite item the Salesforce product Id as its external ID. Rerun the
     same documents afterwards; the upsert is idempotent.
 
-    **Project.** The header project comes from the Certinia header `Project__c` (its `NetSuite_Project_ID__c`), else from the lines when
-    they all share one NetSuite project; each line sends its own project once `netsuite.field.lineProject` names the NetSuite column.
+    **Project.** The header project is the one Certinia project all lines share (its `NetSuite_Project_ID__c`). When the lines span
+    several projects (a combined invoice) the header project stays blank and no error is raised; when no line has a project the Certinia header
+    `Project__c` is used. The header job is sent only when `netsuite.project.header` is true. Each line sends its own project once
+    `netsuite.field.lineProject` names the NetSuite column. A dry run returns `headerProject` with the case that applied.
     A missing NetSuite project never blocks by default: the document is exported without it and a warning is returned (also on a dry run).
     With `netsuite.project.required=true` the document is rejected with `MISSING_PROJECT_MAPPING` (also on a dry run, before anything is written).
 
-    **Ship-to.** Each line carries the PO ship-to address from the Certinia line (`Address__*`, copied there from the Billing Event Item and the Milestone; a credit note line uses the address of the invoice line it credits). A complete address (street, city, state, postal code, country) is sent in the NetSuite line columns `netsuite.field.lineShip*`, so the Avalara call on save taxes that address. A missing or incomplete address is never sent: the line uses the customer's default shipping address in NetSuite and a `SHIP_TO_MISSING` or `SHIP_TO_INCOMPLETE` warning is returned (also on a dry run). It never blocks the export. Design: `docs/ship-to-address-design.md`.
+    **Ship-to.** Each line carries the PO ship-to address from the Certinia line (`Address__*`, copied there from the Billing Event Item and the Milestone; a credit note line uses the address of the invoice line it credits; when the credit line is not linked to an invoice line, it is matched to a line of the credited invoice by product and amount, the line number breaking a tie, and with no unique match the line has no address). A complete address (street, city, state, postal code, country) is sent in the NetSuite line columns `netsuite.field.lineShip*`, so the Avalara call on save taxes that address. A missing or incomplete address is never sent: the line uses the customer's default shipping address in NetSuite and a `SHIP_TO_MISSING` or `SHIP_TO_INCOMPLETE` warning is returned (also on a dry run). It never blocks the export. Design: `docs/ship-to-address-design.md`.
 
     **Tax.** NetSuite saves the invoice once and Avalara calculates the tax on that save; the process
     then reads the record back and writes the tax to the Certinia lines (the tax value, and the tax
@@ -246,6 +248,15 @@ components:
         netsuiteId: { type: string }
         netsuiteNumber: { type: string }
         taxReturned: { type: boolean }
+        headerProject:
+          type: object
+          description: 'Dry run only: the project the NetSuite header would carry. `scope` is SINGLE (all lines in one project), MULTIPLE (lines span several projects, header left blank), HEADER (no line has a project, the Certinia header Project__c is used) or NONE. `willSend` is true only when netsuite.project.header is true and the project has a NetSuite id.'
+          properties:
+            scope: { type: string, enum: [SINGLE, MULTIPLE, HEADER, NONE] }
+            projectId: { type: string, nullable: true }
+            projectName: { type: string, nullable: true }
+            netsuiteProjectId: { type: string, nullable: true }
+            willSend: { type: boolean }
         shipTo:
           type: array
           description: 'Dry run only: the ship-to address of each line as read from Certinia and whether it would be sent to NetSuite (only a complete address is). Absent when line addresses are not read (certinia.field.lineAddressPrefix blank).'
