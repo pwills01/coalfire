@@ -48,6 +48,24 @@
 				<raise-error type="APP:NOT_FOUND" description="#['No ' ++ vars.route.kind ++ ' with Id ' ++ vars.route.id]" doc:name="Raise NOT_FOUND" />
 			</when>
 		</choice>
+		<!-- Credit note lines not linked to the invoice line they credit: read the credited invoice's lines (one extra query,
+		     only when needed) so the line ship-to address can still be found. See CertiniaModel::creditedLinesSoql. -->
+		<set-variable variableName="creditDocs" value="#[payload]" doc:name="Keep documents" />
+		<ee:transform doc:name="Credited lines query needed?">
+			<ee:message />
+			<ee:variables>
+				<ee:set-variable variableName="creditedSoql" resource="dwl/certinia-credited-lines-soql.dwl" />
+			</ee:variables>
+		</ee:transform>
+		<choice doc:name="Unlinked credit lines?">
+			<when expression="#[vars.creditedSoql != null]">
+				<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query credited invoice lines">
+					<salesforce:salesforce-query><![CDATA[#[vars.creditedSoql]]]></salesforce:salesforce-query>
+				</salesforce:query>
+				<set-variable variableName="creditedLines" value="#[payload]" doc:name="creditedLines" />
+				<set-payload value="#[vars.creditDocs]" doc:name="Restore documents" />
+			</when>
+		</choice>
 		<ee:transform doc:name="To canonical SalesDocument">
 			<ee:message>
 				<ee:set-payload resource="dwl/certinia-documents-response.dwl" />

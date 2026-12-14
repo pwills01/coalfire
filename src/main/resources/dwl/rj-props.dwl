@@ -20,7 +20,8 @@ var pp = 'rj.certinia.project.field.'
 		nsNumber: Mule::p(hp ++ 'nsJournalNumber'),
 		nsDate: Mule::p(hp ++ 'nsJournalDate'),
 		nsPeriod: Mule::p(hp ++ 'nsPeriod'),
-		nsReversal: Mule::p(hp ++ 'nsReversal')
+		nsReversal: Mule::p(hp ++ 'nsReversal'),
+		sentFlag: Mule::p(hp ++ 'sentFlag')
 	},
 	lf: {
 		header: Mule::p(lp ++ 'header'),
@@ -33,7 +34,8 @@ var pp = 'rj.certinia.project.field.'
 		amountDoc: Mule::p(lp ++ 'amountDocument'),
 		currency: Mule::p(lp ++ 'currency'),
 		project: Mule::p(lp ++ 'project'),
-		link: Mule::p(lp ++ 'link')
+		link: Mule::p(lp ++ 'link'),
+		nsNumber: Mule::p(lp ++ 'nsJournalNumber')
 	},
 	pf: {
 		nsId: Mule::p(pp ++ 'nsId'),

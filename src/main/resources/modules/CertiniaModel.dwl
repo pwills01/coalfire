@@ -209,6 +209,47 @@ fun shipTo(l, kind, props) = do {
 fun shipToComplete(a) = a != null and a.line1 != null and a.city != null and a.state != null and a.postalCode != null and a.country != null
 fun shipToEmpty(a) = a != null and a.line1 == null and a.city == null and a.state == null and a.postalCode == null
 
+/**
+ * Credit note lines are often not linked to the invoice line they credit (ffpsai__SalesInvoiceLineItem__c is empty), so no
+ * ship-to address can be read through that link. These two functions find the credited line another way: a second query reads the
+ * lines of the credited invoice (creditedLinesSoql) and creditedLineOf matches a credit line to one of them by product and
+ * amount (the line number breaks a tie). No unique match = no link (the line then gets the SHIP_TO_MISSING warning).
+ * Returns null when no query is needed (invoices, address reading off, or every credit line is already linked).
+ */
+fun unlinkedInvoiceIds(docs, rel) = ((docs default []) filter ((r) -> str(r.c2g__Invoice__c) != null)
+	filter ((r) -> not isEmpty(childRecords(r, rel) filter ((l) -> l.ffpsai__SalesInvoiceLineItem__c == null))))
+	map str($.c2g__Invoice__c)
+
+fun creditedLinesSoql(kind, docs, props) = do {
+	var p = props.lineAddressPrefix default ""
+	var ids = unlinkedInvoiceIds(docs, lineRel(kind, props)) filter (validId($)) distinctBy ((i) -> i)
+	---
+	if (isInvoice(kind) or p == "" or isEmpty(ids)) null
+	else "SELECT Id, c2g__Invoice__c, c2g__LineNumber__c, c2g__Product__c, c2g__NetValue__c, "
+		++ (addressParts() map (p ++ $) joinBy ", ")
+		++ " FROM c2g__codaInvoiceLineItem__c WHERE c2g__Invoice__c IN (" ++ (ids map ("'" ++ $ ++ "'") joinBy ",") ++ ")"
+}
+
+fun creditedLineOf(l, r, creditedLines) = do {
+	var sameInvoice = (creditedLines default []) filter ((c) -> str(c.c2g__Invoice__c) == str(r.c2g__Invoice__c))
+	var amount = (c) -> abs(num(c.c2g__NetValue__c) default 0)
+	var byProduct = sameInvoice filter ((c) -> str(c.c2g__Product__c) == str(l.c2g__Product__c) and amount(c) == amount(l))
+	var byLine = byProduct filter ((c) -> num(c.c2g__LineNumber__c) == num(l.c2g__LineNumber__c))
+	---
+	if (sizeOf(byProduct) == 1) byProduct[0]
+	else if (sizeOf(byLine) == 1) byLine[0]
+	else null
+}
+
+// The credit line with its missing invoice-line link filled from the matched credited line
+fun withCreditedLine(l, r, kind, creditedLines) =
+	if (isInvoice(kind) or l.ffpsai__SalesInvoiceLineItem__c != null or str(r.c2g__Invoice__c) == null) l
+	else do {
+		var hit = creditedLineOf(l, r, creditedLines)
+		---
+		if (hit == null) l else (l - "ffpsai__SalesInvoiceLineItem__r") ++ { ffpsai__SalesInvoiceLineItem__r: hit }   // the query returns the key with a null value: drop it first or the selector finds the null
+	}
+
 fun toLine(l, props, kind) = do {
 	var hit = projectOf(l, kind)
 	var proj = hit.rec
@@ -257,7 +298,30 @@ fun headerProject(r, props) =
 		netsuiteId: if ((props.projectNetsuiteIdField default "") == "") null else str(r.Project__r[props.projectNetsuiteIdField])
 	}
 
-fun toCanonical(r, kind, props) = {
+/**
+ * The project that goes on the NetSuite header (story 5, review call 7 Dec 2026): when every line with a project belongs to the same
+ * Certinia project, that project; when the lines span several projects (a combined invoice) none, so the header job stays blank and each
+ * line keeps its own project; when no line has a project, the header's own Project__c as before.
+ * Returns { scope: SINGLE | MULTIPLE | HEADER | NONE, project: { id, name, netsuiteId } or null }.
+ */
+fun documentProject(r, lines, props) = do {
+	var withProject = (lines default []) filter ((l) -> l.projectId != null)
+	var ids = (withProject map ((l) -> l.projectId as String)) distinctBy ((i) -> i)
+	---
+	if (sizeOf(ids) > 1) { scope: "MULTIPLE", project: null }
+	else if (sizeOf(ids) == 1) { scope: "SINGLE", project: { id: withProject[0].projectId, name: withProject[0].projectName, netsuiteId: withProject[0].projectNetsuiteId } }
+	else do {
+		var h = headerProject(r, props)
+		---
+		{ scope: if (h != null) "HEADER" else "NONE", project: h }
+	}
+}
+
+fun toCanonical(r, kind, props, creditedLines = []) = do {
+	var docLines = childRecords(r, lineRel(kind, props)) map toLine(withCreditedLine($, r, kind, creditedLines), props, kind)
+	var docProject = documentProject(r, docLines, props)
+	---
+	{
 	id: r.Id,
 	documentType: kind,
 	documentNumber: r.Name,
@@ -281,7 +345,8 @@ fun toCanonical(r, kind, props) = {
 	serviceOrderNumber: r.Service_Order_Number__c,   // invoice only: the credit note has no such field (its Service_Order__c is a read-only formula)
 	opportunityId: str(r.c2g__Opportunity__c),
 	opportunityName: str(r.c2g__Opportunity__r.Name),
-	project: headerProject(r, props),
+	project: docProject.project,
+	projectScope: docProject.scope,
 	customerReference: r.c2g__CustomerReference__c,
 	description: str(if (isInvoice(kind)) r.c2g__InvoiceDescription__c else r.c2g__CreditNoteDescription__c),   // header description (Text Area 255); sent to NetSuite as the memo
 	linkedInvoiceId: if (isInvoice(kind)) null else r.c2g__Invoice__c,
@@ -294,5 +359,6 @@ fun toCanonical(r, kind, props) = {
 	outstandingAmount: num(r.c2g__OutstandingValue__c),
 	taxStatus: r.c2g__SalesTaxStatus__c,
 	taxDocumentCode: r.c2g__SalesTaxDocumentCode__c,
-	lines: childRecords(r, lineRel(kind, props)) map toLine($, props, kind)
+	lines: docLines
+	}
 }

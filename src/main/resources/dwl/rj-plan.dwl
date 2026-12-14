@@ -1,6 +1,7 @@
 %dw 2.0
 output application/java
-// Groups the Committed recognition lines into NetSuite journals: one journal per subsidiary x project x month.
+// Groups the Committed recognition lines into NetSuite journals: one journal per recognition transaction (header) and subsidiary, so a transaction
+// has one journal number (decision of the Coalfire team, 9 Dec 2026). Lines of different projects sit on separate journal lines (project, class, location per line).
 // Inputs: vars.rjHeaders, rjLines, rjProjects (by Id), rjCompanies ({byId, byName}), rjCompanySub (company Id -> subsidiary),
 // rjGla (normalised GLA text -> {revenue, deferred}), rjPeriod, rjProps, rjRun.
 var p = vars.rjProps
@@ -76,31 +77,36 @@ var enriched = lines map ((l) -> do {
 		accountText: txt(l[p.lf.account]),
 		companyText: companyText,
 		linked: (not isEmpty(p.lf.link)) and (not isEmpty(txt(l[p.lf.link]))),
+		linkedJournalId: if (isEmpty(p.lf.link)) "" else (((txt(l[p.lf.link]) match /.*[?&]id=(\d+).*/)[1]) default ""),
 		problems: problems
 	}
 })
 
-var groups = enriched groupBy ((l) -> (l.subsidiary default "NA") ++ "|" ++ l.project ++ (if (rev) ("|" ++ l.headerId) else ""))
+var groups = enriched groupBy ((l) -> (l.subsidiary default "NA") ++ "|" ++ l.headerId)
 
 var journals = (groups pluck ((ls, key) -> do {
 	var first = ls[0]
-	var problems = uniq(flatten(ls map ((l) -> l.problems))) ++ (if (periodProblem != null) [periodProblem] else [])
+	var problemsBase = uniq(flatten(ls map ((l) -> l.problems))) ++ (if (periodProblem != null) [periodProblem] else [])
+	// some lines already carry a journal link and some do not (a header posted by the earlier per-project grouping): sending it again would double count
+	var partlyPosted = (not rev) and (not isEmpty(ls filter ((l) -> l.linked))) and (not isEmpty(ls filter ((l) -> not l.linked)))
+	var problems = problemsBase ++ (if (partlyPosted) ["PARTIALLY_POSTED"] else [])
 	var headerNames = uniq(ls map ((l) -> l.headerName)) orderBy ((n) -> n)
 	var headerIds = uniq(ls map ((l) -> l.headerId))
-	var pairs = ls filter ((l) -> isEmpty(l.problems)) groupBy ((l) -> l.revenue ++ "|" ++ l.deferred)
+	var pairs = ls filter ((l) -> isEmpty(l.problems)) groupBy ((l) -> l.revenue ++ "|" ++ l.deferred ++ "|" ++ l.project)
 	var nsLines = flatten(pairs pluck ((pl, pk) -> do {
 		var net = r2(sumOf(pl map ((l) -> l.amount)))
 		var revAcc = pl[0].revenue
 		var def = pl[0].deferred
+		var lp = pl[0]
 		---
 		if (net == 0) []
 		else if (net > 0) [
-			{ account: revAcc, credit: net, role: "revenue" },
-			{ account: def, debit: net, role: "deferred" }
+			{ account: revAcc, credit: net, role: "revenue", project: lp.project, nsProject: lp.nsProject, practice: lp.practice, location: lp.location },
+			{ account: def, debit: net, role: "deferred", project: lp.project, nsProject: lp.nsProject, practice: lp.practice, location: lp.location }
 		]
 		else [
-			{ account: revAcc, debit: abs(net), role: "revenue" },
-			{ account: def, credit: abs(net), role: "deferred" }
+			{ account: revAcc, debit: abs(net), role: "revenue", project: lp.project, nsProject: lp.nsProject, practice: lp.practice, location: lp.location },
+			{ account: def, credit: abs(net), role: "deferred", project: lp.project, nsProject: lp.nsProject, practice: lp.practice, location: lp.location }
 		]
 	}))
 	var debitTotal = r2(sumOf(nsLines map ((x) -> x.debit default 0)))
@@ -108,16 +114,20 @@ var journals = (groups pluck ((ls, key) -> do {
 	// revenue booked in NetSuite, signed like the Certinia amount: credits to revenue minus debits to revenue
 	var revenueEffect = r2(sumOf((nsLines filter ((x) -> x.role == "revenue")) map ((x) -> (x.credit default 0) - (x.debit default 0))))
 	var allProblems = problems ++ (if ((isEmpty(problems)) and (abs(debitTotal - creditTotal) > 0.005)) ["UNBALANCED_JOURNAL"] else [])
-	var ext = if (rev) (p.externalIdPrefix ++ "-REV-" ++ headerNames[0] ++ "-" ++ (first.subsidiary default "NA") ++ "-" ++ (if (isEmpty(first.nsProject)) "X" else first.nsProject))
-		else (p.externalIdPrefix ++ "-" ++ (run.period replace "-" with "") ++ "-" ++ (first.subsidiary default "NA") ++ "-" ++ (if (isEmpty(first.nsProject)) "X" else first.nsProject) ++ "-" ++ headerNames[0])
+	var ext = if (rev) (p.externalIdPrefix ++ "-REV-" ++ headerNames[0] ++ "-" ++ (first.subsidiary default "NA"))
+		else (p.externalIdPrefix ++ "-" ++ (run.period replace "-" with "") ++ "-" ++ (first.subsidiary default "NA") ++ "-" ++ headerNames[0])
+	var projectIds = uniq(ls map ((l) -> l.project))
 	---
 	{
 		externalId: ext,
 		subsidiary: first.subsidiary,
-		project: first.project,
-		nsProject: first.nsProject,
-		practice: first.practice,
-		location: first.location,
+		project: if (sizeOf(projectIds) == 1) first.project else null,
+		nsProject: if (sizeOf(projectIds) == 1) first.nsProject else null,
+		practice: if (sizeOf(projectIds) == 1) first.practice else null,
+		location: if (sizeOf(projectIds) == 1) first.location else null,
+		projectCount: sizeOf(projectIds),
+		projects: uniq(ls map ((l) -> { project: l.project, nsProject: l.nsProject })),
+		linkedJournalIds: uniq((ls map ((l) -> l.linkedJournalId)) filter ((i) -> not isEmpty(i))),
 		tranDate: ((ls map ((l) -> l.date)) orderBy ((d) -> d))[-1],
 		kind: if (rev) "reversal" else "journal",
 		periodId: if (period == null) null else (period.id as String),
@@ -155,6 +165,7 @@ var finalByExt = idx(finalJournals, "externalId")
 var allActions = journals map ((j) -> {
 	externalId: j.externalId,
 	headerIds: j.headerIds,
+	linkedJournalIds: j.linkedJournalIds,
 	tranDate: j.tranDate,
 	action: if (finalByExt[j.externalId] != null) finalByExt[j.externalId].action else if (j.action == "post") "open" else j.action
 })

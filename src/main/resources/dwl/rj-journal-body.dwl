@@ -16,9 +16,10 @@ var j = payload
 			account: { id: l.account },
 			(debit: l.debit) if (l.debit != null),
 			(credit: l.credit) if (l.credit != null),
-			entity: { id: j.nsProject },
-			"class": { id: j.practice },
-			location: { id: j.location },
+			// project, class and location are per line: one journal can hold lines of several projects
+			entity: { id: l.nsProject default j.nsProject },
+			"class": { id: l.practice default j.practice },
+			location: { id: l.location default j.location },
 			memo: j.memo
 		})
 	}

@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:munit="http://www.mulesoft.org/schema/mule/munit" xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+
+	<!-- Revenue journal header write-back: the NetSuite journal id and number lists (dwl/rj-writeback.dwl, dwl/rj-ns-prior-journals-query.dwl).
+	     Synthetic data only. -->
+	<munit:config name="rj-journal-numbers-test-suite.xml" />
+
+	<munit:test name="RJ-NUM-01-header-journal-numbers" doc:name="RJ-NUM-01 header journal id and number">
+		<munit:execution>
+			<ee:transform doc:name="Set up the run variables">
+				<ee:message />
+				<ee:variables>
+					<ee:set-variable variableName="rjProps"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	hf: { syncStatus: "syncStatus__c", lastSync: "lastSyncTime__c", lastError: "lastError__c", nsId: "NetSuite_Journal_ID__c", nsNumber: "NetSuite_Journal_Number__c", nsDate: "NetSuite_Journal_Date__c", nsPeriod: "NetSuite_Period__c", nsReversal: "NetSuite_Reversal_Journal__c", sentFlag: "Sent_to_NetSuite__c" },
+	lf: { link: "NetSuite_Journal_Link__c", nsNumber: "NetSuite_Journal_Number__c" },
+	journalUrl: "https://example.test/journal/{id}",
+	reversedSyncStatus: "REVERSED"
+}]]></ee:set-variable>
+					<ee:set-variable variableName="rjPeriod"><![CDATA[%dw 2.0
+output application/java
+---
+{ periodname: "Nov 2026" }]]></ee:set-variable>
+					<ee:set-variable variableName="rjPlan"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	journals: [
+		{ externalId: "CRJ-A", action: "post", lineIds: ["LA1", "LA2"], linkedJournalIds: [] },
+		{ externalId: "CRJ-B", action: "posted", lineIds: ["LB1"], linkedJournalIds: ["200"] }
+	],
+	allActions: [
+		{ externalId: "CRJ-A", headerIds: ["H1", "H2"], linkedJournalIds: [], tranDate: "2026-11-30", action: "open" },
+		{ externalId: "CRJ-B", headerIds: ["H2"], linkedJournalIds: ["200"], tranDate: "2026-11-30", action: "posted" },
+		{ externalId: "CRJ-C", headerIds: ["H3"], linkedJournalIds: ["300"], tranDate: "2026-11-30", action: "posted" },
+		{ externalId: "CRJ-D", headerIds: ["H4"], linkedJournalIds: [], tranDate: "2026-11-30", action: "open" },
+		{ externalId: "CRJ-E", headerIds: ["H4"], linkedJournalIds: [], tranDate: "2026-11-30", action: "posted" }
+	]
+}]]></ee:set-variable>
+					<ee:set-variable variableName="rjOutcomes"><![CDATA[%dw 2.0
+output application/java
+---
+[{ ok: true, externalId: "CRJ-A", id: 100, tranId: "J100", tranDate: "2026-11-30" }, { ok: true, externalId: "CRJ-D", id: 400, tranId: "J400", tranDate: "2026-11-30" }]]]></ee:set-variable>
+					<!-- earlier journals found in NetSuite by internal id: only 200 (journal 300 is not found, CRJ-E has no link) -->
+					<ee:set-variable variableName="rjPriorJournals"><![CDATA[%dw 2.0
+output application/java
+---
+[{ id: "200", tranid: "J200" }]]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload resource="dwl/rj-writeback.dwl" />
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[sizeOf(payload.headers)]" is="#[MunitTools::equalTo(4)]" doc:name="four headers" />
+			<munit-tools:assert-that expression="#[payload.headers[0].NetSuite_Journal_ID__c]" is="#[MunitTools::equalTo(&quot;100&quot;)]" doc:name="H1: one journal, this run (id)" />
+			<munit-tools:assert-that expression="#[payload.headers[0].NetSuite_Journal_Number__c]" is="#[MunitTools::equalTo(&quot;J100&quot;)]" doc:name="H1: number" />
+			<munit-tools:assert-that expression="#[payload.headers[1].NetSuite_Journal_ID__c]" is="#[MunitTools::equalTo(&quot;100, 200&quot;)]" doc:name="H2: this run plus an earlier journal (ids)" />
+			<munit-tools:assert-that expression="#[payload.headers[1].NetSuite_Journal_Number__c]" is="#[MunitTools::equalTo(&quot;J100, J200&quot;)]" doc:name="H2: numbers in the same order" />
+			<munit-tools:assert-that expression="#[payload.headers[2].NetSuite_Journal_ID__c]" is="#[MunitTools::equalTo(&quot;MULTIPLE&quot;)]" doc:name="H3: earlier journal not found" />
+			<munit-tools:assert-that expression="#[payload.headers[3].NetSuite_Journal_Number__c]" is="#[MunitTools::equalTo(&quot;J400, MULTIPLE&quot;)]" doc:name="H4: one found, one not" />
+			<munit-tools:assert-that expression="#[payload.headers[0].syncStatus__c]" is="#[MunitTools::equalTo(&quot;ACKNOWLEDGED&quot;)]" doc:name="status unchanged" />
+			<munit-tools:assert-that expression="#[payload.headers[0].Sent_to_NetSuite__c]" is="#[MunitTools::equalTo(true)]" doc:name="sent checkbox set when every journal is posted" />
+			<munit-tools:assert-that expression="#[(payload.lines filter ((l) -> l.Id == 'LA1'))[0].NetSuite_Journal_Number__c]" is="#[MunitTools::equalTo(&quot;J100&quot;)]" doc:name="line gets the journal number" />
+			<munit-tools:assert-that expression="#[(payload.lines filter ((l) -> l.Id == 'LA1'))[0].NetSuite_Journal_Link__c]" is="#[MunitTools::equalTo(&quot;https://example.test/journal/100&quot;)]" doc:name="line gets the link" />
+			<munit-tools:assert-that expression="#[(payload.lines filter ((l) -> l.Id == 'LB1'))[0].NetSuite_Journal_Number__c]" is="#[MunitTools::equalTo(&quot;J200&quot;)]" doc:name="line of an earlier journal gets the number" />
+			<munit-tools:assert-that expression="#[(payload.lines filter ((l) -> l.Id == 'LB1'))[0].NetSuite_Journal_Link__c]" is="#[MunitTools::nullValue()]" doc:name="its link is not touched" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="RJ-NUM-02-prior-journals-query" doc:name="RJ-NUM-02 earlier journals query by id">
+		<munit:execution>
+			<ee:transform doc:name="Batch of external ids">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+["4803863", "4806264", "abc; DROP"]]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload resource="dwl/rj-ns-prior-journals-query.dwl" />
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.q]" is="#[MunitTools::equalTo(&quot;SELECT id, tranid FROM transaction WHERE type = 'Journal' AND id IN (4803863,4806264)&quot;)]" doc:name="query by id, non-numeric ids dropped" />
+		</munit:validation>
+	</munit:test>
+</mule>

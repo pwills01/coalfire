@@ -85,6 +85,9 @@ Status: **not run** by me (needs a browser session and a reachable Mule host; se
 **Run 6 Dec:** COMPLETED, SCR000000 (RecordPoint, 2,800) SKIPPED warnings CLASS_MISSING, SHIP_TO_MISSING, NS_PROJECT_MISSING; SCR000001 (Satori Cyber, 25,000) SKIPPED warnings SHIP_TO_MISSING, NS_PROJECT_MISSING.
 Live: same body with `"dryRun": false` and one id, **SCR000000**. Expected (**not run**): `created: 1`, a NetSuite credit memo on form 128, number written back to `NetSuite_Credit_Note_Number__c`.
 
+**Salesforce button (added 7 Dec, staging).** Open the Sales Credit Note, choose **Send to NetSuite**, then **Send** (flow `Send_Credit_Note_To_NetSuite`, Apex `CertiniaCreditNoteExport`, same call as the Postman body above with `dryRun` false). Refresh after about 35 s and read Sync Status and NetSuite Credit Note Number. The action must be added to the Sales Credit Note page layout in Setup before it shows (not deployed with the code). Not yet run end to end.
+Reset for the button: same as below.
+
 **Gap you must decide.** Neither credit note is linked to an invoice in Certinia (`c2g__Invoice__c` is empty), so the credit memo will not apply to an invoice in NetSuite (`createdFrom` link was "created, not read back" in the test results, and a real credit-note export has never been run, test 38). Option: link SCR000000 to SIN000006 (staging write, section 9) and run it once on Sunday.
 **Fallback.** Show the credit memo created by the earlier sys-API test if still present, or the dry-run output above.
 **Reset.** Delete the credit memo (`.../record/v1/creditMemo/eid:aEDiW00000000UfWAI`), clear Certinia `syncStatus__c`.
@@ -275,3 +278,32 @@ Gaps found:
 - W5: the three project fields already existed; nothing changed.
 - W8 done: the three `Item_Mapping__mdt` product rows (ADD_ON BIA, BIA up to 5, TEST_ONLY NIST CSF) are `Active__c = false`; local files in `sf/coalfire` now carry the false value. Mule caches the rows 10 minutes, so wait or restart before the first live invoice.
 - W2, W6, W7 **not done**: the local app on port 8081 was not running on 7 Dec, and these all need it.
+
+## 13. Live rehearsal on CloudHub UAT, 7 Dec (real results)
+
+Host `https://coalfire-certinia-netsuite-uat-g3bjn8.o2ufww.usa-e2.cloudhub.io` (the build from `main` after PR 8). Note: the 6 Dec deploy came from a stale clone and had no reversal code; the redeploy fixed it.
+
+| Step | Result | Time |
+|---|---|---|
+| Project sync PR-000097 live | CREATED, NetSuite job **782989**, customer 4805 FOUND, sub 2 | 27 s |
+| Invoice CREATE SIN000017 | CREATED, NetSuite **4805564**, ACKNOWLEDGED, net 4,000 + tax 412 = 4,412, totals match, item 1680, class 459, location 21 | 35 s |
+| Invoice UPDATE SIN000006 | UPDATED, same NetSuite **4804564**, total 17,800 (tax 0), totals match, **memo = "Demo memo: SOC 2 readiness, Dec 2026"** (memo mapping works), lines items 1507 and 429 (the deactivated rows no longer force 429) | 28 s |
+| Credit note SCR000000 | CREATED, credit memo **4805664**, 2,800 + tax 288.40 = 3,088.40, totals match | 32 s |
+| Reversal RT-000030 | Posted journal **4805665 / 1814975**, 37,800, Dec 2026 period 316, memo "Reversal of RT-000030 (Discarded) / 2026-12"; RT-000030 now REVERSED, `NetSuite_Reversal_Journal__c` = "4805665 / 1814975" | 21 s |
+| Revenue 2026-12, `maxJournals:1` | RT-000031 posted, journal **4805764 / 1814976**, 25,000 (dated 2026-12-31); RT-000007 and RT-000015/19 deferred (2 left to post live on Monday); 3 errors | 9 s |
+| Payment on SIN000021 | NetSuite payment **100003912745** (id 4805765, external id `DEMO-PMT-SIN000021-1`) 10,000 applied to invoice 4804266; sync live: Open, outstanding 17,575, cash 10,000, last payment 2026-12-07 | quick |
+
+Findings to know before Monday:
+- The credit memo 4805664 has **no link to SIN000006** (no `createdFrom`, nothing applied) even though SCR000000 is linked to it in Certinia. Say "created as a credit memo"; do not claim it was applied to the invoice.
+- SIN000006 is now 17,800 in NetSuite with tax 0; earlier it showed 18,048.50 (248.50 tax). Do not quote the old figure.
+- Project sync created job 782989 for PR-000097, and the revenue run now sees RT-000033 with that project (`CRJ-202612-NA-782989-RT-000033`) but it still errors (company/mapping), so it stays in the "error isolation" example.
+- Create takes 35 s on CloudHub, not 100 s.
+
+Left for Monday (live, not yet run): the other two December journals (`maxJournals` 5 or no cap), the second payment of 17,575 on 4804266, the 5,000 credit memo on SIN000016, the live FX sync, the bulk screen and the project button in Salesforce.
+
+### Reset (DONE 7 Dec, verified by dry runs; steps kept for the next rehearsal)
+
+Rerun 2.a/CREATE: delete NetSuite invoice 4805564 (`DELETE .../record/v1/invoice/4805564`), clear `syncStatus__c`, the NetSuite id/number/total fields on SIN000017. Credit note: delete credit memo 4805664 and clear SCR000000 sync fields. Reversal: delete journal 4805665, set RT-000030 back to ACKNOWLEDGED and clear the reversal field. Revenue: delete journal 4805764 and set RT-000031 and its lines back to PENDING. Project: delete job 782989 and clear `NetSuite_Project_ID__c` on PR-000097. Payment: delete payment 4805765, then run a payment sync (`FULL`) so Certinia returns to 27,575 outstanding.
+
+**Reset done 7 Dec.** Deleted in NetSuite: payment 4805765, credit memo 4805664, invoice 4805564, journals 4805665 and 4805764, job 782989; cleared the memo on 4804564. Certinia: SIN000017, SCR000000, their lines' `lineTaxAmount__c`, RT-000030 (back to ACKNOWLEDGED), RT-000031 (PENDING) and its line link, PR-000097 `NetSuite_Project_ID__c`; SIN000021 re-synced to Open, outstanding 27,575, cash 0. The SCR000000 to SIN000006 link and the description on SIN000006 were kept. Verified afterwards: revenue dry run 3 to post (69,378.79) and 3 errors, reversal dry run 37,800, SIN000017 dry run SKIPPED, PR-000097 dry run CREATED.
+Not reset (could not or should not): the standard Certinia tax fields on SIN000017 (`c2g__TaxValue1__c` 412) and SCR000000 (288.40, document total now 3,088.40) were filled during the export and are not custom fields, so SIN000017 will show 4,412 in Certinia before the demo. The project status fields (`NetSuite_Sync_*`) are invisible to the API user used here, so they were not cleared.

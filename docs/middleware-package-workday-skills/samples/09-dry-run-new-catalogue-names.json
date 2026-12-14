@@ -1,0 +1,80 @@
+{
+  "runId": "sample-09",
+  "dryRun": true,
+  "batch": {
+    "number": 1,
+    "of": 1
+  },
+  "rows": [
+    {
+      "employeeId": "100085",
+      "category": "(PSA)Framework - Service - Line",
+      "skillName": "ARC-AMPE",
+      "level": 3,
+      "sourceKey": "S09-1"
+    },
+    {
+      "employeeId": "100085",
+      "category": "(PSA)Framework - Service - Line",
+      "skillName": "DFARS",
+      "level": 4,
+      "sourceKey": "S09-2"
+    },
+    {
+      "employeeId": "100187",
+      "category": "(PSA)Technical Skill",
+      "skillName": "Access Controls - Biometrics",
+      "level": 3,
+      "sourceKey": "S09-3"
+    },
+    {
+      "employeeId": "100187",
+      "category": "(PSA)Product Experience",
+      "skillName": "3DS Validation",
+      "level": 5,
+      "sourceKey": "S09-4"
+    },
+    {
+      "employeeId": "100225",
+      "category": "(PSA)Industry Experience",
+      "skillName": "Artificial Intelligence",
+      "level": 4,
+      "sourceKey": "S09-5"
+    },
+    {
+      "employeeId": "100225",
+      "category": "(PSA)ISO Roles",
+      "skillName": "ISO 27001 Lead Auditor - Determined by a certification body",
+      "level": 3,
+      "sourceKey": "S09-6"
+    },
+    {
+      "employeeId": "100225",
+      "category": "(PSA)Language",
+      "skillName": "Chinese (Mandarin)",
+      "level": 4,
+      "sourceKey": "S09-7"
+    },
+    {
+      "employeeId": "100085",
+      "category": "(PSA)Language",
+      "skillName": "American Sign Language",
+      "level": 2,
+      "sourceKey": "S09-8"
+    },
+    {
+      "employeeId": "100085",
+      "category": "(PSA)Technical Skill",
+      "skillName": "ASL",
+      "level": 3,
+      "sourceKey": "S09-9"
+    },
+    {
+      "employeeId": "100085",
+      "category": "(PSA)Technical Skill",
+      "skillName": "Not A Real Skill",
+      "level": 3,
+      "sourceKey": "S09-10"
+    }
+  ]
+}

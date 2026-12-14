@@ -404,6 +404,47 @@ output application/java
 		<!-- 5. write back to Certinia: the link on each posted line, the state on each header (live only) -->
 		<choice doc:name="Write back to Certinia?">
 			<when expression="#[not vars.rjRun.dryRun]">
+				<!-- journals posted in an earlier run: read their document number back by the internal id in the line link, so the lines and the header can show it (200 per query) -->
+				<ee:transform doc:name="Earlier-run journals to look up">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="rjPriorExt"><![CDATA[%dw 2.0
+output application/java
+var done = ((vars.rjOutcomes default []) filter ((o) -> o.ok)) map ((o) -> o.externalId as String)
+---
+(flatten(((vars.rjPlan.allActions default []) filter ((a) -> (a.action == "posted") and (not (done contains (a.externalId as String))))) map ((a) -> a.linkedJournalIds default []))) distinctBy ((e) -> e)]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<set-variable variableName="rjPriorJournals" value="#[[]]" doc:name="No earlier journals yet" />
+				<choice doc:name="Any earlier journals?">
+					<when expression="#[not isEmpty(vars.rjPriorExt)]">
+						<!-- a failed lookup must not stop the write-back: the header then shows MULTIPLE for the journals it could not find -->
+						<try doc:name="Look up earlier journals">
+						<foreach collection="#[vars.rjPriorExt]" batchSize="200" doc:name="Look up in batches of 200">
+							<ee:transform doc:name="Earlier journals query by id">
+								<ee:message>
+									<ee:set-payload resource="dwl/rj-ns-prior-journals-query.dwl" />
+								</ee:message>
+							</ee:transform>
+							<flow-ref name="prc-payment-status-ns-query-subflow" doc:name="NetSuite earlier journals" />
+							<ee:transform doc:name="Accumulate earlier journals">
+								<ee:message />
+								<ee:variables>
+									<ee:set-variable variableName="rjPriorJournals"><![CDATA[%dw 2.0
+output application/java
+---
+(vars.rjPriorJournals default []) ++ (payload.items default [])]]></ee:set-variable>
+								</ee:variables>
+							</ee:transform>
+						</foreach>
+							<error-handler>
+								<on-error-continue logException="false" doc:name="Lookup failed">
+									<logger level="WARN" message="#[vars.correlationId ++ ' earlier journal lookup failed, headers show MULTIPLE for them: ' ++ (error.description default '')]" category="com.coalfire.revenuejournal" doc:name="Log lookup failure" />
+								</on-error-continue>
+							</error-handler>
+						</try>
+					</when>
+				</choice>
 				<ee:transform doc:name="Write-back records">
 					<ee:message />
 					<ee:variables>

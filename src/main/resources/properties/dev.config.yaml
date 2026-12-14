@@ -146,7 +146,8 @@ netsuite:
       inProgress: "2"                       # In Progress and Active
       planned: "5"                          # Planned: Awarded (5). Eddie Koman 25 Nov 2026: create the job once the contract is signed (Planned); Awarded first instinct, stages not used in NS so far
   project:
-    # true = send the header Project (job) when every line has the same NetSuite project id. NetSuite rejects a job that
+    # true = send the header Project (job) when all lines share one Certinia project (blank when the lines span several projects;
+    # the header Project__c is used when no line has a project). NetSuite rejects a job that
     # does not belong to the invoice customer, so leave false until a sandbox invoice has been saved with it.
     header: "false"
     # true = a document whose project has no NetSuite id (header Project__c, or lines without a NetSuite project when the header
@@ -333,6 +334,7 @@ rj:
         nsJournalDate: "NetSuite_Journal_Date__c"
         nsPeriod: "NetSuite_Period__c"
         nsReversal: "NetSuite_Reversal_Journal__c"   # text: "<journal id> / <journal number>" of the reversing journal
+        sentFlag: "Sent_to_NetSuite__c"   # checkbox set when every journal of the transaction is posted; a checked transaction is never exported again (blank = off)
     line:
       object: "ffrr__RevenueRecognitionTransactionLine__c"
       field:
@@ -347,6 +349,7 @@ rj:
         currency: "CurrencyIsoCode"
         project: "Project__c"
         link: "NetSuite_Journal_Link__c"          # blank = lines are not marked, and maxJournals cannot skip posted journals
+        nsJournalNumber: "NetSuite_Journal_Number__c"   # the journal document number on each line (blank = not written)
     project:
       object: "pse__Proj__c"
       field:
