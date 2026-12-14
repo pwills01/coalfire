@@ -9,12 +9,13 @@ export const DEFAULT_MAX_MILESTONES = 200;
 /** Rows per page of the milestone list (Apex accepts at most 100). */
 export const PAGE_SIZE = 50;
 
+// The console is a repair tool: milestones sync by themselves, so the list only holds the ones that did not (failed, held or skipped).
 export const SYNC_FILTER_OPTIONS = [
-    { label: 'All', value: 'ALL' },
-    { label: 'Not synced', value: 'NOT_SYNCED' },
-    { label: 'Synced', value: 'SYNCED' },
+    { label: 'All that need attention', value: 'ALL' },
     { label: 'Failed', value: 'FAILED' },
-    { label: 'Held (needs a data fix)', value: 'HELD' }
+    { label: 'Held (needs a data fix)', value: 'HELD' },
+    { label: 'Skipped', value: 'SKIPPED' },
+    { label: 'Sent with a data gap', value: 'GAP' }
 ];
 
 export const OUTCOME_FILTER_OPTIONS = [
@@ -22,7 +23,7 @@ export const OUTCOME_FILTER_OPTIONS = [
     { label: 'Failed', value: 'FAILED' },
     { label: 'Held', value: 'HELD' },
     { label: 'Skipped', value: 'SKIPPED' },
-    { label: 'Sent', value: 'SENT' },
+    { label: 'Synced to Emburse', value: 'SENT' },
     { label: 'Closed in Emburse', value: 'CLOSED' },
     { label: 'Unchanged', value: 'UNCHANGED' }
 ];
@@ -38,10 +39,10 @@ const STATUS_LABELS = {
 };
 
 const OUTCOME_LABELS = {
-    SENT: 'Sent',
+    SENT: 'Synced to Emburse',
     CLOSED: 'Closed in Emburse',
-    WOULD_SEND: 'Would send',
-    WOULD_CLOSE: 'Would close',
+    WOULD_SEND: 'Ready to send',
+    WOULD_CLOSE: 'Ready to close',
     UNCHANGED: 'Unchanged',
     HELD: 'Held',
     SKIPPED: 'Skipped',
@@ -63,6 +64,7 @@ const REASON_MEANINGS = {
     NOT_REVENUE_MILESTONE: 'Only revenue milestones are synced. This milestone name does not end with "Revenue Milestone".',
     MILESTONE_NOT_FOUND: 'The milestone was not found in Certinia.',
     PERSON_NOT_IN_EMBURSE: 'The approver or project manager has no active person in Emburse. The data must be fixed in Emburse or Certinia.',
+    RESOURCE_ID_MISSING: 'Sent, but an assigned resource has no Employee ID, so that person is not on the allocation. Fill in the Employee ID on the resource, then sync again.',
     REOPEN_NOT_CONFIRMED: 'The milestone was closed in Emburse and is open again. Reopening is not confirmed yet, so nothing was sent.',
     NOT_OPEN_NOT_SENT: 'The milestone is not open for expenses, so it was not sent.',
     WRITE_DISABLED: 'Writing to Emburse is switched off in the integration, so nothing was sent.',
@@ -187,13 +189,13 @@ export function countTiles(run) {
         return [];
     }
     const value = (number) => (number === null || number === undefined ? 0 : number);
-    // Would send / would close only exist when the backend runs in check-only mode: show them only when they are not zero.
+    // The ready-to-send and ready-to-close tiles only exist when the backend does not write: show them only when they are not zero.
     return [
-        { key: 'received', label: 'Milestones received', value: value(run.received) },
-        { key: 'sentCount', label: 'Sent', value: value(run.sentCount) },
+        { key: 'received', label: 'Milestones in this run', value: value(run.received) },
+        { key: 'sentCount', label: 'Synced to Emburse', value: value(run.sentCount) },
         { key: 'closedCount', label: 'Closed in Emburse', value: value(run.closedCount) },
-        { key: 'wouldSendCount', label: 'Would send', value: value(run.wouldSendCount) },
-        { key: 'wouldCloseCount', label: 'Would close', value: value(run.wouldCloseCount) },
+        { key: 'wouldSendCount', label: 'Ready to send', value: value(run.wouldSendCount) },
+        { key: 'wouldCloseCount', label: 'Ready to close', value: value(run.wouldCloseCount) },
         { key: 'unchangedCount', label: 'Unchanged', value: value(run.unchangedCount) },
         { key: 'heldCount', label: 'Held', value: value(run.heldCount) },
         { key: 'skippedCount', label: 'Skipped', value: value(run.skippedCount) },
@@ -222,7 +224,7 @@ export function describeRun(run) {
     }
     const sent = value(run.sentCount) + value(run.closedCount) + value(run.wouldSendCount) + value(run.wouldCloseCount);
     const attention = value(run.heldCount) + value(run.failedCount);
-    return `${kind} ${run.name}: ${value(run.received)} milestones received, ${sent} processed, ${value(run.unchangedCount)} unchanged, ${attention} need attention.`;
+    return `${kind} ${run.name}: ${sent} of ${value(run.received)} milestones synced, ${value(run.unchangedCount)} unchanged, ${attention} need attention.`;
 }
 
 /**
@@ -281,7 +283,7 @@ export function buildMilestoneRows(rows, selected) {
         checked: row.canSync === true && chosen.has(row.milestoneId),
         disabled: row.canSync !== true,
         badgeClass: syncBadgeClass(row.syncStatus),
-        note: row.canSync === true ? row.syncMessage || '' : row.blockReason || row.syncMessage || '',
+        note: row.canSync === true ? reasonMeaning(row.syncMessage) || row.syncMessage || '' : row.blockReason || row.syncMessage || '',
         checkboxLabel: `Select ${row.name || 'milestone'}`
     }));
 }

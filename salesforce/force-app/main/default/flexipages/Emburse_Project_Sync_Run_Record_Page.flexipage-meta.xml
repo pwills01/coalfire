@@ -58,17 +58,6 @@
                     <name>uiBehavior</name>
                     <value>none</value>
                 </fieldInstanceProperties>
-                <fieldItem>Record.Dry_Run__c</fieldItem>
-                <identifier>RecordDry_Run__cSecondaryField3</identifier>
-            </fieldInstance>
-        </itemInstances>
-        
-        <itemInstances>
-            <fieldInstance>
-                <fieldInstanceProperties>
-                    <name>uiBehavior</name>
-                    <value>none</value>
-                </fieldInstanceProperties>
                 <fieldItem>Record.Needs_Attention__c</fieldItem>
                 <identifier>RecordNeeds_Attention__cSecondaryField4</identifier>
             </fieldInstance>

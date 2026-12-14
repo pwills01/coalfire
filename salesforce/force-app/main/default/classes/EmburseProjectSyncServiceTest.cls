@@ -291,6 +291,22 @@ private with sharing class EmburseProjectSyncServiceTest {
     }
 
     @IsTest
+    static void shouldKeepTheNotice_WhenSentWithMissingData() {
+        System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
+            pse__Milestone__c milestone = new pse__Milestone__c(Emburse_Allocation_Sync_Status__c = 'Queued');
+
+            EmburseProjectSyncService.applyToMilestone(milestone, 'SENT', 'RESOURCE_ID_MISSING', null, System.now());
+
+            Assert.areEqual('Synced', milestone.Emburse_Allocation_Sync_Status__c, 'The allocation was sent, so it is Synced');
+            Assert.areEqual('RESOURCE_ID_MISSING', milestone.Emburse_Allocation_Sync_Message__c, 'The data gap is kept as the message');
+
+            EmburseProjectSyncService.applyToMilestone(milestone, 'SENT', null, null, System.now());
+
+            Assert.isNull(milestone.Emburse_Allocation_Sync_Message__c, 'A later complete send clears the notice');
+        }
+    }
+
+    @IsTest
     static void shouldNeverSetSynced_WhenOutcomeIsDryRun() {
         System.runAs(EmburseProjectSyncTestDataFactory.runner()) {
             pse__Milestone__c milestone = new pse__Milestone__c(Emburse_Allocation_Sync_Status__c = 'Not Synced');
@@ -298,7 +314,7 @@ private with sharing class EmburseProjectSyncServiceTest {
             EmburseProjectSyncService.applyToMilestone(milestone, 'WOULD_SEND', null, null, System.now());
 
             Assert.areEqual('Not Synced', milestone.Emburse_Allocation_Sync_Status__c, 'A dry run is not a sync');
-            Assert.areEqual('Dry run: would send', milestone.Emburse_Allocation_Sync_Message__c, 'Message says dry run');
+            Assert.areEqual('Ready to send', milestone.Emburse_Allocation_Sync_Message__c, 'Message says ready to send');
             Assert.isNull(milestone.Emburse_Allocation_Last_Synced__c, 'No time stamp');
         }
     }
@@ -313,7 +329,7 @@ private with sharing class EmburseProjectSyncServiceTest {
             EmburseProjectSyncService.applyToMilestone(milestone, 'WOULD_CLOSE', 'WRITE_DISABLED', null, System.now());
 
             Assert.areEqual('Synced', milestone.Emburse_Allocation_Sync_Status__c, 'Good state is kept');
-            Assert.areEqual('Writes disabled: would close', milestone.Emburse_Allocation_Sync_Message__c, 'Message for disabled writes');
+            Assert.areEqual('Ready to close', milestone.Emburse_Allocation_Sync_Message__c, 'Message says ready to close when writes are disabled');
         }
     }
 

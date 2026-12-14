@@ -40,6 +40,9 @@ fun csv(key: String) = p(key) default ""
 	closeOnProjectStages: csv("allocationSync.closeOnProjectStages"),
 	closeOnMilestoneStatuses: csv("allocationSync.closeOnMilestoneStatuses"),
 	closeUnknown: flag("allocationSync.closeUnknown"),
+	// CRTN-265/246 - Sudarshan - 2026-12-14: close the allocations of milestones that left Certinia (full runs only), at most maxVanishedClose at once
+	closeVanished: flag("allocationSync.closeVanished"),
+	maxVanishedClose: (if (isEmpty(csv("allocationSync.maxVanishedClose"))) 25 else (csv("allocationSync.maxVanishedClose") as Number)),
 	reopenPolicy: csv("allocationSync.reopenPolicy"),
 	internalClientNumber: csv("allocationSync.internalClientNumber"),
 	typeInternal: csv("allocationSync.typeInternal"),

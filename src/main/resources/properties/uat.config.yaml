@@ -680,6 +680,10 @@ allocationSync:
   closeOnMilestoneStatuses: "Canceled"
   # true = also close an allocation this feed never sent (for example one SPP created). Decide at cutover.
   closeUnknown: "false"
+  # CRTN-265/246 - Sudarshan - 2026-12-14: true = a full run (mode ALL, no scopeWhere, fewer records than maxRecords) closes the open allocations of milestones that are no longer in Certinia
+  # (deleted, or renamed so they are no longer revenue milestones). More than maxVanishedClose at once is held (VANISHED_TOO_MANY), never closed. Needs the allocation snapshot stored since 2026-12-14.
+  closeVanished: "true"
+  maxVanishedClose: "25"
   # HOLD = a closed allocation that is open again in Certinia is held for a person (FQ-09). Any other value sends it.
   # CRTN-265/246 - Sudarshan - 2026-12-11 (FQ-49): confirmed, a closed allocation can be reopened; eligibility is not decided here. HOLD brings the old behaviour back.
   reopenPolicy: "SEND"
@@ -761,6 +765,7 @@ personSync:
   entityTypeCost: "COST"
   entityTypePractice: "PRACTICE"
   # SUBSIDIARY code by currency (FQ-40; EUR has no code yet: the entity is held)
+  # 2026-12-14: EUR has no subsidiary in QA, it is created in PROD. PROD: add EUR=<code> here when the code is known (a person with a currency that is not listed gets no SUBSIDIARY entity and is reported as SUBSIDIARY_NOT_MAPPED).
   subsidiaryByCurrency: "USD=2,GBP=6"
   # PRACTICE code: the resource's practice NetSuite class id (FQ-42). No practice = no PRACTICE entity (pushed later when it is filled)
   practiceCodeField: "pse__Practice__r.NetSuite_Class_ID__c"

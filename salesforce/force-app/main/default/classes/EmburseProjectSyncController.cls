@@ -24,10 +24,10 @@ public with sharing class EmburseProjectSyncController {
     private static final Integer MAX_OFFSET = 2000;
     private static final Integer MAX_ITEM_ROWS = 1000;
     private static final String FILTER_ALL = 'ALL';
-    private static final String FILTER_NOT_SYNCED = 'NOT_SYNCED';
-    private static final String FILTER_SYNCED = 'SYNCED';
     private static final String FILTER_FAILED = 'FAILED';
     private static final String FILTER_HELD = 'HELD';
+    private static final String FILTER_SKIPPED = 'SKIPPED';
+    private static final String FILTER_GAP = 'GAP';
     private static final String FILTER_EXCEPTIONS = 'EXCEPTIONS';
     private static final String FILTER_RETRYABLE = 'RETRYABLE';
 
@@ -129,12 +129,12 @@ public with sharing class EmburseProjectSyncController {
     }
 
     /**
-     * One page of REVENUE milestones (name ends with the Revenue_Milestone_Suffix__c setting) with their sync status, for the
-     * selection list. Not cacheable by the browser logic of the console: after a sync the console refreshes the wire with
-     * refreshApex.
+     * One page of REVENUE milestones (name ends with the Revenue_Milestone_Suffix__c setting) that did not sync (status Failed,
+     * Held or Skipped) or were sent with a data gap, for the repair list. Not cacheable by the browser logic of the console: after a sync the console
+     * refreshes the wire with refreshApex.
      * @param searchTerm text matched in the milestone name and the customer (account) name; may be blank
      * @param statusFilter value of pse__Status__c to keep, or blank for all
-     * @param syncFilter ALL, NOT_SYNCED, SYNCED, FAILED or HELD; blank means ALL
+     * @param syncFilter FAILED, HELD, SKIPPED or GAP (synced with a data gap) to narrow the list; anything else (blank, ALL) lists all of them
      * @param pageSize rows per page, 1 to 100 (default 25)
      * @param pageNumber page number starting at 1; limited by the SOQL OFFSET maximum of 2000 rows
      * @return the page, the total number of matches, and for each row whether it can be synced and why not
@@ -426,20 +426,27 @@ public with sharing class EmburseProjectSyncController {
 
     // ---------------------------------------------------------------- helpers
 
+    /**
+     * The console is a repair tool: milestones sync by themselves (events and the daily run), so the list only ever holds the
+     * ones that did not sync. Any filter value that is not FAILED, HELD or SKIPPED (including blank and ALL) means all three.
+     */
     private static String syncCondition(String syncFilter) {
-        if (syncFilter == FILTER_NOT_SYNCED) {
-            return '(Emburse_Allocation_Sync_Status__c = \'Not Synced\' OR Emburse_Allocation_Sync_Status__c = null)';
-        }
-        if (syncFilter == FILTER_SYNCED) {
-            return 'Emburse_Allocation_Sync_Status__c IN (\'Synced\', \'Closed in Emburse\')';
-        }
         if (syncFilter == FILTER_FAILED) {
             return 'Emburse_Allocation_Sync_Status__c = \'Failed\'';
         }
         if (syncFilter == FILTER_HELD) {
             return 'Emburse_Allocation_Sync_Status__c = \'Held\'';
         }
-        return null;
+        if (syncFilter == FILTER_SKIPPED) {
+            return 'Emburse_Allocation_Sync_Status__c = \'Skipped\'';
+        }
+        // Synced, but sent with a data gap (no approver, a resource without an Employee ID): the allocation went, a person should still fix the data
+        String gap = '(Emburse_Allocation_Sync_Status__c = \'Synced\' AND Emburse_Allocation_Sync_Message__c IN (\''
+            + String.join(new List<String>(EmburseProjectSyncService.NOTICE_REASONS), '\', \'') + '\'))';
+        if (syncFilter == FILTER_GAP) {
+            return gap;
+        }
+        return '(Emburse_Allocation_Sync_Status__c IN (\'Failed\', \'Held\', \'Skipped\') OR ' + gap + ')';
     }
 
     private static MilestoneRowDto toRow(pse__Milestone__c milestone) {

@@ -16,14 +16,15 @@ import {
     retryableMilestoneIds,
     runBadgeClass,
     statusLabel,
-    syncBadgeClass
+    syncBadgeClass,
+    SYNC_FILTER_OPTIONS
 } from '../emburseProjectSyncUtils';
 
 describe('wording', () => {
     it('words run statuses, outcomes and retry classes', () => {
         expect(statusLabel('COMPLETED_WITH_ERRORS')).toBe('Completed with issues');
         expect(statusLabel('SOMETHING_NEW')).toBe('SOMETHING_NEW');
-        expect(outcomeLabel('WOULD_SEND')).toBe('Would send');
+        expect(outcomeLabel('WOULD_SEND')).toBe('Ready to send');
         expect(retryClassLabel('RETRYABLE')).toBe('Can be retried');
         expect(retryClassLabel('NONE')).toBe('');
         expect(reasonMeaning('KEY_MISSING')).toContain('allocation key');
@@ -90,8 +91,8 @@ describe('countTiles and describeRun', () => {
         const done = describeRun({ name: 'EPSR-00001', status: 'COMPLETED_WITH_ERRORS', dryRun: true, received: 5, wouldSendCount: 3, heldCount: 1, failedCount: 1 });
         expect(done).toContain('Sync EPSR-00001');
         expect(done.toLowerCase()).not.toContain('dry run');
-        expect(done).toContain('5 milestones received');
-        expect(done).toContain('3 processed');
+        expect(done).toContain('milestones synced');
+        expect(done).toContain('3 of 5 milestones synced');
         expect(done).toContain('2 need attention');
     });
 });
@@ -177,6 +178,13 @@ describe('row builders', () => {
         expect(rows[0].outcomeText).toBe('Held');
         expect(rows[0].retryText).toBe('Needs a data fix');
         expect(rows[0].meaning).toContain('customer');
+    });
+});
+
+describe('repair list filter', () => {
+    it('offers only the milestones that did not sync', () => {
+        expect(SYNC_FILTER_OPTIONS.map((o) => o.value)).toEqual(['ALL', 'FAILED', 'HELD', 'SKIPPED', 'GAP']);
+        expect(SYNC_FILTER_OPTIONS[0].label).toBe('All that need attention');
     });
 });
 // end - CRTN-265/246 - Sudarshan - Certinia - Emburse Project Sync

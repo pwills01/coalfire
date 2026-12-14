@@ -2,7 +2,7 @@
 <CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
     <fullName>Outcome__c</fullName>
     <label>Outcome</label>
-    <description>Outcome of this Milestone in the run, from the Mule run report: SENT, CLOSED, WOULD_SEND and WOULD_CLOSE (dry run), UNCHANGED, HELD, SKIPPED or FAILED. CRTN-265/246.</description>
+    <description>Outcome of this Milestone in the run, from the Mule run report: SENT, CLOSED, WOULD_SEND and WOULD_CLOSE (shown as ready to send and ready to close when the backend does not write), UNCHANGED, HELD, SKIPPED or FAILED. CRTN-265/246.</description>
     <inlineHelpText>What happened to this Milestone in the run.</inlineHelpText>
     <type>Picklist</type>
     <valueSet>
@@ -22,12 +22,12 @@
             <value>
                 <fullName>WOULD_SEND</fullName>
                 <default>false</default>
-                <label>WOULD_SEND</label>
+                <label>READY_TO_SEND</label>
             </value>
             <value>
                 <fullName>WOULD_CLOSE</fullName>
                 <default>false</default>
-                <label>WOULD_CLOSE</label>
+                <label>READY_TO_CLOSE</label>
             </value>
             <value>
                 <fullName>UNCHANGED</fullName>

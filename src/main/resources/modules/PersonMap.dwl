@@ -168,10 +168,14 @@ fun entityDecisions(personItems, contacts, cfg, state) =
 		var desired = if (rec == null) [] else desiredEntities(rec, cfg)
 		var h = AllocationMap::hashOf(desired)
 		var prior = state[("entities:" ++ p.personUniqueId)]
+		// a person created in this very run has no entities yet: the read of its entities is skipped (Emburse answers that read with a 500)
+		var createdNow = (p.outcome == "SENT") and (p.action == "UPSERT")
+		// 2026-12-14: a currency without a subsidiary code (EUR in QA: the entity exists in PROD only) is reported as a warning, never silently dropped. The other entities still go.
+		var warn = if ((rec != null) and (subsidiaryCode(rec, cfg) == null)) { warning: "SUBSIDIARY_NOT_MAPPED" } else {}
 		---
-		if (isEmpty(desired)) { personUniqueId: p.personUniqueId, outcome: "SKIPPED", reason: "NO_ENTITY_CODES", desired: [], hash: null }
-		else if ((prior != null) and (prior.hash == h)) { personUniqueId: p.personUniqueId, outcome: "UNCHANGED", reason: null, desired: desired, hash: h }
-		else { personUniqueId: p.personUniqueId, outcome: "PENDING", reason: null, desired: desired, hash: h }
+		if (isEmpty(desired)) { personUniqueId: p.personUniqueId, outcome: "SKIPPED", reason: "NO_ENTITY_CODES", desired: [], hash: null } ++ warn
+		else if ((prior != null) and (prior.hash == h)) { personUniqueId: p.personUniqueId, outcome: "UNCHANGED", reason: null, desired: desired, hash: h } ++ warn
+		else { personUniqueId: p.personUniqueId, outcome: "PENDING", reason: null, desired: desired, hash: h, createdNow: createdNow } ++ warn
 	})
 
 // TODO(VERIFY) the answer of GET /v4/persons/{id}/person-entities is not specified (the spec says only "object"): a plain list, or an object
@@ -256,6 +260,8 @@ fun section(outcomes) = do {
 	{
 		counts: outcomeCounts(list),
 		reasons: reasonCounts(list),
+		// warnings: a person or entity that went through but is incomplete (for example SUBSIDIARY_NOT_MAPPED), counted per warning
+		warnings: ((list filter ((o) -> o.warning != null)) groupBy ((o) -> o.warning)) mapObject ((v, k) -> (k): sizeOf(v)),
 		via: ((list filter ((o) -> o.via != null)) groupBy ((o) -> o.via)) mapObject ((v, k) -> (k): sizeOf(v)),
 		exceptions: (if (sizeOf(ex) > 500) ex[0 to 499] else ex) map ((o) -> { personUniqueId: o.personUniqueId, outcome: o.outcome, reason: o.reason })
 	}
