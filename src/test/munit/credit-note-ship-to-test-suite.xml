@@ -65,4 +65,57 @@ var outNo = CertiniaModel::toCanonical(noInvoice, "CREDIT_NOTE", props, invLines
 			<munit-tools:assert-that expression="#[payload.noInvoice.line1]" is="#[MunitTools::nullValue()]" doc:name="no credited invoice, no street" />
 		</munit:validation>
 	</munit:test>
+
+	<!-- Avalara Custom Mapping: invoice line value, credit line reads the credited invoice line, and the line goes to custcol_ava_udf1 -->
+	<munit:test name="AVA-UDF1-01-line-mapping" doc:name="AVA-UDF1-01 Avalara Custom Mapping on the line">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::CertiniaModel
+import modules::NetSuiteModel
+output application/java
+var props = { lineAddressPrefix: "", lineAvalaraMappingField: "Avalara_Custom_Mapping__c", invoiceLines: "c2g__InvoiceLineItems__r", creditNoteLines: "c2g__CreditNoteLineItems__r", cnNetsuiteId: "", cnNetsuiteNumber: "", cnNetsuiteTotal: "", syncStatus: "", lastSyncTime: "", lastError: "" }
+var propsOff = (props - "lineAvalaraMappingField") ++ { lineAvalaraMappingField: "" }   // ++ keeps duplicate keys, so drop the old one first
+var invoice = { Id: "aEiiW00000000UfSAI", Name: "SIN000001", c2g__InvoiceLineItems__r: [
+	{ Id: "I1", c2g__LineNumber__c: "1.0", c2g__Product__c: "01tAAA", c2g__NetValue__c: "2800.0", Avalara_Custom_Mapping__c: "Washington Tax Exclusion" },
+	{ Id: "I2", c2g__LineNumber__c: "2.0", c2g__Product__c: "01tBBB", c2g__NetValue__c: "100.0", Avalara_Custom_Mapping__c: null } ] }
+var credit = { Id: "aEDiW00000000UfWAI", Name: "SCR000000", c2g__Invoice__c: "aEiiW00000000UfSAI", c2g__CreditNoteLineItems__r: [
+	{ Id: "L1", c2g__LineNumber__c: "1.0", c2g__Product__c: "01tAAA", c2g__NetValue__c: "-2800.0", ffpsai__SalesInvoiceLineItem__c: "I1", ffpsai__SalesInvoiceLineItem__r: { Avalara_Custom_Mapping__c: "Marketplace" } },
+	{ Id: "L2", c2g__LineNumber__c: "2.0", c2g__Product__c: "01tBBB", c2g__NetValue__c: "-100.0", ffpsai__SalesInvoiceLineItem__c: null } ] }
+var inv = CertiniaModel::toCanonical(invoice, "INVOICE", props, [])
+var cn = CertiniaModel::toCanonical(credit, "CREDIT_NOTE", props, [])
+var invOff = CertiniaModel::toCanonical(invoice, "INVOICE", propsOff, [])
+var nsProps = { lineAvalaraUdf1: "custcol_ava_udf1" }
+---
+{
+	invLine1: inv.lines[0].avalaraCustomMapping,
+	invLine2: inv.lines[1].avalaraCustomMapping,
+	cnLinked: cn.lines[0].avalaraCustomMapping,
+	cnUnlinked: cn.lines[1].avalaraCustomMapping,
+	off: invOff.lines[0].avalaraCustomMapping,
+	fields: CertiniaModel::lineFields("INVOICE", props) contains "Avalara_Custom_Mapping__c",
+	cnFields: CertiniaModel::lineFields("CREDIT_NOTE", props) contains "ffpsai__SalesInvoiceLineItem__r.Avalara_Custom_Mapping__c",
+	fieldsOff: CertiniaModel::lineFields("INVOICE", propsOff) contains "Avalara_Custom_Mapping__c",
+	soql: CertiniaModel::creditedLinesSoql("CREDIT_NOTE", [credit], props),
+	ns1: NetSuiteModel::toLine({ avalaraCustomMapping: "Washington Tax Exclusion" }, { excludeFromTax: false }, nsProps).custcol_ava_udf1,
+	ns2: NetSuiteModel::toLine({ avalaraCustomMapping: null }, { excludeFromTax: true }, nsProps).custcol_ava_udf1
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.invLine1]" is="#[MunitTools::equalTo(&quot;Washington Tax Exclusion&quot;)]" doc:name="invoice line value" />
+			<munit-tools:assert-that expression="#[payload.invLine2]" is="#[MunitTools::nullValue()]" doc:name="blank picklist is null" />
+			<munit-tools:assert-that expression="#[payload.cnLinked]" is="#[MunitTools::equalTo(&quot;Marketplace&quot;)]" doc:name="credit line reads the credited invoice line" />
+			<munit-tools:assert-that expression="#[payload.cnUnlinked]" is="#[MunitTools::nullValue()]" doc:name="unlinked credit line has none" />
+			<munit-tools:assert-that expression="#[payload.off]" is="#[MunitTools::nullValue()]" doc:name="blank property = not read" />
+			<munit-tools:assert-that expression="#[payload.fields]" is="#[MunitTools::equalTo(true)]" doc:name="invoice line query asks for it" />
+			<munit-tools:assert-that expression="#[payload.cnFields]" is="#[MunitTools::equalTo(true)]" doc:name="credit line query asks for it through the invoice line" />
+			<munit-tools:assert-that expression="#[payload.fieldsOff]" is="#[MunitTools::equalTo(false)]" doc:name="not asked for when blank" />
+			<munit-tools:assert-that expression="#[payload.soql contains 'Avalara_Custom_Mapping__c']" is="#[MunitTools::equalTo(true)]" doc:name="credited-lines query asks for it" />
+			<munit-tools:assert-that expression="#[payload.ns1]" is="#[MunitTools::equalTo(&quot;Washington Tax Exclusion&quot;)]" doc:name="NetSuite udf1 = line mapping" />
+			<munit-tools:assert-that expression="#[payload.ns2]" is="#[MunitTools::equalTo(true)]" doc:name="no mapping falls back to the project flag" />
+		</munit:validation>
+	</munit:test>
 </mule>

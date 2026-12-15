@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-invoice-to-ledger
-  version: 1.10.0
+  version: 1.11.0
   description: |
     Process API. Exports approved Certinia Sales Invoices and Sales Credit Notes to NetSuite,
     returns NetSuite IDs and Avalara tax results to Certinia, and reports totals parity so
@@ -37,6 +37,10 @@ info:
     With `netsuite.project.required=true` the document is rejected with `MISSING_PROJECT_MAPPING` (also on a dry run, before anything is written).
 
     **Ship-to.** Each line carries the PO ship-to address from the Certinia line (`Address__*`, copied there from the Billing Event Item and the Milestone; a credit note line uses the address of the invoice line it credits; when the credit line is not linked to an invoice line, it is matched to a line of the credited invoice by product and amount, the line number breaking a tie, and with no unique match the line has no address). A complete address (street, city, state, postal code, country) is sent in the NetSuite line columns `netsuite.field.lineShip*`, so the Avalara call on save taxes that address. A missing or incomplete address is never sent: the line uses the customer's default shipping address in NetSuite and a `SHIP_TO_MISSING` or `SHIP_TO_INCOMPLETE` warning is returned (also on a dry run). It never blocks the export. Design: `docs/ship-to-address-design.md`.
+
+    **Avalara line mapping.** Each line's `Avalara_Custom_Mapping__c` picklist (Marketplace, Washington Tax Exclusion, Maryland Tax Exclusion;
+    a credit note line reads the invoice line it credits) is sent to the NetSuite line column `custcol_ava_udf1`. A line with no value gets the
+    project's exclude-from-tax flag instead, as before.
 
     **Tax.** NetSuite saves the invoice once and Avalara calculates the tax on that save; the process
     then reads the record back and writes the tax to the Certinia lines (the tax value, and the tax

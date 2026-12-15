@@ -68,6 +68,62 @@ var bare = { accountId: "001000000000002AAA", name: "Bare Client", externalId: "
 		</munit:validation>
 	</munit:test>
 
+	<!-- CUST-02: the SPP customer fields: address 2, terms from the Account, industry cut to 25, QuickBooks and OpenAir ids, custom phone -->
+	<munit:test name="CUST-02-spp-fields" doc:name="CUST-02 SPP customer fields">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+import modules::CustomerModel
+output application/java
+var props = {
+	currency: { USD: "1" },
+	customer: {
+		terms: "2", termIds: "Net 15=1,Net 30=2,Net 45=7,Net 60=3", sfaIdField: "custentity_oa_sfa_id", openAirExportField: "custentity_oa_export_to_openair",
+		industryField: "custentity_cfs_clientindustry", industryMaxLength: "25", qbExternalIdField: "custentity_cfs_qbexternalidcust",
+		openAirIdField: "custentity_cfs_oaid", phoneField: "custentity_cust_phone"
+	}
+}
+var cfg = { accountIndustryField: "Client_Industry__c", accountTermsField: "NEO_Terms__c", accountOpenAirIdField: "OA_Id__c", accountQbIdField: "QB_Id__c" }
+var acc = CustomerModel::toCanonical({
+	Id: "001000000000001AAA", Name: "Synthetic Client", BillingStreet: "1 Test St
+Suite 100
+Floor 2", BillingCity: "Testville", BillingPostalCode: "12345", Phone: "555-0100",
+	Client_Industry__c: "Software Products & Services", NEO_Terms__c: "Net 45", OA_Id__c: "5389", QB_Id__c: "80001CDF-1291064852"
+}, cfg)
+var full = acc ++ { externalId: acc.accountId, subsidiary: "2", currency: "USD" }
+var noTerms = (full - "terms") ++ { terms: null }
+var unknownTerms = (full - "terms") ++ { terms: "Net 99" }
+---
+{
+	fields: CustomerModel::fields(cfg),
+	acc: acc,
+	body: CustomerModel::toNetSuite(full, props),
+	noTerms: CustomerModel::toNetSuite(noTerms, props),
+	unknownTerms: CustomerModel::toNetSuite(unknownTerms, props),
+	bareProps: CustomerModel::toNetSuite(full, { currency: { USD: "1" }, customer: { sfaIdField: "custentity_oa_sfa_id" } })
+}]]></ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.fields contains 'NEO_Terms__c']" is="#[MunitTools::equalTo(true)]" doc:name="terms field is read" />
+			<munit-tools:assert-that expression="#[payload.fields contains 'Client_Industry__c']" is="#[MunitTools::equalTo(true)]" doc:name="industry field is read" />
+			<munit-tools:assert-that expression="#[payload.body.addressBook.items[0].addressBookAddress.addr1]" is="#[MunitTools::equalTo(&quot;1 Test St&quot;)]" doc:name="address 1 is the first street line" />
+			<munit-tools:assert-that expression="#[payload.body.addressBook.items[0].addressBookAddress.addr2]" is="#[MunitTools::equalTo(&quot;Suite 100 Floor 2&quot;)]" doc:name="address 2 is the other lines" />
+			<munit-tools:assert-that expression="#[payload.body.terms.id]" is="#[MunitTools::equalTo(&quot;7&quot;)]" doc:name="Net 45 to term 7" />
+			<munit-tools:assert-that expression="#[payload.noTerms.terms.id]" is="#[MunitTools::equalTo(&quot;2&quot;)]" doc:name="no Account terms uses the default" />
+			<munit-tools:assert-that expression="#[payload.unknownTerms.terms.id]" is="#[MunitTools::equalTo(&quot;2&quot;)]" doc:name="unknown terms uses the default" />
+			<munit-tools:assert-that expression="#[payload.body.custentity_cfs_clientindustry]" is="#[MunitTools::equalTo(&quot;Software Products &amp; Servi&quot;)]" doc:name="industry cut to 25" />
+			<munit-tools:assert-that expression="#[payload.body.custentity_cfs_qbexternalidcust]" is="#[MunitTools::equalTo(&quot;80001CDF-1291064852&quot;)]" doc:name="QuickBooks id" />
+			<munit-tools:assert-that expression="#[payload.body.custentity_cfs_oaid]" is="#[MunitTools::equalTo(&quot;5389&quot;)]" doc:name="OpenAir id" />
+			<munit-tools:assert-that expression="#[payload.body.custentity_cust_phone]" is="#[MunitTools::equalTo(&quot;555-0100&quot;)]" doc:name="custom phone" />
+			<munit-tools:assert-that expression="#[payload.body.custentity_oa_export_to_openair]" is="#[MunitTools::equalTo(false)]" doc:name="OpenAir export off" />
+			<munit-tools:assert-that expression="#[payload.bareProps.custentity_cfs_clientindustry]" is="#[MunitTools::nullValue()]" doc:name="blank field names send nothing" />
+			<munit-tools:assert-that expression="#[payload.bareProps.terms]" is="#[MunitTools::nullValue()]" doc:name="no term when nothing is set" />
+		</munit:validation>
+	</munit:test>
+
 	<!-- The job key check in sys-netsuite-find-job-once-subflow: "not a and b" means "not (a and b)" in DataWeave, which rejected every project that had a legacy id. -->
 	<munit:test name="NSJOB-01-job-key-validation" doc:name="NSJOB-01 job key validation">
 		<munit:execution>

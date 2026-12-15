@@ -51,7 +51,7 @@ fun toLine(l, d, props) = {
 	taxCode: idRef(l.taxCode default props.taxCode)
 }
 ++ opt(props.lineAvalaraItem, l.avalaraItemName default l.productName)
-++ opt(props.lineAvalaraUdf1, d.excludeFromTax)               // line-level Avalara UDF1
+++ opt(props.lineAvalaraUdf1, l.avalaraCustomMapping default d.excludeFromTax)   // line-level Avalara UDF1: the line's Avalara Custom Mapping, else the project's exclude-from-tax flag
 ++ opt(props.linePurchaseOrder, l.purchaseOrder default (if (props.poFallbackToHeader == true) d.purchaseOrderNumber else null))
 ++ opt(props.lineProject, l.projectNetsuiteId)
 ++ opt(props.lineOpportunityProduct, l.opportunityProductId)
