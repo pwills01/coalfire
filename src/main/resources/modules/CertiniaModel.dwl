@@ -78,6 +78,18 @@ fun dimensionPaths(kind, props) =
 	if (((props.lineDimensionPracticeRel default "") == "") or ((props.practiceClassField default "") == "")) []
 	else dimensionBases(kind) map ((b) -> b ++ props.lineDimensionPracticeRel ++ "." ++ props.practiceClassField)
 
+// The line's Avalara Custom Mapping (picklist, for example "Washington Tax Exclusion"), sent to the NetSuite line column
+// custcol_ava_udf1. Only the invoice line has the field; a credit note line reads the invoice line it credits.
+// Blank certinia.field.lineAvalaraCustomMapping = not read, so the project's exclude-from-tax flag is the only value sent.
+fun avalaraPaths(kind, props) = if ((props.lineAvalaraMappingField default "") == "") []
+	else [(if (isInvoice(kind)) "" else "ffpsai__SalesInvoiceLineItem__r.") ++ props.lineAvalaraMappingField]
+fun avalaraMappingOf(l, kind, props) = do {
+	var f = props.lineAvalaraMappingField default ""
+	var src = if (isInvoice(kind)) l else l.ffpsai__SalesInvoiceLineItem__r
+	---
+	if (f == "") null else str(src[f])
+}
+
 fun lineFields(kind, props) = nonBlank(
 	["Id", "c2g__ExternalId__c", "c2g__LineNumber__c", "c2g__LineDescription__c", "c2g__Product__c",
 	 "c2g__ProductReference__c", "c2g__ProductCode__c", "c2g__Quantity__c", "c2g__UnitPrice__c",
@@ -88,6 +100,7 @@ fun lineFields(kind, props) = nonBlank(
 	++ flatten(projectBases(kind) map billingPaths($))
 	++ dimensionPaths(kind, props)
 	++ addressPaths(kind, props)
+	++ avalaraPaths(kind, props)
 	++ [props.lineTaxAmount]
 )
 
@@ -214,7 +227,7 @@ fun shipToEmpty(a) = a != null and a.line1 == null and a.city == null and a.stat
  * ship-to address can be read through that link. These two functions find the credited line another way: a second query reads the
  * lines of the credited invoice (creditedLinesSoql) and creditedLineOf matches a credit line to one of them by product and
  * amount (the line number breaks a tie). No unique match = no link (the line then gets the SHIP_TO_MISSING warning).
- * Returns null when no query is needed (invoices, address reading off, or every credit line is already linked).
+ * Returns null when no query is needed (invoices, address and Avalara mapping reading off, or every credit line is already linked).
  */
 fun unlinkedInvoiceIds(docs, rel) = ((docs default []) filter ((r) -> str(r.c2g__Invoice__c) != null)
 	filter ((r) -> not isEmpty(childRecords(r, rel) filter ((l) -> l.ffpsai__SalesInvoiceLineItem__c == null))))
@@ -222,11 +235,13 @@ fun unlinkedInvoiceIds(docs, rel) = ((docs default []) filter ((r) -> str(r.c2g_
 
 fun creditedLinesSoql(kind, docs, props) = do {
 	var p = props.lineAddressPrefix default ""
+	var av = props.lineAvalaraMappingField default ""
 	var ids = unlinkedInvoiceIds(docs, lineRel(kind, props)) filter (validId($)) distinctBy ((i) -> i)
+	var cols = nonBlank((if (p == "") [] else (addressParts() map (p ++ $))) ++ [av])   // ship-to parts and the Avalara Custom Mapping, each only when its property is set
 	---
-	if (isInvoice(kind) or p == "" or isEmpty(ids)) null
+	if (isInvoice(kind) or isEmpty(cols) or isEmpty(ids)) null
 	else "SELECT Id, c2g__Invoice__c, c2g__LineNumber__c, c2g__Product__c, c2g__NetValue__c, "
-		++ (addressParts() map (p ++ $) joinBy ", ")
+		++ (cols joinBy ", ")
 		++ " FROM c2g__codaInvoiceLineItem__c WHERE c2g__Invoice__c IN (" ++ (ids map ("'" ++ $ ++ "'") joinBy ",") ++ ")"
 }
 
@@ -285,6 +300,7 @@ fun toLine(l, props, kind) = do {
 	purchaseOrder: if ((props.projectPoField default "") == "") null else str(proj[props.projectPoField]),
 	// the line's own opportunity product (invoice lines only), else the one held on its project
 	opportunityProductId: str(l.c2g__OpportunityProduct__c) default ms.oppProduct default (if ((props.projectOppProductField default "") == "") null else str(proj[props.projectOppProductField])),
+	avalaraCustomMapping: avalaraMappingOf(l, kind, props),
 	shipToAddress: shipTo(l, kind, props)
 	}
 }

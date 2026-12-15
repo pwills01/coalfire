@@ -40,6 +40,7 @@ var d = vars.doc
 		opportunityProductId: $.opportunityProductId,
 		billingEventItemNumber: $.billingEventItemNumber,
 		milestoneName: $.milestoneName,
+		avalaraCustomMapping: $.avalaraCustomMapping,
 		shipToAddress: $.shipToAddress
 	}
 }

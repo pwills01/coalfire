@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-project-sync
-  version: 1.2.0
+  version: 1.3.0
   description: |
     Process API. Creates the NetSuite project (job) for Certinia projects (`pse__Proj__c`) that have none, and writes the NetSuite
     internal id back to `pse__Proj__c.NetSuite_Project_ID__c`. SuiteProjects Pro did this overnight; revenue journals, hours, expenses and
@@ -22,8 +22,12 @@ info:
 
     **Customer.** The job `parent` is the NetSuite customer of the project's Account, found by `custentity_oa_sfa_id` in the subsidiary mapped
     from the project company (`mappings/project-company-subsidiary.json`), else in any subsidiary. When no customer carries the Account Id in
-    any subsidiary and `netsuite.customer.autoCreate` is on, the customer is created from the Salesforce Account first (name, billing address,
-    phone, optional email; subsidiary and currency from the project) and the result shows `customerAction: CREATED`; a dry run shows
+    any subsidiary and `netsuite.customer.autoCreate` is on, the customer is created from the Salesforce Account first (name, billing address
+    with the street's first line as address 1 and the other lines as address 2, phone, optional email; subsidiary and currency from the
+    project; payment terms from the Account's `NEO_Terms__c` (Net 15, 30, 45, 60) else the configured default; and the SPP customer fields
+    industry (`Client_Industry__c`, cut to the 25 characters the NetSuite field holds), QuickBooks external id, OpenAir customer id and the
+    custom phone, each sent only when its NetSuite field name is configured and the Account holds a value; `custentity_oa_export_to_openair`
+    is sent as false) and the result shows `customerAction: CREATED`; a dry run shows
     `WOULD_CREATE` and the customer body in `customerBody`, and creates nothing. With `autoCreate` off, or when the customer exists only in
     another subsidiary, the project is `REJECTED` with `MISSING_CUSTOMER_MAPPING`. Before a create, a customer with the same company name (case-insensitive, any subsidiary) stops it: `REJECTED` with `CUSTOMER_NAME_CONFLICT`.
 

@@ -57,10 +57,19 @@ certinia:
     accountEmail: ""
     accountState: "BillingStateCode"
     accountCountry: "BillingCountryCode"
+    # SPP customer fields (Account fields): industry -> NetSuite custentity_cfs_clientindustry, payment terms -> NetSuite terms.
+    # accountOpenAirId and accountQbExternalId have no Salesforce source field yet (staging 2026-12-15): set the field name when one exists.
+    accountIndustry: "Client_Industry__c"
+    accountTerms: "NEO_Terms__c"
+    accountOpenAirId: ""
+    accountQbExternalId: ""
     # Ship-to address on each export line (docs/ship-to-address-design.md): the invoice line's compound address, read as
     # <prefix>Street__s, City__s, StateCode__s, PostalCode__s, CountryCode__s. Credit note lines read the credited invoice line's.
     # Blank = not read, so no ship-to is sent or warned about.
     lineAddressPrefix: "Address__"
+    # Invoice line picklist Avalara_Custom_Mapping__c (Marketplace, Washington Tax Exclusion, Maryland Tax Exclusion), sent to the
+    # NetSuite line column custcol_ava_udf1. A credit note line reads the invoice line it credits. Blank = not read.
+    lineAvalaraCustomMapping: "Avalara_Custom_Mapping__c"
     # The real Avalara tax on each Certinia line: this is what the Certinia invoice total, tax total and the customer
     # document use. Both line objects have these (staging 2026-11-20). Blank = not written.
     lineTaxValue: "c2g__TaxValue1__c"
@@ -130,10 +139,18 @@ netsuite:
     defaultSubsidiary: ""                   # used only when the project company has no subsidiary mapping
     customForm: ""                          # blank = the NetSuite default (sandbox create form: 72 CFS Customer Form - Contract Renewals)
     category: ""                            # none on the existing customers seen
-    terms: ""                               # NO default in NetSuite, set per client: decide a value before go-live (see design doc section 10)
+    terms: ""                               # default term id when the Account has no (or an unknown) NEO_Terms__c; NO default in NetSuite, decide before go-live
+    termIds: "Net 15=1,Net 30=2,Net 45=7,Net 60=3"   # Account NEO_Terms__c label = NetSuite term id (sandbox 2026-12-15; confirm the ids in production)
     entityStatus: ""                        # blank = the NetSuite default (13 CUSTOMER-Closed Won)
     taxItem: "418"                          # AVATAX, as on the existing customers (not a create-form default); blank = not sent
-    openAirExportField: ""                  # the create form already defaults custentity_oa_export_to_openair to false; set the field name to send false explicitly
+    openAirExportField: "custentity_oa_export_to_openair"   # sent as false: OpenAir is retired, so a Mule-created customer must not be pushed to it (SPP sent true)
+    # Customer custentity fields SPP filled (blank = not sent). Values come from the Account fields certinia.field.account*.
+    field:
+      industry: "custentity_cfs_clientindustry"
+      industryMaxLength: "25"               # the NetSuite field holds 25 characters (existing values are cut at 25); blank = no cut
+      qbExternalId: "custentity_cfs_qbexternalidcust"
+      openAirId: "custentity_cfs_oaid"
+      phone: "custentity_cust_phone"
   # NetSuite project (job) created by prc-project-sync. Field names are job custentity ids (blank = not sent); status ids are
   # jobstatus ids: 1 Closed, 2 In Progress, 3 Not Awarded, 4 Pending, 5 Awarded.
   job:

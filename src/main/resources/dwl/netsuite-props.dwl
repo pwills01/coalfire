@@ -26,6 +26,12 @@ output application/java
 		entityStatus: Mule::p('netsuite.customer.entityStatus'),
 		taxItem: Mule::p('netsuite.customer.taxItem'),
 		openAirExportField: Mule::p('netsuite.customer.openAirExportField'),
+		termIds: Mule::p('netsuite.customer.termIds'),
+		industryField: Mule::p('netsuite.customer.field.industry'),
+		industryMaxLength: Mule::p('netsuite.customer.field.industryMaxLength'),
+		qbExternalIdField: Mule::p('netsuite.customer.field.qbExternalId'),
+		openAirIdField: Mule::p('netsuite.customer.field.openAirId'),
+		phoneField: Mule::p('netsuite.customer.field.phone'),
 		sfaIdField: Mule::p('netsuite.field.customerSalesforceId')
 	},
 	jobCustomForm: Mule::p('netsuite.job.customForm'),
