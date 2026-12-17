@@ -40,14 +40,18 @@ fun customerShare(line, alloc) = do {
 }
 fun round2(x) = round(x * 100) / 100
 
-fun customerAmounts(line) = do {
+// Splits any line total into one rounded amount per allocation, by the same share used for customerAmounts
+// (percent, or allocation amount / amountSpent); the last allocation takes the remainder so the parts always
+// add up to the total exactly. Used for both the customer-currency split and, below, the original-currency split.
+fun shareAmounts(line, total) = do {
 	var allocs = line.allocations default []
-	var total = (line.amountCustomer default 0) as Number
 	var n = sizeOf(allocs)
-	var rounded = allocs map ((a) -> round2(total * customerShare(line, a)))
+	var rounded = allocs map ((a) -> round2((total as Number) * customerShare(line, a)))
 	---
-	rounded map ((r, i) -> if (i == (n - 1)) round2(total - (if (i == 0) 0 else sum(rounded[0 to (i - 1)]))) else r)
+	rounded map ((r, i) -> if (i == (n - 1)) round2((total as Number) - (if (i == 0) 0 else sum(rounded[0 to (i - 1)]))) else r)
 }
+
+fun customerAmounts(line) = shareAmounts(line, line.amountCustomer default 0)
 
 fun hasCustomer(line) = (not isEmpty(line.currencyCustomer default "")) and (line.amountCustomer != null)
 
@@ -63,6 +67,24 @@ fun reimbursementAmount(line, alloc) = do {
 }
 // end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (customer currency and amount, Q-96, 2026-11-25)
 
+// start - CRTN-234/245 - Sudarshan -  original-currency per-allocation amount (Q-136, 2026-12-17)
+// Emburse never sends a per-allocation amount in the line's original currency - allocations[].amount is always in
+// the converted/customer currency (confirmed live against the Emburse QA API, report QA0056944183: no original-currency
+// field exists on the allocation object). So the "original receipt" Expense fields (pse__Amount__c + CurrencyIsoCode,
+// as incurred) cannot use alloc.amount directly without a currency mismatch - that was the SPLIT_INVALID bug (Q-136)
+// and, for the Expense record itself, a silent amount/currency mismatch once the line imports. The fix: split the
+// line's own original total (line.amountSpent, already in currencySpent) across allocations the same way
+// customerAmounts splits amountCustomer, using the same proportional share.
+fun originalAmounts(line) = shareAmounts(line, line.amountSpent default 0)
+
+fun originalAllocationAmount(line, alloc) = do {
+	var allocs = line.allocations default []
+	var idx = ((allocs map ((a) -> a.allocationId)) indexOf alloc.allocationId)
+	---
+	if (idx >= 0) originalAmounts(line)[idx] else round2(((line.amountSpent default 0) as Number) * customerShare(line, alloc))
+}
+// end - CRTN-234/245 - Sudarshan -  original-currency per-allocation amount (Q-136, 2026-12-17)
+
 // Certinia field pse__Exchange_Rate_Resource_Defined__c: converted / original, 6 decimals, only when the currencies differ and both amounts are non-zero. Otherwise null.
 fun exchangeRate(originalAmount, originalCurrency, convertedAmount, convertedCurrency) =
 	if (isEmpty(originalCurrency default "") or isEmpty(convertedCurrency default "") or (originalCurrency == convertedCurrency)) null
@@ -75,8 +97,13 @@ fun allocationAmount(alloc, cfg = {}) =
 	if (isReimbursement(cfg)) alloc.amountSpentApproved else alloc.amount
 
 // Total of the line that the allocation amounts must add up to
+// start - CRTN-234/245 - Sudarshan -  SPLIT_INVALID currency-mismatch fix (Q-136, 2026-12-17): allocations[].amount is always in
+// the converted/customer currency (confirmed live against the Emburse QA API, report QA0056944183 - no original-currency field
+// exists on the allocation object), so the non-reimbursement branch must compare against the line's converted amount too, not amountSpent.
 fun lineAmount(line, cfg = {}) =
-	if (isReimbursement(cfg)) (line.amountApproved default line.amountSpentConverted) else line.amountSpent
+	if (isReimbursement(cfg)) (line.amountApproved default line.amountSpentConverted)
+	else (line.amountSpentConverted default line.amountCustomer default line.amountSpent)
+// end - CRTN-234/245 - Sudarshan -  SPLIT_INVALID currency-mismatch fix (Q-136, 2026-12-17)
 
 // Currency written to Certinia for the line
 fun lineCurrency(line, cfg = {}) =

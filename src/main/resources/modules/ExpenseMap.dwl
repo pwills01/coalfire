@@ -69,6 +69,12 @@ fun candidate(line, alloc, ownerId, cfg, crosswalk, reportNumber = null, reportN
 	var reimbCurrency = ExpenseSplit::reimbursementCurrency(line)
 	var reimbAmount = ExpenseSplit::reimbursementAmount(line, alloc)
 	// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
+	// start - CRTN-234/245 - Sudarshan -  original-currency per-allocation amount (Q-136, 2026-12-17)
+	// allocationAmount(alloc, cfg) is in the converted currency in the non-reimbursement branch (Q-136), so it cannot be
+	// used as the "original receipt" amount next to currency = line.currencySpent. originalAllocationAmount splits the
+	// line's own original total across allocations instead; in REIMBURSEMENT mode nothing changes (amountSpentApproved).
+	var recordAmount = if (ExpenseSplit::isReimbursement(cfg)) ExpenseSplit::allocationAmount(alloc, cfg) else ExpenseSplit::originalAllocationAmount(line, alloc)
+	// end - CRTN-234/245 - Sudarshan -  original-currency per-allocation amount (Q-136, 2026-12-17)
 	var internal = ExpenseFilters::isInternal(alloc, cfg)
 	var uda = billableOf(line)
 	var billable = if (internal) false else uda
@@ -96,13 +102,13 @@ fun candidate(line, alloc, ownerId, cfg, crosswalk, reportNumber = null, reportN
 		descriptionTruncated: sizeOf(desc) > 255,
 		record: {
 			(cfg.lineExternalIdField default "Emburse_Line_ID__c"): key,
-			pse__Amount__c: ExpenseSplit::allocationAmount(alloc, cfg),
+			pse__Amount__c: recordAmount,
 			CurrencyIsoCode: currency,
 			pse__Expense_Date__c: expenseDate[0 to 9],
 			// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
 			(pse__Reimbursement_Currency__c: reimbCurrency) if ExpenseSplit::isBoth(cfg),
 			(pse__Reimbursement_Amount__c: reimbAmount) if ExpenseSplit::isBoth(cfg),
-			(pse__Exchange_Rate_Resource_Defined__c: ExpenseSplit::exchangeRate(ExpenseSplit::allocationAmount(alloc, cfg), currency, reimbAmount, reimbCurrency)) if ExpenseSplit::isBoth(cfg),
+			(pse__Exchange_Rate_Resource_Defined__c: ExpenseSplit::exchangeRate(recordAmount, currency, reimbAmount, reimbCurrency)) if ExpenseSplit::isBoth(cfg),
 			// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency, 2026-11-24)
 			pse__Description__c: clip(desc, 255),
 			pse__Type__c: certType,

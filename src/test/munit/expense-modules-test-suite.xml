@@ -87,6 +87,43 @@ var bad = { amountSpent: 100.00, allocations: [{ amount: 60.00 }, { amount: 30.0
 		</munit:validation>
 	</munit:test>
 
+	<!-- start - CRTN-234/245 - Sudarshan -  SPLIT_INVALID currency-mismatch fix (Q-136, 2026-12-17) -->
+	<!-- allocations[].amount is always in the converted/customer currency, never the line's original "amountSpent"
+	     currency (confirmed live against the Emburse QA API, report QA0056944183 - no original-currency field exists
+	     on the allocation object). Before the fix, a non-USD line (original amountSpent in EUR) compared against
+	     allocations in converted USD and was always rejected SPLIT_INVALID, even when the split was actually correct. -->
+	<munit:test name="DW-SPLIT-02-non-usd-line-compares-converted-amount" doc:name="DW-SPLIT-02 EUR line uses converted amount">
+		<munit:execution>
+			<ee:transform doc:name="Split EUR">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseSplit
+output application/java
+// as-incurred mode (no currencyMode, or ORIGINAL_AND_REIMBURSEMENT) is the default/live config: isReimbursement(cfg) == false
+var eurOk = { amountSpent: 2342.00, currencySpent: "EUR", amountSpentConverted: 2855.33, currencySpentConverted: "USD", allocations: [{ amount: 2855.33 }] }
+var eurBad = { amountSpent: 2342.00, currencySpent: "EUR", amountSpentConverted: 2855.33, currencySpentConverted: "USD", allocations: [{ amount: 1000.00 }] }
+var noConverted = { amountSpent: 100.00, currencySpent: "USD", allocations: [{ amount: 100.00 }] }
+---
+{
+	lineAmountUsesConverted: ExpenseSplit::lineAmount(eurOk),
+	eurMatchingSplitValid: ExpenseSplit::splitIsValid(eurOk),
+	eurMismatchedSplitInvalid: ExpenseSplit::splitIsValid(eurBad),
+	fallsBackWhenNoConvertedAmount: ExpenseSplit::splitIsValid(noConverted)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.lineAmountUsesConverted]" is="#[MunitTools::equalTo(2855.33)]" doc:name="lineAmount is the converted amount, not amountSpent" />
+			<munit-tools:assert-that expression="#[payload.eurMatchingSplitValid]" is="#[MunitTools::equalTo(true)]" doc:name="EUR line matching the converted total is valid" />
+			<munit-tools:assert-that expression="#[payload.eurMismatchedSplitInvalid]" is="#[MunitTools::equalTo(false)]" doc:name="EUR line genuinely mismatched in converted currency is still invalid" />
+			<munit-tools:assert-that expression="#[payload.fallsBackWhenNoConvertedAmount]" is="#[MunitTools::equalTo(true)]" doc:name="no amountSpentConverted/amountCustomer falls back to amountSpent" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  SPLIT_INVALID currency-mismatch fix (Q-136, 2026-12-17) -->
+
 	<!-- section FL -->
 	<munit:test name="FL-01-eligibility-reasons" doc:name="FL-01 eligibility reasons">
 		<munit:execution>
@@ -1005,6 +1042,63 @@ var ready = [{ lineKey: "L-9-P100_1", reportKey: "PR1", reportName: "Trip", reim
 		</munit:validation>
 	</munit:test>
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (original and reimbursement currency) -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  original-currency per-allocation amount (Q-136, 2026-12-17) -->
+	<!-- Before this fix, pse__Amount__c was ExpenseSplit::allocationAmount(alloc, cfg) - always the converted/customer
+	     currency - while CurrencyIsoCode stayed the original currency code. For a non-USD line the Expense record ended
+	     up with a converted number mislabeled as the original currency (found while verifying QA0056944183 in staging,
+	     after the DW-SPLIT-02 fix let the EUR lines through for the first time). pse__Amount__c must now be a genuine
+	     original-currency amount, split proportionally across allocations the same way the customer-currency split works. -->
+	<munit:test name="DW-MAP-11-non-usd-line-amount-is-genuinely-original-currency" doc:name="DW-MAP-11 EUR line: pse__Amount__c is original currency, not converted">
+		<munit:execution>
+			<ee:transform doc:name="Map EUR">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseMap
+import mergeWith from dw::core::Objects
+output application/java
+var cfg = {
+	importLineStatus: "Approved", currencies: ["GBP", "EUR", "USD"], holdFirmPaidPersonal: false,
+	allocationKeyField: "allocationId", lineExternalIdField: "Emburse_Line_ID__c", reportModel: "OPEN_ENDED",
+	currencyMode: "ORIGINAL_AND_REIMBURSEMENT"
+}
+// One allocation at 100%: amountSpent is EUR (original), amountSpentConverted/allocations[].amount are USD (converted) -
+// the same shape as the real QA0056944183 HTLLODGE line that exposed the bug.
+var line = {
+	lineItemId: "L-20", lineItemStatus: "Approved", expenseItemType: "HTLLODGE",
+	transactionDate: "2026-10-19 00:00:00:000", amountSpent: 2342.00, currencySpent: "EUR",
+	amountSpentConverted: 2855.33, currencySpentConverted: "USD",
+	description: "Hotel", businessPurpose: "Client onsite", parent: false, firmPaid: false, personal: false,
+	allocations: [{ allocationId: "P100_1", number: "P100", amount: 2855.33, amountSpentApproved: 2855.33, percent: 100 }],
+	udas: [{ udaName: "billables", entityValue: { code: "No", name: "No" } }]
+}
+var twoAllocs = line mergeWith {
+	lineItemId: "L-21",
+	allocations: [
+		{ allocationId: "P100_1", number: "P100", amount: 1713.20, amountSpentApproved: 1713.20, percent: 60 },
+		{ allocationId: "P200_1", number: "P200", amount: 1142.13, amountSpentApproved: 1142.13, percent: 40 }
+	]
+}
+---
+{
+	oneAlloc: ExpenseMap::process(line, "E1", cfg, { "HTLLODGE": "FAKE_LODGING" }).candidates[0].record,
+	split: ExpenseMap::process(twoAllocs, "E1", cfg, { "HTLLODGE": "FAKE_LODGING" }).candidates
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.oneAlloc.pse__Amount__c]" is="#[MunitTools::equalTo(2342.00)]" doc:name="amount is the original EUR amount, not the converted 2855.33" />
+			<munit-tools:assert-that expression="#[payload.oneAlloc.CurrencyIsoCode]" is="#[MunitTools::equalTo('EUR')]" doc:name="currency stays original" />
+			<munit-tools:assert-that expression="#[payload.oneAlloc.pse__Reimbursement_Amount__c]" is="#[MunitTools::equalTo(2855.33)]" doc:name="reimbursement amount is still the converted amount" />
+			<munit-tools:assert-that expression="#[payload.oneAlloc.pse__Exchange_Rate_Resource_Defined__c]" is="#[MunitTools::equalTo(1.219184)]" doc:name="rate = converted / genuine original, not 1.0" />
+			<munit-tools:assert-that expression="#[payload.split[0].record.pse__Amount__c]" is="#[MunitTools::equalTo(1405.20)]" doc:name="60% allocation gets 60% of the original EUR total" />
+			<munit-tools:assert-that expression="#[payload.split[1].record.pse__Amount__c]" is="#[MunitTools::equalTo(936.80)]" doc:name="40% allocation gets the remainder, so the two parts add up to amountSpent exactly" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  original-currency per-allocation amount (Q-136, 2026-12-17) -->
 
 	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (ExpenseAdjust tests, 2026-11-25) -->
 	<munit:test name="DW-ADJ-01-changed-amount-gets-offset-and-new-line" doc:name="DW-ADJ-01 100 corrected to 10: -100 and 10, existing line kept, unchanged line skipped, new line written">
