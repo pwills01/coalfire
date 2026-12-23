@@ -266,6 +266,7 @@ fx:
       dryRun: "true"                  # the scheduled run only reads and reports until this is "false"
     initialLookbackDays: "7"          # first run (no watermark): rates effective in the last N days
     maxRows: "1000"                   # NetSuite page size (max 1000); a larger backlog is taken over the next runs
+    companies: "Coalfire Systems, Inc.|Coalfire Controls, LLC"   # "|"-separated company names to sync (names contain commas); blank = every company with accounting currencies
   netsuite:
     # NetSuite currency internal id = ISO code. Only these currencies are synced. USD=1, GBP=2, EUR=4 confirmed in the sandbox.
     currencies: "1=USD,2=GBP,4=EUR"
@@ -289,6 +290,11 @@ fx:
         company: "c2g__OwnerCompany__c"
         home: "c2g__Home__c"
       companyRelationship: "c2g__OwnerCompany__r"
+    companySwitch:
+      # Certinia only accepts a rate for the user's current company, so the sync writes one company at a time and makes it current
+      # first through the Apex REST endpoint FxCurrentCompanyService (sf/coalfire). "false" = one upsert for all rows (current company only).
+      enabled: "true"
+      path: "/services/apexrest/fx/v1/current-company"
 ps:
   sync:
     cron: "0 0 * * * ?"               # Quartz cron (seconds first): every hour on the hour in timeZone

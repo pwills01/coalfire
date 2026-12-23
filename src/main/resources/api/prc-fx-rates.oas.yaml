@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: prc-fx-rates
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Process API. Copies currency exchange rates from NetSuite (SuiteQL table `currencyrate`, loaded by Xignite) into
     Certinia `c2g__codaExchangeRate__c`, so Certinia invoices in GBP and EUR use the same rates as NetSuite.
@@ -16,6 +16,21 @@ info:
     the NetSuite row with base currency = the company's home currency and transaction currency = that currency. Only
     currencies in `fx.netsuite.currencies` (USD, GBP, EUR) are synced. A company with no Accounting Currency for an
     allowed currency (today: EUR everywhere) gets nothing written; the response lists it in `missingAccountingCurrencies`.
+    Only the companies named in `fx.sync.companies` ("|"-separated; today Coalfire Systems, Inc. and Coalfire Controls, LLC) are
+    synced; a company that is not listed (Coalfire Systems Limited, which is only used for intercompany) is neither read nor written.
+    A blank value syncs every company that has Accounting Currencies.
+
+    **One company at a time.** Certinia stamps a rate with the integration user's current company and rejects a rate whose
+    Accounting Currency belongs to another company (`This accounting currency does not belong to the current company`); a user
+    that is current in several companies cannot write at all (multi-company mode). With `fx.certinia.companySwitch.enabled`
+    (true) a real run therefore writes each company separately: it makes the company current through the Apex REST endpoint
+    `FxCurrentCompanyService` (`POST /services/apexrest/fx/v1/current-company`, Salesforce project `sf/coalfire`), upserts that
+    company's rows, then moves to the next company, and at the end puts back the companies that were current before the run.
+    The switch is a separate call from the upsert because it changes queue membership and Salesforce does not allow that and an
+    insert in one transaction. Runs must not overlap: the current company belongs to the integration user, not to a request.
+    A company whose switch or write fails as a whole has all its rows counted as failed (`written.errors[].code`
+    `COMPANY_WRITE_FAILED`, the message names the company); the other companies are still written. With the setting false all rows go in
+    one upsert under whatever company is current.
 
     **Direction and rounding.** NetSuite stores home units per 1 foreign unit; Certinia stores foreign units per 1
     home unit. The rate is inverted (`fx.rate.invert`) and rounded to `fx.rate.scale` (6 decimal places).
@@ -29,7 +44,7 @@ info:
     update). Rows already equal are not written. If NetSuite holds two rows for the same pair and date, the one with the
     highest id wins.
 
-    **Partial failure.** Rows are upserted in batches of 200. A failed row is listed in `written.errors`; other rows are
+    **Partial failure.** Rows are upserted per company in batches of 200. A failed row is listed in `written.errors`; other rows are
     still written. The watermark moves only when a real run had no failed row, so a failed row is retried next run.
 
     **Dry run.** `dryRun` defaults to true. A dry run reads NetSuite and Certinia, returns what it would create or
@@ -174,7 +189,7 @@ components:
                 type: object
                 properties:
                   externalId: { type: string }
-                  code: { type: string }
+                  code: { type: string, description: 'Salesforce status code of the row, or COMPANY_WRITE_FAILED when the whole company could not be made current or written.' }
                   message: { type: string }
         watermark:
           type: object
