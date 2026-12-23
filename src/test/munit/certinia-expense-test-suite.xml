@@ -6,11 +6,13 @@
 	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
 	xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
 	xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
 	xsi:schemaLocation="
 		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
 		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
 		http://www.mulesoft.org/schema/mule/munit http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
-		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd">
+		http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
 
 	<!-- =====================================================================
 	     Tests for the Certinia side of the Emburse import. Synthetic data, Salesforce calls mocked.
@@ -246,6 +248,12 @@ var items = [
 	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, 2026-12-23) -->
 	<munit:test name="SC-07-expense-crosswalk-subflow-builds-and-caches" doc:name="SC-07 expense type crosswalk sub-flow: shape and caching">
 		<munit:behavior>
+			<try doc:name="Clear any cache left by another test in this run">
+				<os:remove key="expenseTypeCrosswalk" objectStore="Emburse_Mapping_Cache_Store" doc:name="Remove cached crosswalk" />
+				<error-handler>
+					<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Nothing cached yet" />
+				</error-handler>
+			</try>
 			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Expense_Type_Crosswalk__mdt query">
 				<munit-tools:then-return>
 					<munit-tools:payload value="#[[{ Emburse_Expense_Type__c: 'Hotel', Certinia_Expense_Type__c: 'Lodging (Room and Tax)' }, { Emburse_Expense_Type__c: 'Lunch', Certinia_Expense_Type__c: 'Business Meals' }]]" />
@@ -265,6 +273,12 @@ var items = [
 
 	<munit:test name="SC-08-legacy-person-map-subflow-builds-and-caches" doc:name="SC-08 legacy person map sub-flow: three views and caching">
 		<munit:behavior>
+			<try doc:name="Clear any cache left by another test in this run">
+				<os:remove key="legacyPersonMap" objectStore="Emburse_Mapping_Cache_Store" doc:name="Remove cached legacy map" />
+				<error-handler>
+					<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Nothing cached yet" />
+				</error-handler>
+			</try>
 			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Emburse_Legacy_Person_Map__mdt query">
 				<munit-tools:then-return>
 					<munit-tools:payload value="#[[{ Legacy_Person_Unique_Id__c: 'LEGACY-001', Employee_ID__c: '001669', Email__c: 'test.person@example.invalid' }, { Legacy_Person_Unique_Id__c: 'LEGACY-002', Employee_ID__c: null, Email__c: 'Noid.Person@example.invalid' }]]" />
@@ -283,6 +297,30 @@ var items = [
 			<munit-tools:verify-call processor="salesforce:query" times="1" doc:name="queried once, second call served from cache" />
 		</munit:validation>
 	</munit:test>
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (legacy map with zero rows, 2026-12-23) -->
+	<munit:test name="SC-08b-legacy-person-map-subflow-handles-zero-rows" doc:name="SC-08b legacy person map sub-flow: no CMDT records loaded yet">
+		<munit:behavior>
+			<try doc:name="Clear any cache left by another test in this run">
+				<os:remove key="legacyPersonMap" objectStore="Emburse_Mapping_Cache_Store" doc:name="Remove cached legacy map" />
+				<error-handler>
+					<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Nothing cached yet" />
+				</error-handler>
+			</try>
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock an empty Emburse_Legacy_Person_Map__mdt (today's real state: no data loaded yet)">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[]]" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-get-legacy-person-map-subflow" doc:name="Call with zero CMDT rows" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.legacyPersonMap]" is="#[MunitTools::equalTo({ byLegacyId: {}, byEmployeeId: {}, byEmail: {} })]" doc:name="all three views are empty objects, not null or an error" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (legacy map with zero rows, 2026-12-23) -->
 	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, 2026-12-23) -->
 </mule>
 <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->
