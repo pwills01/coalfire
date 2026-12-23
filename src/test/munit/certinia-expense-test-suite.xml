@@ -242,5 +242,47 @@ var items = [
 			<flow-ref name="sys-certinia-upsert-records-subflow" doc:name="Call upsert sub-flow" />
 		</munit:execution>
 	</munit:test>
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, 2026-12-23) -->
+	<munit:test name="SC-07-expense-crosswalk-subflow-builds-and-caches" doc:name="SC-07 expense type crosswalk sub-flow: shape and caching">
+		<munit:behavior>
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Expense_Type_Crosswalk__mdt query">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ Emburse_Expense_Type__c: 'Hotel', Certinia_Expense_Type__c: 'Lodging (Room and Tax)' }, { Emburse_Expense_Type__c: 'Lunch', Certinia_Expense_Type__c: 'Business Meals' }]]" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-get-expense-crosswalk-subflow" doc:name="First call (cache miss)" />
+			<flow-ref name="sys-certinia-get-expense-crosswalk-subflow" doc:name="Second call (cache hit)" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.crosswalk.Hotel]" is="#[MunitTools::equalTo('Lodging (Room and Tax)')]" doc:name="Emburse type maps to Certinia type" />
+			<munit-tools:assert-that expression="#[vars.crosswalk.Lunch]" is="#[MunitTools::equalTo('Business Meals')]" doc:name="second row" />
+			<munit-tools:verify-call processor="salesforce:query" times="1" doc:name="queried once, second call served from cache" />
+		</munit:validation>
+	</munit:test>
+
+	<munit:test name="SC-08-legacy-person-map-subflow-builds-and-caches" doc:name="SC-08 legacy person map sub-flow: three views and caching">
+		<munit:behavior>
+			<munit-tools:mock-when processor="salesforce:query" doc:name="Mock Emburse_Legacy_Person_Map__mdt query">
+				<munit-tools:then-return>
+					<munit-tools:payload value="#[[{ Legacy_Person_Unique_Id__c: 'LEGACY-001', Employee_ID__c: '001669', Email__c: 'test.person@example.invalid' }, { Legacy_Person_Unique_Id__c: 'LEGACY-002', Employee_ID__c: null, Email__c: 'Noid.Person@example.invalid' }]]" />
+				</munit-tools:then-return>
+			</munit-tools:mock-when>
+		</munit:behavior>
+		<munit:execution>
+			<flow-ref name="sys-certinia-get-legacy-person-map-subflow" doc:name="First call (cache miss)" />
+			<flow-ref name="sys-certinia-get-legacy-person-map-subflow" doc:name="Second call (cache hit)" />
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[vars.legacyPersonMap.byLegacyId.&quot;LEGACY-001&quot;]" is="#[MunitTools::equalTo('001669')]" doc:name="legacy id to Employee_ID__c (expense import)" />
+			<munit-tools:assert-that expression="#[vars.legacyPersonMap.byEmployeeId.&quot;001669&quot;]" is="#[MunitTools::equalTo('LEGACY-001')]" doc:name="Employee_ID__c to legacy id (person sync)" />
+			<munit-tools:assert-that expression="#[vars.legacyPersonMap.byEmail.&quot;noid.person@example.invalid&quot;]" is="#[MunitTools::equalTo('LEGACY-002')]" doc:name="e-mail fallback, lower-cased" />
+			<munit-tools:assert-that expression="#[vars.legacyPersonMap.byEmployeeId.&quot;LEGACY-002&quot;]" is="#[MunitTools::nullValue()]" doc:name="row with no Employee_ID__c is not in byEmployeeId" />
+			<munit-tools:verify-call processor="salesforce:query" times="1" doc:name="queried once, second call served from cache" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, 2026-12-23) -->
 </mule>
 <!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration -->

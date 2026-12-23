@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Employee_ID__c</fullName>
+    <label>Employee ID</label>
+    <description>Join key: matches Contact.Employee_ID__c for this resource. Blank only if the resource is matched by e-mail instead.</description>
+    <fieldManageability>DeveloperControlled</fieldManageability>
+    <required>false</required>
+    <type>Text</type>
+    <length>40</length>
+    <unique>false</unique>
+</CustomField>

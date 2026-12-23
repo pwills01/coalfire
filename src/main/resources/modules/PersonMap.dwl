@@ -59,13 +59,28 @@ fun isActive(rec, cfg) = do {
 	(a != false) and (i != true)
 }
 
+// start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (legacy person map, FQ-80, 2026-12-23)
+// legacyMap (default {}) is vars.legacyPersonMap built by sys-certinia-get-legacy-person-map-subflow from Emburse_Legacy_Person_Map__mdt.
+// Emburse ignores a PATCH of personUniqueId, so an existing Emburse person can never be re-keyed through the API: a resource whose Emburse
+// identity differs from its current Employee_ID__c must be addressed by that legacy identity, found first by Employee_ID__c, then by e-mail.
+// A resource not in the map sends its current Employee_ID__c as before (a genuinely new person, or one already keyed correctly).
+fun personUniqueIdFor(rec, cfg, legacyMap) = do {
+	var id = str(get(rec, cfg.personIdField))
+	var email = str(get(rec, cfg.emailField))
+	var byEmployeeId = ((legacyMap default {}).byEmployeeId default {})[(id default "") as String]
+	var byEmail = if (email == null) null else ((legacyMap default {}).byEmail default {})[lower(email)]
+	---
+	byEmployeeId default (byEmail default id)
+}
+// end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (legacy person map, FQ-80, 2026-12-23)
+
 // The body of POST /v4/persons/batch (one element). Empty values are left out (an empty array or value can give a 400). Fixed key order, so the hash is stable.
-fun toPerson(rec, cfg) = do {
+fun toPerson(rec, cfg, legacyMap = {}) = do {
 	var email = str(get(rec, cfg.emailField))
 	var currency = str(get(rec, cfg.currencyField))
 	var title = str(get(rec, cfg.titleField))
 	var obj = {
-		personUniqueId: str(get(rec, cfg.personIdField)),
+		personUniqueId: personUniqueIdFor(rec, cfg, legacyMap),
 		firstName: str(get(rec, cfg.firstNameField)),
 		lastName: str(get(rec, cfg.lastNameField)),
 		username: email,
@@ -99,10 +114,10 @@ fun item(id, outcome, reason, action, body, hash, status) = {
 
 // prior = { hash, status } of the last successful send, or null.
 // action UPSERT = POST /v4/persons/batch, PATCH = PATCH /v4/persons/{id} with status Deleted, null = nothing to send.
-fun decideOne(id, contacts, cfg, prior) = do {
+fun decideOne(id, contacts, cfg, prior, legacyMap = {}) = do {
 	var rec = (contacts filter ((c) -> str(get(c, cfg.personIdField)) == id))[0]
 	var active = if (rec == null) true else isActive(rec, cfg)
-	var person = if (rec == null) {} else toPerson(rec, cfg)
+	var person = if (rec == null) {} else toPerson(rec, cfg, legacyMap)
 	var missing = requiredMissing(person)
 	var deleteBody = { status: cfg.statusInactive }
 	var deleteHash = AllocationMap::hashOf(deleteBody)
@@ -121,7 +136,7 @@ fun decideOne(id, contacts, cfg, prior) = do {
 }
 
 // state = object keyed "person:<id>" -> { hash, status }
-fun decideAll(ids, contacts, cfg, state) = (ids distinctBy $) map ((id) -> decideOne(id, contacts, cfg, state[("person:" ++ id)]))
+fun decideAll(ids, contacts, cfg, state, legacyMap = {}) = (ids distinctBy $) map ((id) -> decideOne(id, contacts, cfg, state[("person:" ++ id)], legacyMap))
 
 // results = per person { personUniqueId, result: SUCCESS|FAIL, errorMessage } (batch answer, and one per PATCH)
 fun finalize(decisions, results, dryRun: Boolean, writeActive: Boolean) =

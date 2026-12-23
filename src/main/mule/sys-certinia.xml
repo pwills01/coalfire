@@ -5,10 +5,12 @@
 	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
 	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
 	xmlns:salesforce="http://www.mulesoft.org/schema/mule/salesforce"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
 	xsi:schemaLocation="
 		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
 		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
-		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd">
+		http://www.mulesoft.org/schema/mule/salesforce http://www.mulesoft.org/schema/mule/salesforce/current/mule-salesforce.xsd
+		http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
 
 	<!-- =====================================================================
 	     sys-certinia-api  (contract: src/main/resources/api/sys-certinia-api.oas.yaml)
@@ -466,4 +468,85 @@ payload as Array]]>
 		<logger level="INFO" message="#[(vars.correlationId default '') ++ ' certinia feed query records=' ++ (sizeOf(payload) as String)]" category="com.coalfire.certinia" doc:name="Log feed query" />
 	</sub-flow>
 	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed -->
+
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, shared with CRTN-265/246, 2026-12-23) -->
+	<!-- Active Expense_Type_Crosswalk__mdt rows as vars.crosswalk ("<Emburse expense type>" -> "<Certinia expense type>"), cached 15 minutes
+	     like the other CMDT-backed mappings (NetSuite_Item_Override_Store / GL_Account_Mapping__mdt). Replaces the build-time
+	     mappings/expense-type-crosswalk.json file (CRTN-234/245 2026-12-23: moved to Salesforce so Finance can maintain it without a redeploy). -->
+	<sub-flow name="sys-certinia-get-expense-crosswalk-subflow" doc:name="sys-certinia-get-expense-crosswalk-subflow">
+		<try doc:name="Cached crosswalk?">
+			<os:retrieve key="expenseTypeCrosswalk" objectStore="Emburse_Mapping_Cache_Store" target="crosswalkJson" doc:name="Cached crosswalk" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Not cached">
+					<set-variable variableName="crosswalkJson" value="#[null]" doc:name="Not cached" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Load crosswalk?">
+			<when expression="#[isEmpty(vars.crosswalkJson)]">
+				<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query Expense_Type_Crosswalk__mdt">
+					<salesforce:salesforce-query><![CDATA[SELECT Emburse_Expense_Type__c, Certinia_Expense_Type__c FROM Expense_Type_Crosswalk__mdt WHERE Active__c = true AND Emburse_Expense_Type__c != null AND Certinia_Expense_Type__c != null]]></salesforce:salesforce-query>
+				</salesforce:query>
+				<ee:transform doc:name="Build crosswalk table">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="crosswalkJson"><![CDATA[%dw 2.0
+output application/java
+var rows = payload default []
+---
+write({ (rows map ((r) -> { (trim(r.Emburse_Expense_Type__c as String)): trim(r.Certinia_Expense_Type__c as String) })) }, "application/json") as String]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<os:store key="expenseTypeCrosswalk" objectStore="Emburse_Mapping_Cache_Store" doc:name="Cache crosswalk">
+					<os:value>#[vars.crosswalkJson]</os:value>
+				</os:store>
+			</when>
+		</choice>
+		<set-variable variableName="crosswalk" value="#[read(vars.crosswalkJson, 'application/json')]" doc:name="crosswalk" />
+	</sub-flow>
+
+	<!-- Active Emburse_Legacy_Person_Map__mdt rows as vars.legacyPersonMap, cached 15 minutes. Three views of the same rows (FQ-80):
+	       byLegacyId   <Legacy_Person_Unique_Id__c> -> <Employee_ID__c>  (expense import: find the right Resource when the Emburse report's
+	                     owner id is a legacy personUniqueId that does not match any Contact.Employee_ID__c directly)
+	       byEmployeeId <Employee_ID__c> -> <Legacy_Person_Unique_Id__c>  (person sync: PATCH the person Emburse already has instead of a new id)
+	       byEmail      lower-cased <Email__c> -> <Legacy_Person_Unique_Id__c>  (person sync fallback when Employee_ID__c does not resolve)
+	     A resourceKey/Employee_ID__c/email not in the map is used as-is (new person, nothing legacy to resolve). -->
+	<sub-flow name="sys-certinia-get-legacy-person-map-subflow" doc:name="sys-certinia-get-legacy-person-map-subflow">
+		<try doc:name="Cached legacy map?">
+			<os:retrieve key="legacyPersonMap" objectStore="Emburse_Mapping_Cache_Store" target="legacyPersonMapJson" doc:name="Cached legacy map" />
+			<error-handler>
+				<on-error-continue type="OS:KEY_NOT_FOUND" logException="false" doc:name="Not cached">
+					<set-variable variableName="legacyPersonMapJson" value="#[null]" doc:name="Not cached" />
+				</on-error-continue>
+			</error-handler>
+		</try>
+		<choice doc:name="Load legacy map?">
+			<when expression="#[isEmpty(vars.legacyPersonMapJson)]">
+				<salesforce:query config-ref="Certinia_Salesforce_Config" doc:name="Query Emburse_Legacy_Person_Map__mdt">
+					<salesforce:salesforce-query><![CDATA[SELECT Legacy_Person_Unique_Id__c, Employee_ID__c, Email__c FROM Emburse_Legacy_Person_Map__mdt WHERE Active__c = true AND Legacy_Person_Unique_Id__c != null]]></salesforce:salesforce-query>
+				</salesforce:query>
+				<ee:transform doc:name="Build legacy person map">
+					<ee:message />
+					<ee:variables>
+						<ee:set-variable variableName="legacyPersonMapJson"><![CDATA[%dw 2.0
+output application/java
+var rows = payload default []
+var withEmployeeId = rows filter (not isEmpty(trim(($.Employee_ID__c default "") as String)))
+var withEmail = rows filter (not isEmpty(trim(($.Email__c default "") as String)))
+---
+write({
+	byLegacyId: { (withEmployeeId map ((r) -> { (trim(r.Legacy_Person_Unique_Id__c as String)): trim(r.Employee_ID__c as String) })) },
+	byEmployeeId: { (withEmployeeId map ((r) -> { (trim(r.Employee_ID__c as String)): trim(r.Legacy_Person_Unique_Id__c as String) })) },
+	byEmail: { (withEmail map ((r) -> { (lower(trim(r.Email__c as String))): trim(r.Legacy_Person_Unique_Id__c as String) })) }
+}, "application/json") as String]]></ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+				<os:store key="legacyPersonMap" objectStore="Emburse_Mapping_Cache_Store" doc:name="Cache legacy map">
+					<os:value>#[vars.legacyPersonMapJson]</os:value>
+				</os:store>
+			</when>
+		</choice>
+		<set-variable variableName="legacyPersonMap" value="#[read(vars.legacyPersonMapJson, 'application/json')]" doc:name="legacyPersonMap" />
+	</sub-flow>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, shared with CRTN-265/246, 2026-12-23) -->
 </mule>

@@ -103,6 +103,13 @@
 	<os:object-store name="Document_Lock_Store" doc:name="Object store - in-flight document locks"
 		persistent="false" entryTtl="${prc.documentLockMinutes}" entryTtlUnit="MINUTES" />
 
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, 2026-12-23) -->
+	<!-- Expense_Type_Crosswalk__mdt and Emburse_Legacy_Person_Map__mdt rows, keyed "expenseTypeCrosswalk" / "legacyPersonMap"; short TTL so
+	     edits to either CMDT go live without a Mule redeploy (sys-certinia-get-expense-crosswalk-subflow, sys-certinia-get-legacy-person-map-subflow). -->
+	<os:object-store name="Emburse_Mapping_Cache_Store" doc:name="Object store - Emburse mapping CMDTs"
+		persistent="false" entryTtl="15" entryTtlUnit="MINUTES" />
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (CMDT mapping cache, 2026-12-23) -->
+
 	<!-- =====================================================================
 	     DEFAULT ERROR HANDLER
 	     Turns any unhandled error into the API Error schema with the right HTTP

@@ -110,14 +110,10 @@ not ExpenseImport::lockIsStale(
 				<ee:message />
 				<ee:variables>
 					<ee:set-variable variableName="importCfg" resource="dwl/prc-expense-import-config.dwl" />
-					<ee:set-variable variableName="crosswalk">
-						<![CDATA[%dw 2.0
-output application/java
----
-readUrl("classpath://mappings/expense-type-crosswalk.json", "application/json")]]>
-					</ee:set-variable>
 				</ee:variables>
 			</ee:transform>
+			<!-- CRTN-234/245 2026-12-23: Expense_Type_Crosswalk__mdt (Salesforce), cached, replaces the build-time mappings/expense-type-crosswalk.json file -->
+			<flow-ref name="sys-certinia-get-expense-crosswalk-subflow" doc:name="expense type crosswalk" />
 			<ee:transform doc:name="Scan window and counters">
 				<ee:message />
 				<ee:variables>
@@ -546,18 +542,23 @@ ExpenseImport::splitDuplicates(vars.prepared.candidates, payload, vars.importCfg
 				<choice doc:name="Anything left to import?">
 					<when expression="#[not isEmpty(vars.split.remaining)]">
 						<!-- 2. Resource and Project in Certinia -->
+						<!-- CRTN-234/245 2026-12-23: Emburse_Legacy_Person_Map__mdt (Salesforce), cached (FQ-80): translates a legacy Emburse
+						     ownerId to the resource's current Employee_ID__c before the resource lookup below, so a resource whose Emburse
+						     identity differs from its current Employee_ID__c is still found. A resourceKey not in the map is used as-is. -->
+						<flow-ref name="sys-certinia-get-legacy-person-map-subflow" doc:name="legacy person map" />
 						<ee:transform doc:name="Query: resources">
 							<ee:message />
 							<ee:variables>
 								<ee:set-variable variableName="certiniaQuery">
 									<![CDATA[%dw 2.0
+import modules::ExpenseImport
 output application/java
 ---
 {
 	object: vars.importCfg.objects.resource,
 	fields: ["Id", vars.importCfg.resourceKeyField, "pse__Is_Resource_Active__c", "pse__Salesforce_User__c", "pse__Salesforce_User__r.IsActive"], // CRTN-234/245 2026-12-01: owner user
 	keyField: vars.importCfg.resourceKeyField,
-	keys: vars.split.remaining map ((c) -> c.resourceKey),
+	keys: ExpenseImport::resourceLookupKeys(vars.split.remaining, vars.legacyPersonMap), // CRTN-234/245 2026-12-23: translated through the legacy person map (FQ-80)
 	extraWhere: "pse__Is_Resource__c = true"
 }]]>
 								</ee:set-variable>
@@ -633,7 +634,7 @@ output application/java
 import modules::ExpenseImport
 output application/java
 ---
-ExpenseImport::resolveAll(vars.split.remaining, vars.resources, payload ++ vars.projectsById, vars.importCfg, vars.milestonesById)]]>
+ExpenseImport::resolveAll(vars.split.remaining, vars.resources, payload ++ vars.projectsById, vars.importCfg, vars.milestonesById, vars.legacyPersonMap)]]>
 								</ee:set-variable>
 							</ee:variables>
 						</ee:transform>

@@ -359,10 +359,21 @@ fun sameId(a, b) = (not isEmpty(a default "")) and (not isEmpty(b default "")) a
 // end - CRTN-265/246 - Sudarshan -  Emburse - Certinia Integration (Salesforce Id allocation keys, 2026-12-11)
 
 // ---------------------------------------------------------------- resolve Resource and Project
+// start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (legacy person map, FQ-80, 2026-12-23)
+// legacyMap (default {}) is vars.legacyPersonMap built by sys-certinia-get-legacy-person-map-subflow from Emburse_Legacy_Person_Map__mdt.
+// legacyMap.byLegacyId is { <Emburse personUniqueId already on file> : <Contact.Employee_ID__c> }: a resourceKey found there is the resource's
+// legacy Emburse identity, translated to its current Employee_ID__c before the Certinia lookup. A resourceKey not in the map is used as-is
+// (a new resource, or one whose Emburse identity already equals its Employee_ID__c).
+fun resolvedResourceKey(resourceKey, legacyMap) = ((legacyMap default {}).byLegacyId default {})[(resourceKey default "") as String] default resourceKey
+
+// Resource keys to query Certinia with: every remaining candidate's resourceKey, translated through the legacy person map, deduplicated.
+fun resourceLookupKeys(remaining, legacyMap) = ((remaining default []) map ((c) -> resolvedResourceKey(c.resourceKey, legacyMap))) distinctBy ((k) -> k)
+// end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (legacy person map, FQ-80, 2026-12-23)
+
 // CRTN-265/246 2026-12-11: milestones (default none) are the Milestones read by Id for the lines whose key is a Salesforce Id; the Project of such a line
 // is the Project of its Milestone. A line with another key is resolved by project number as before.
-fun resolveOne(c, resources, projects, cfg, milestones = []) = do {
-	var res = (resources filter ($[cfg.resourceKeyField] == c.resourceKey))[0]
+fun resolveOne(c, resources, projects, cfg, milestones = [], legacyMap = {}) = do {
+	var res = (resources filter ($[cfg.resourceKeyField] == resolvedResourceKey(c.resourceKey, legacyMap)))[0]
 	var mid = milestoneIdOf(c, cfg)
 	var ms = if (mid == null) null else ((milestones default []) filter ((m) -> sameId(m.Id, mid)))[0]
 	var proj =
@@ -466,8 +477,8 @@ fun resolveOne(c, resources, projects, cfg, milestones = []) = do {
 		}
 }
 
-fun resolveAll(remaining, resources, projects, cfg, milestones = []) = do {
-	var all = remaining map (c) -> resolveOne(c, resources, projects, cfg, milestones)
+fun resolveAll(remaining, resources, projects, cfg, milestones = [], legacyMap = {}) = do {
+	var all = remaining map (c) -> resolveOne(c, resources, projects, cfg, milestones, legacyMap)
 	---
 	{
 		rejected: (all filter ($.ready == null)) map (r) -> ({ lineKey: r.lineKey, outcome: r.outcome, reason: r.reason, detail: r.detail } ++ (if (r.gap == null) {} else { gap: r.gap })), // CRTN-234/245 2026-12-01: detail; 2026-12-04: gap

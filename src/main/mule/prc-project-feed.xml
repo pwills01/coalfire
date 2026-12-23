@@ -159,6 +159,10 @@ PersonMap::idChunks(vars.personIds filter ((id) -> PersonMap::validId(id)), vars
 						<set-variable variableName="personContacts" value="#[vars.personContacts ++ payload]" doc:name="append contacts" />
 					</foreach>
 
+					<!-- CRTN-265/246 2026-12-23: Emburse_Legacy_Person_Map__mdt (Salesforce), cached (FQ-80): resolves personUniqueId to the
+					     identity Emburse already has for a resource, so an existing person is PATCHed instead of held as PERSON_EXISTS_UNDER_OTHER_ID. -->
+					<flow-ref name="sys-certinia-get-legacy-person-map-subflow" doc:name="legacy person map" />
+
 					<!-- decide: last sent state against what Certinia says now -->
 					<os:retrieve-all objectStore="Person_Sync_State_Store" doc:name="Last sent person state" />
 					<ee:transform doc:name="Decide per person">
@@ -180,7 +184,7 @@ output application/java
 import modules::PersonMap
 output application/java
 ---
-PersonMap::decideAll(vars.personIds, vars.personContacts, vars.personCfg, vars.personState)]]>
+PersonMap::decideAll(vars.personIds, vars.personContacts, vars.personCfg, vars.personState, vars.legacyPersonMap)]]>
 							</ee:set-variable>
 						</ee:variables>
 					</ee:transform>

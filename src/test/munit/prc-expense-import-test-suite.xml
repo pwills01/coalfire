@@ -201,6 +201,49 @@ var r = ExpenseImport::resolveAll([cand("a", "E9", "P1"), cand("b", "E2", "P1"),
 		</munit:validation>
 	</munit:test>
 
+	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (legacy person map, FQ-80, 2026-12-23) -->
+	<munit:test name="PI-04d-legacy-person-map-resolves-the-right-resource" doc:name="PI-04d legacy person map: happy path, fallback, not found">
+		<munit:execution>
+			<ee:transform doc:name="Resolve with and without a legacy person map">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::ExpenseImport
+output application/java
+var cfg = { resourceKeyField: "Employee_ID__c", projectKeyField: "Legacy_Project_Id__c" }
+fun cand(k, res) = { lineKey: k, resourceKey: res, projectKey: "P1", reportKey: "R", record: {} }
+var resources = [
+	{ Id: "r1", Employee_ID__c: "E1", pse__Is_Resource_Active__c: true },
+	{ Id: "r2", Employee_ID__c: "E2", pse__Is_Resource_Active__c: true }
+]
+var projects = [{ Id: "p1", Legacy_Project_Id__c: "P1", pse__Is_Active__c: true, pse__Closed_for_Expense_Entry__c: false }]
+// LEGACY_OWNER_1 is the Emburse ownerId on the line; the map says that is really resource E1 (whose current Employee_ID__c differs)
+var legacyMap = { byLegacyId: { "LEGACY_OWNER_1": "E1" } }
+var candidates = [cand("a", "LEGACY_OWNER_1"), cand("b", "E2"), cand("c", "UNKNOWN_OWNER")]
+var withMap = ExpenseImport::resolveAll(candidates, resources, projects, cfg, [], legacyMap)
+var withoutMap = ExpenseImport::resolveAll(candidates, resources, projects, cfg)
+---
+{
+	lookupKeys: ExpenseImport::resourceLookupKeys(candidates, legacyMap),
+	readyWithMap: sizeOf(withMap.ready),
+	resourceIdOfA: (withMap.ready filter ($.lineKey == "a"))[0].resourceId,
+	readyWithoutMap: sizeOf(withoutMap.ready),
+	rejectedWithoutMap: withoutMap.rejected map ($.lineKey)
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.lookupKeys]" is="#[MunitTools::equalTo(['E1', 'E2', 'UNKNOWN_OWNER'])]" doc:name="legacy owner id translated to Employee_ID__c, others unchanged" />
+			<munit-tools:assert-that expression="#[payload.readyWithMap]" is="#[MunitTools::equalTo(2)]" doc:name="a (via the map) and b resolve; c stays unmapped and not found" />
+			<munit-tools:assert-that expression="#[payload.resourceIdOfA]" is="#[MunitTools::equalTo('r1')]" doc:name="the legacy owner resolves to its current resource" />
+			<munit-tools:assert-that expression="#[payload.readyWithoutMap]" is="#[MunitTools::equalTo(1)]" doc:name="without the map only b (already a direct Employee_ID__c match) resolves" />
+			<munit-tools:assert-that expression="#[payload.rejectedWithoutMap]" is="#[MunitTools::equalTo(['a', 'c'])]" doc:name="without the map the legacy owner is RESOURCE_NOT_FOUND, same as a genuinely unknown one" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (legacy person map, FQ-80, 2026-12-23) -->
+
 	<!-- start - CRTN-234/245 - Sudarshan -  Emburse - Certinia Integration (owner from the Resource's Salesforce user, 2026-12-01) -->
 	<munit:test name="PI-04c-owner-from-resource-salesforce-user" doc:name="PI-04c owner from Salesforce user">
 		<munit:execution>

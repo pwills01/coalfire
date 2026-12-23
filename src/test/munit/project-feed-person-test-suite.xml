@@ -123,6 +123,51 @@ var sent = PersonMap::decideOne("001669", contacts, cfg, null)
 		</munit:validation>
 	</munit:test>
 
+	<!-- start - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (legacy person map, FQ-80, 2026-12-23) -->
+	<munit:test name="PS-MAP-02-legacy-person-map-resolves-personUniqueId" doc:name="PS-MAP legacy person map: by Employee_ID__c, by e-mail fallback, not mapped">
+		<munit:execution>
+			<ee:transform doc:name="Run">
+				<ee:message>
+					<ee:set-payload>
+						<![CDATA[%dw 2.0
+import modules::PersonMap
+output application/java
+var cfg = {
+	personIdField: "pse__Salesforce_User__r.EE_ID__c", firstNameField: "FirstName", lastNameField: "LastName", emailField: "Email",
+	currencyField: "CurrencyIsoCode", titleField: "pse__Resource_Role__c", activeField: "pse__Is_Resource_Active__c", inactiveField: "Inactive__c",
+	numberFormat: "###,###.00", defaultMosaic: "Primary", statusActive: "Active", statusInactive: "Deleted", maxUsernameLength: "50", maxTitleLength: "255"
+}
+// byId: this resource's current Employee_ID__c (001669) is mapped to the legacy Emburse identity LEGACY-001. byEmail: a second resource has no
+// Employee_ID__c mapping but is found by e-mail instead. A third resource is in neither map and falls back to its current Employee_ID__c.
+var legacyMap = { byEmployeeId: { "001669": "LEGACY-001" }, byEmail: { "noid.person@example.invalid": "LEGACY-002" } }
+var byId = { Id: "003000000000001AAA", pse__Salesforce_User__r: { EE_ID__c: "001669" }, FirstName: "Test", LastName: "Person", Email: "test.person@example.invalid",
+	CurrencyIsoCode: "USD", pse__Resource_Role__c: "Consultant", pse__Is_Resource_Active__c: true, Inactive__c: false }
+var byEmail = byId update { case .pse__Salesforce_User__r -> { EE_ID__c: "002000" } } update { case .Email -> "noid.person@example.invalid" }
+var notMapped = byId update { case .pse__Salesforce_User__r -> { EE_ID__c: "003000" } } update { case .Email -> "other.person@example.invalid" }
+---
+{
+	byIdResolved: PersonMap::personUniqueIdFor(byId, cfg, legacyMap),
+	byEmailResolved: PersonMap::personUniqueIdFor(byEmail, cfg, legacyMap),
+	notMappedResolved: PersonMap::personUniqueIdFor(notMapped, cfg, legacyMap),
+	bodyById: PersonMap::toPerson(byId, cfg, legacyMap).personUniqueId,
+	bodyNoMap: PersonMap::toPerson(byId, cfg).personUniqueId,
+	decideById: PersonMap::decideOne("001669", [byId], cfg, null, legacyMap).body.personUniqueId
+}]]>
+					</ee:set-payload>
+				</ee:message>
+			</ee:transform>
+		</munit:execution>
+		<munit:validation>
+			<munit-tools:assert-that expression="#[payload.byIdResolved]" is="#[MunitTools::equalTo('LEGACY-001')]" doc:name="resolved by Employee_ID__c" />
+			<munit-tools:assert-that expression="#[payload.byEmailResolved]" is="#[MunitTools::equalTo('LEGACY-002')]" doc:name="falls back to e-mail match" />
+			<munit-tools:assert-that expression="#[payload.notMappedResolved]" is="#[MunitTools::equalTo('003000')]" doc:name="not in the map: current Employee_ID__c used as-is" />
+			<munit-tools:assert-that expression="#[payload.bodyById]" is="#[MunitTools::equalTo('LEGACY-001')]" doc:name="toPerson sends the legacy identity" />
+			<munit-tools:assert-that expression="#[payload.bodyNoMap]" is="#[MunitTools::equalTo('001669')]" doc:name="toPerson without a map is unchanged (default {})" />
+			<munit-tools:assert-that expression="#[payload.decideById]" is="#[MunitTools::equalTo('LEGACY-001')]" doc:name="decideOne threads the map into the body" />
+		</munit:validation>
+	</munit:test>
+	<!-- end - CRTN-265/246 - Sudarshan -  Certinia - Emburse Project Feed (legacy person map, FQ-80, 2026-12-23) -->
+
 	<!-- CRTN-265/246 2026-12-14: read before write (update by id, re-key by e-mail, create) -->
 	<munit:test name="PS-LOOK-01-update-rekey-or-create" doc:name="PS-LOOK read before write">
 		<munit:execution>

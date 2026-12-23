@@ -15,7 +15,7 @@ import modules::ExpenseFilters
  *   cfg.allocationKeyField    e.g. number (the SPP project id, Trent Reese email 2026-11-05)
  * crosswalk: object { "<Emburse expense type>": "<Certinia pse__Type__c>" }. Looked up by the display name
  * (expenseItemTypeDisplayName, the key Coalfire's SPP mapping uses) and then by the code (expenseItemType).
- * mappings/expense-type-crosswalk.json holds the proposed values; a type missing from it holds as TYPE_UNMAPPED.
+ * Expense_Type_Crosswalk__mdt (Salesforce, read by sys-certinia-get-expense-crosswalk-subflow) holds the mapping; a type missing from it, or inactive, holds as TYPE_UNMAPPED.
  * Amounts and currency follow cfg.currencyMode (see ExpenseSplit): no FX math, Certinia converts.
  * Update 2026-11-17 (confirmations in Trent Reese's email, mapping workbook v2.0):
  *   - pse__Description__c = businessPurpose (the system "description" text is not written until Coalfire decides)

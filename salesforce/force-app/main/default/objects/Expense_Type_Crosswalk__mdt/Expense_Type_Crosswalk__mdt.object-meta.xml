@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Expense Type Crosswalk</label>
+    <pluralLabel>Expense Type Crosswalks</pluralLabel>
+    <description>Emburse expense import (Mule, CRTN-234/245): maps an Emburse expense item type to the Certinia expense type (pse__Type__c) written to pse__Expense__c. Replaces the build-time mappings/expense-type-crosswalk.json file so Finance can maintain the mapping without a Mule redeploy. Read by the Mule app at run time (cached about 15 minutes). A type not in this table (or not active) holds the line as TYPE_UNMAPPED.</description>
+    <visibility>Public</visibility>
+</CustomObject>

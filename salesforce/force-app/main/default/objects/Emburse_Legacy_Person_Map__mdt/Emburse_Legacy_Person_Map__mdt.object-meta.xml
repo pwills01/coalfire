@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Emburse Legacy Person Map</label>
+    <pluralLabel>Emburse Legacy Person Maps</pluralLabel>
+    <description>Certinia to Emburse person sync (Mule, CRTN-265/246) and Emburse expense import (Mule, CRTN-234/245), per FQ-80: maps a Contact to the Emburse person identity (personUniqueId) it already has, for resources whose current Employee_ID__c differs from the personUniqueId Emburse already knows them by. Emburse ignores a PATCH of personUniqueId, so an existing Emburse person can never be re-keyed through the API; the person sync uses this map to PATCH the right existing person instead of risking PERSON_EXISTS_UNDER_OTHER_ID or a duplicate create, and the expense import uses it to find the right Resource when the Emburse report's owner id does not match any Contact.Employee_ID__c directly. Read by the Mule app at run time (cached about 15 minutes). No records loaded yet: the legacy id / e-mail / Employee ID triples still need to be sourced from the client.</description>
+    <visibility>Public</visibility>
+</CustomObject>
