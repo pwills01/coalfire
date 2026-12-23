@@ -19,7 +19,7 @@ Copies currency exchange rates from NetSuite (Xignite loads them) into Certinia 
 | Book of record | NetSuite wins: a changed rate for a loaded date overwrites Certinia (upsert), reported as an update |
 | Direction | invert (Certinia = foreign units per 1 home unit), 6 decimal places |
 
-Consequence worth knowing: with today's staging setup only one target exists (Systems Limited: base GBP, USD). Inc and Controls have only a home currency, and EUR needs an Accounting Currency record per company (see `missingAccountingCurrencies` in every result). Create those in Certinia and the next run picks them up with no code change.
+Consequence worth knowing (updated 23 Dec 2026): staging now has GBP and EUR Accounting Currencies for Systems, Inc. and Controls (home USD), so the sync has four targets for those two companies (USD to GBP and EUR). Systems Limited (home GBP) is excluded with `fx.sync.companies`. An allowed currency a company has no Accounting Currency for is listed in `missingAccountingCurrencies` in every result and picked up by the next run once it exists.
 
 ## Flow
 
@@ -29,11 +29,24 @@ One scheduler flow `prc-fx-rates-scheduler-flow`: cron `fx.sync.cron` (default `
 2. Watermark: `os:retrieve lastRateId` from `FX_Watermark_Store` (persistent, no TTL), with `try` and `OS:KEY_NOT_FOUND` giving null. Query `currencyrate` with `id > watermark`, bases and transactions limited to the targets, `ORDER BY id`, limit `fx.sync.maxRows` (1000). No watermark: `effectivedate >=` today minus `fx.sync.initialLookbackDays` (7). A full page logs a WARN and the remainder is taken next run, in id order, so nothing is skipped.
 3. Query the existing Certinia rates whose external id starts with `NS-` from the oldest date read.
 4. Plan in DataWeave (`fx-plan.dwl`): invert, round, build `c2g__ExternalId__c` = `NS-<accounting currency id>-<yyyymmdd>` (30 characters), collapse duplicates (highest NetSuite id wins), classify create, update or unchanged.
-5. Unless `dryRun`: `salesforce:upsert` on `c2g__ExternalId__c`, in batches of 200 (`foreach batchSize`). Only create and update rows are sent. Unchanged rows are never written.
+5. Unless `dryRun`: `prc-fx-rates-write-subflow`, one company at a time (see "One company at a time" below): `salesforce:upsert` on `c2g__ExternalId__c`, in batches of 200 (`foreach batchSize`). Only create and update rows are sent. Unchanged rows are never written.
 6. Move the watermark to the highest id read, only when the run was real, had no `sinceId` or `sinceDate` override, and no row failed.
 7. Store the result in `Run_State_Store` as `fx-<runId>` (7 days) and return it.
 
 All names (objects, fields, query shape, prefix, scale) are `fx.*` properties or DataWeave, not hard-coded in the flow.
+
+## One company at a time (added 23 Dec 2026)
+
+Why. `c2g__codaExchangeRate__c` is a child of `c2g__codaAccountingCurrency__c`, which belongs to one company. Certinia stamps the rate with the integration user's **current company** (the `FF <company>` queue the user is in; the Select Company page just adds or removes that queue membership) and rejects a rate for another company's currency: `This accounting currency does not belong to the current company`. A user that is in several company queues is in multi-company mode and gets `This operation cannot be performed in multi-company mode` instead, even when `c2g__OwnerCompany__c` is sent. Both were reproduced in staging with single-row inserts as the Mule integration user; the same insert succeeded as soon as that user was in only the target company's queue. The user-company records (`c2g__codaUserCompany__c`) are only the list of companies a user may pick from; they do not make a company current.
+
+What the sync does. `prc-fx-rates-write-subflow` takes a token of the integration user (client credentials, the same connected app as `Certinia_Salesforce_Config`), then for each company in the plan: calls the Apex REST endpoint `POST /services/apexrest/fx/v1/current-company` with `{"companies": ["<name>"]}` (class `FxCurrentCompanyService` in the `sf/coalfire` project, which wraps `c2g.CODAAPICompany_2_0.SetCurrentCompanies`), upserts that company's rows with the connector, and moves on. The first switch returns the companies that were current before; they are put back at the end (a restore failure is logged, not raised). The switch is its own HTTP call because it changes queue membership (a setup object) and Salesforce rejects that plus an insert in one transaction (`MIXED_DML_OPERATION`, reproduced).
+
+- Which companies: `fx.sync.companies` (`|`-separated, names contain commas). Systems Limited is left out: per the client it is only used for rebilling and intercompany, and its home currency is GBP.
+- A company whose switch or write throws has all its rows without a result marked failed (`COMPANY_WRITE_FAILED` in `written.errors`); the other companies are still written. Results stay aligned with `plan.records` because `fx-plan.dwl` emits the records grouped by company.
+- `fx.certinia.companySwitch.enabled: "false"` returns to one upsert under the current company.
+- Runs must not overlap (the current company is per user, not per request). The daily scheduler and a manual run should not be started together.
+- Other flows that use the same Salesforce user see whatever company is current while a sync runs. The run puts the previous companies back, but a failure between switch and restore leaves the last company current until the next run.
+- Not verified from Mule: the Apex endpoint logic and the switch-then-insert sequence were run in staging as the integration user (Apex and REST calls), but the Mule flow itself was only built, not run.
 
 ## Idempotency and failure handling
 

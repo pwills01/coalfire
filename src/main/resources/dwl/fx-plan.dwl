@@ -39,6 +39,16 @@ var classified = deduped map ((c) -> do {
 	}
 })
 var changes = classified filter ((c) -> c.action != "unchanged")
+fun toRecord(c) = {
+	(cfg.externalIdField): c.externalId,
+	(cfg.parentField): c.accountingCurrencyId,
+	(cfg.rateCompanyField): c.companyId,
+	(cfg.dateField): c.effectiveDate as Date {format: "yyyy-MM-dd"},
+	(cfg.rateField): c.rate
+}
+// Certinia accepts a rate only while its company is the user's current company, so the rows are written one company at a time.
+// "records" is the same rows flattened in that order: the write results are read back by position (fx-result.dwl).
+var changesByCompany = (changes groupBy ((c) -> c.companyName)) pluck ((list, name) -> { company: name, changes: list })
 ---
 {
 	summary: {
@@ -55,12 +65,7 @@ var changes = classified filter ((c) -> c.action != "unchanged")
 		maxNetsuiteRateId: if (isEmpty(nsItems)) null else (nsItems map ((r) -> r.id as Number)) maxBy ((x) -> x)
 	},
 	changes: changes orderBy ((c) -> c.effectiveDate ++ c.companyName ++ c.currencyCode),
-	records: changes map ((c) -> {
-		(cfg.externalIdField): c.externalId,
-		(cfg.parentField): c.accountingCurrencyId,
-		(cfg.rateCompanyField): c.companyId,
-		(cfg.dateField): c.effectiveDate as Date {format: "yyyy-MM-dd"},
-		(cfg.rateField): c.rate
-	}),
+	groups: changesByCompany map ((g) -> { company: g.company, records: g.changes map ((c) -> toRecord(c)) }),
+	records: flatten(changesByCompany map ((g) -> g.changes map ((c) -> toRecord(c)))),
 	rejected: rejected map ((c) -> { externalId: c.externalId, nsRateId: c.nsRateId, reason: "NetSuite rate is zero or negative" })
 }

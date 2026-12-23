@@ -1,7 +1,8 @@
 %dw 2.0
 output application/java
 var cfg = vars.fxProps
-var rows = vars.accCurrencies default []
+// only the companies listed in fx.sync.companies (blank = all)
+var rows = (vars.accCurrencies default []) filter ((a) -> isEmpty(cfg.companies) or (cfg.companies contains a[cfg.companyRelationship].Name))
 // ISO code -> NetSuite currency id
 var codeToNs = { (cfg.nsCurrencies pluck ((code, nsId) -> { (code): nsId as String })) }
 fun isHome(a) = (a[cfg.homeField] as String) == "true"

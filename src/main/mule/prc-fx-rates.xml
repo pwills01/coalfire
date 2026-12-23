@@ -136,12 +136,7 @@ payload]]></ee:set-variable>
 		<!-- 5. write -->
 		<choice doc:name="Write to Certinia?">
 			<when expression="#[(not vars.fxRun.dryRun) and (not isEmpty(vars.plan.records))]">
-				<foreach collection="#[vars.plan.records]" batchSize="200" doc:name="Upsert in batches of 200">
-					<salesforce:upsert config-ref="Certinia_Salesforce_Config" objectType="#[vars.fxProps.rateObject]" externalIdFieldName="#[vars.fxProps.externalIdField]" target="batchResult" doc:name="Upsert exchange rates">
-						<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
-					</salesforce:upsert>
-					<set-variable variableName="upsertItems" value="#[(vars.upsertItems default []) ++ (vars.batchResult.items default [])]" doc:name="Accumulate results" />
-				</foreach>
+				<flow-ref name="prc-fx-rates-write-subflow" doc:name="write" />
 			</when>
 		</choice>
 
@@ -177,6 +172,87 @@ payload]]></ee:set-variable>
 				<logger level="WARN" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' fx rate sync ' ++ vars.runId ++ ' failed rows: ' ++ write(payload.written.errors, 'application/json')]" category="com.coalfire.fx" doc:name="Log failed rows" />
 			</when>
 		</choice>
+	</sub-flow>
+
+	<!-- Writes vars.plan to Certinia and sets vars.upsertItems (one result per plan record, in vars.plan.records order).
+	     Certinia stamps a rate with the user's current company and rejects a rate whose Accounting Currency belongs to another one, so with
+	     fx.certinia.companySwitch.enabled=true the rows go one company at a time: make the company current (Apex endpoint FxCurrentCompanyService),
+	     upsert its rows, next company; the companies that were current before the run are restored at the end. The switch is its own call
+	     because it changes queue membership and Salesforce does not allow that and an insert in one transaction (MIXED_DML_OPERATION).
+	     With the switch disabled all rows go in one upsert as the current company of the integration user. -->
+	<sub-flow name="prc-fx-rates-write-subflow" doc:name="prc-fx-rates-write-subflow">
+		<choice doc:name="Switch company per group?">
+			<when expression="#[vars.fxProps.switchCompany]">
+				<!-- the Apex endpoint is not a connector operation: call it with a token of the same integration user (client credentials) -->
+				<http:request method="POST" url="${certinia.oauth.tokenUrl}" target="sfAuth" doc:name="Salesforce token">
+					<http:body><![CDATA[#[output application/x-www-form-urlencoded
+---
+{ grant_type: 'client_credentials', client_id: p('certinia.oauth.clientId'), client_secret: p('secure::certinia.oauth.clientSecret') }]]]></http:body>
+					<http:headers><![CDATA[#[{ 'Accept': 'application/json' }]]]></http:headers>
+				</http:request>
+				<set-variable variableName="sfToken" value="#[vars.sfAuth.access_token]" doc:name="sfToken" />
+				<set-variable variableName="sfInstance" value="#[vars.sfAuth.instance_url]" doc:name="sfInstance" />
+				<set-variable variableName="fxSwitchPrevious" value="#[null]" doc:name="No previous companies yet" />
+				<foreach collection="#[vars.plan.groups]" doc:name="Per company">
+					<set-variable variableName="fxGroup" value="#[payload]" doc:name="fxGroup" />
+					<set-variable variableName="fxGroupStart" value="#[sizeOf(vars.upsertItems default [])]" doc:name="Results before this company" />
+					<try doc:name="Switch and upsert one company">
+						<set-variable variableName="fxSwitchTo" value="#[[vars.fxGroup.company]]" doc:name="fxSwitchTo" />
+						<flow-ref name="prc-fx-rates-switch-company-subflow" doc:name="make the company current" />
+						<foreach collection="#[vars.fxGroup.records]" batchSize="200" doc:name="Upsert in batches of 200">
+							<salesforce:upsert config-ref="Certinia_Salesforce_Config" objectType="#[vars.fxProps.rateObject]" externalIdFieldName="#[vars.fxProps.externalIdField]" target="batchResult" doc:name="Upsert exchange rates">
+								<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+							</salesforce:upsert>
+							<set-variable variableName="upsertItems" value="#[(vars.upsertItems default []) ++ (vars.batchResult.items default [])]" doc:name="Accumulate results" />
+						</foreach>
+						<error-handler>
+							<on-error-continue type="ANY" logException="false" doc:name="Company failed">
+								<!-- every row of this company that has no result yet counts as failed, so results stay aligned with plan.records -->
+								<set-variable variableName="upsertItems" value="#[do {
+	var missing = sizeOf(vars.fxGroup.records) - (sizeOf(vars.upsertItems default []) - vars.fxGroupStart)
+	---
+	(vars.upsertItems default []) ++ (if (missing > 0) ((1 to missing) map ((i) -> { successful: false, errors: [{ statusCode: 'COMPANY_WRITE_FAILED', message: 'Company ' ++ vars.fxGroup.company ++ ': ' ++ (error.description default 'write failed') }] })) else [])
+}]" doc:name="Mark the rest of the company failed" />
+								<logger level="ERROR" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' fx rate sync company ' ++ vars.fxGroup.company ++ ' failed: ' ++ (error.description default '')]" category="com.coalfire.fx" doc:name="Log company failure" />
+							</on-error-continue>
+						</error-handler>
+					</try>
+				</foreach>
+				<!-- put back the companies that were current before the run -->
+				<choice doc:name="Restore previous companies?">
+					<when expression="#[not isEmpty(vars.fxSwitchPrevious)]">
+						<try doc:name="Restore, never fail the run">
+							<set-variable variableName="fxSwitchTo" value="#[vars.fxSwitchPrevious]" doc:name="fxSwitchTo" />
+							<flow-ref name="prc-fx-rates-switch-company-subflow" doc:name="restore" />
+							<error-handler>
+								<on-error-continue type="ANY" logException="false" doc:name="Restore failed">
+									<logger level="ERROR" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' fx rate sync could not restore the current companies ' ++ write(vars.fxSwitchPrevious, 'application/json') ++ ': ' ++ (error.description default '')]" category="com.coalfire.fx" doc:name="Log restore failure" />
+								</on-error-continue>
+							</error-handler>
+						</try>
+					</when>
+				</choice>
+			</when>
+			<otherwise>
+				<foreach collection="#[vars.plan.records]" batchSize="200" doc:name="Upsert in batches of 200">
+					<salesforce:upsert config-ref="Certinia_Salesforce_Config" objectType="#[vars.fxProps.rateObject]" externalIdFieldName="#[vars.fxProps.externalIdField]" target="batchResult" doc:name="Upsert exchange rates">
+						<salesforce:records><![CDATA[#[payload]]]></salesforce:records>
+					</salesforce:upsert>
+					<set-variable variableName="upsertItems" value="#[(vars.upsertItems default []) ++ (vars.batchResult.items default [])]" doc:name="Accumulate results" />
+				</foreach>
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+	<!-- Makes vars.fxSwitchTo (a list of company names) the current Certinia companies of the integration user through the Apex REST endpoint
+	     (sf/coalfire FxCurrentCompanyService). The first call of a run keeps the companies that were current before in vars.fxSwitchPrevious. -->
+	<sub-flow name="prc-fx-rates-switch-company-subflow" doc:name="prc-fx-rates-switch-company-subflow">
+		<http:request method="POST" url="#[vars.sfInstance ++ vars.fxProps.switchPath]" target="fxSwitchResult" doc:name="Set current company">
+			<http:body><![CDATA[#[output application/json --- { companies: vars.fxSwitchTo }]]]></http:body>
+			<http:headers><![CDATA[#[{ 'Authorization': 'Bearer ' ++ vars.sfToken, 'Content-Type': 'application/json', 'Accept': 'application/json' }]]]></http:headers>
+		</http:request>
+		<set-variable variableName="fxSwitchPrevious" value="#[output application/java --- vars.fxSwitchPrevious default vars.fxSwitchResult.previous]" doc:name="Keep the previous companies" />
+		<logger level="INFO" message="#[output text/plain --- (vars.correlationId default vars.runId) ++ ' fx rate sync current company ' ++ write(vars.fxSwitchTo, 'application/json') ++ ' (was ' ++ write(vars.fxSwitchPrevious, 'application/json') ++ ')']" category="com.coalfire.fx" doc:name="Log switch" />
 	</sub-flow>
 
 	<!-- Sets vars.nsItems (currencyrate rows newer than the watermark, lowest NetSuite id first) and vars.fxFrom. -->
